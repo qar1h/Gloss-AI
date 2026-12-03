@@ -144,7 +144,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
             : followUpPrompt(prepared.assembled, send.input, send.level);
         const sent = { ...prepared, assembled };
         recordPrepared(sent);
-        if (settings.debugEnabled) printPrepared(sent, `prompt sent to Gemini${describeSend(send)}:`);
+        if (settings.debugEnabled) printPrepared(sent, `prompt sent to the Gemini API${describeSend(send)}:`);
 
         if (send.kind === 'follow-up' && !send.regenerate) popup.beginFollowUp(send.input.question);
         else if (send.level > 0) popup.beginRegenerate(SIMPLICITY_LEVELS[send.level]!.label);

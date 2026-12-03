@@ -50,7 +50,7 @@ export function registerExplainPortListener(): void {
 
       handleRequest(port, message, controller.signal).catch((error: unknown) => {
         if (controller.signal.aborted) return; // popup closed; nothing to report
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error while calling Gemini.';
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error while calling the Gemini API.';
         send(port, { type: 'explain-error', requestId: message.requestId, message: errorMessage });
       });
     });

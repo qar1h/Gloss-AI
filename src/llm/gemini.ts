@@ -56,13 +56,13 @@ function extractBlockReason(payload: unknown): string | null {
 
   const promptFeedback = obj.promptFeedback as Record<string, unknown> | undefined;
   if (typeof promptFeedback?.blockReason === 'string') {
-    return `Gemini blocked the request before answering (${promptFeedback.blockReason}).`;
+    return `The Gemini API blocked the request before answering (${promptFeedback.blockReason}).`;
   }
 
   const candidates = obj.candidates as Array<Record<string, unknown>> | undefined;
   const finishReason = candidates?.[0]?.finishReason;
   if (typeof finishReason === 'string' && !BENIGN_FINISH_REASONS.has(finishReason)) {
-    return `Gemini stopped without a full answer (${finishReason}).`;
+    return `The Gemini API stopped without a full answer (${finishReason}).`;
   }
 
   return null;
@@ -106,7 +106,7 @@ async function openStream(
     }
 
     const errorBody = await response.text().catch(() => '');
-    throw new Error(`Gemini request failed (${response.status}): ${errorBody || response.statusText}`);
+    throw new Error(`Gemini API request failed (${response.status}):${errorBody || response.statusText}`);
   }
 }
 
@@ -115,7 +115,7 @@ export function createGeminiProvider(apiKey: string, modelId: string): LLMProvid
     async *streamExplain(prompt: string, signal: AbortSignal): AsyncGenerator<string> {
       const response = await openStream(prompt, apiKey, modelId, signal);
       const body = response.body;
-      if (!body) throw new Error('Gemini response had no readable body.');
+      if (!body) throw new Error('The Gemini API response had no readable body.');
 
       const reader = body.getReader();
       const decoder = new TextDecoder();
@@ -132,7 +132,7 @@ export function createGeminiProvider(apiKey: string, modelId: string): LLMProvid
             try {
               payload = JSON.parse(dataLine);
             } catch {
-              console.warn('[highlight-explainer] could not parse Gemini SSE data line:', dataLine);
+              console.warn('[highlight-explainer] could not parse a Gemini API SSE data line:', dataLine);
               continue;
             }
 
@@ -147,7 +147,7 @@ export function createGeminiProvider(apiKey: string, modelId: string): LLMProvid
             if (reason) {
               blockReason = reason;
             } else {
-              console.warn('[highlight-explainer] Gemini SSE payload had no recognized text or block reason:', payload);
+              console.warn('[highlight-explainer] Gemini API SSE payload had no recognized text or block reason:', payload);
             }
           }
         }
@@ -174,7 +174,7 @@ export function createGeminiProvider(apiKey: string, modelId: string): LLMProvid
 
       if (!yieldedAny) {
         throw new Error(
-          blockReason ?? 'Gemini returned no text. Turn on debug mode and check the background console for details.',
+          blockReason ?? 'The Gemini API returned no text. Turn on debug mode and check the background console for details.',
         );
       }
     },
