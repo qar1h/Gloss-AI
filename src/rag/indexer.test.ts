@@ -22,6 +22,7 @@ const h = vi.hoisted(() => {
   const hooks = {
     onSettings: null as null | (() => void),
     onGetRecord: null as null | (() => void),
+    onEmbed: null as null | ((texts: string[]) => void),
   };
   const adapterState = {
     conversationId: 'A~1' as string | null,
@@ -40,7 +41,8 @@ vi.mock('@/sites', () => ({
     getIndexGeneration: () => h.adapterState.generation,
     isStreaming: () => false,
     getMessageText: (el: { text: string }) => el.text,
-    getMessageBlocks: (el: { text: string }) => [{ type: 'paragraph', text: el.text }],
+    // One paragraph per blank-line-separated part, so a long message can make several chunks.
+    getMessageBlocks: (el: { text: string }) => el.text.split('\n\n').map((text) => ({ type: 'paragraph', text })),
     getLastMessagePosition: () => null,
     getUnrecognizedRowIds: () => [],
     getTranscriptRoot: () => null,
@@ -57,6 +59,7 @@ vi.mock('@/options/storage', () => ({
 vi.mock('./embedder', () => ({
   EMBEDDING_VERSION: 1,
   embedTexts: async (texts: string[]) => {
+    h.hooks.onEmbed?.(texts);
     h.embedCalls.push(texts);
     return texts.map(() => [1, 0]);
   },
@@ -97,6 +100,7 @@ vi.mock('./store', () => {
 });
 
 import { initIndexer, runIndexPass } from './indexer';
+import { hybridRank } from './hybrid';
 
 const msg = (id: string, text: string, role: 'user' | 'assistant' = 'assistant'): FakeMessage => ({ id, role, element: { text } });
 const records = (conversationId: string) =>
@@ -112,6 +116,7 @@ beforeEach(() => {
   h.embedCalls.length = 0;
   h.hooks.onSettings = null;
   h.hooks.onGetRecord = null;
+  h.hooks.onEmbed = null;
   h.adapterState.conversationId = 'A~1';
   h.adapterState.messages = [];
   h.adapterState.generation = null;
@@ -168,6 +173,65 @@ describe('runIndexPass: F2 - rows purged by another tab', () => {
     // Without a vector the chunk could never be found by meaning again, and nothing would say so.
     expect(embeddings('purged~1')).toHaveLength(1);
     expect(h.embedCalls).toHaveLength(2);
+  });
+});
+
+// v11 decision 9: on the Gemini app a regenerated answer is a NEW turn that quietly takes the number
+// of the turn it replaced (TurnSequence keepsEverything). Nothing of the old turn may stay findable
+// under that number: not its chunks, and not its vectors, including in the moment between the rows
+// being replaced and the new text being embedded (when the old vector still sits under the reused id).
+describe('runIndexPass: a number reused by a different turn (v11 decision 9)', () => {
+  const OLD_WORD = 'zebracorn';
+  const para = (topic: string, n: number) =>
+    Array.from({ length: n }, (_, i) => `${topic} sentence ${i} says something long enough.`).join(' ');
+  const oldAnswer = [para(`The ${OLD_WORD} story`, 20), para(`More ${OLD_WORD} detail`, 20), para(`A ${OLD_WORD} ending`, 20)].join('\n\n');
+  const newAnswer = 'A short regenerated answer about lighthouses.';
+  const reusedId = '10005'; // positionOf(5002, 'assistant'): the slot the regenerated turn takes over
+
+  type Rows = { chunks: Chunk[]; vectors: EmbeddingRecord[] };
+  const rowsOf = (conversationId: string): Rows => ({
+    chunks: [...h.db.chunks.values()].filter((c) => (c as Chunk).conversationId === conversationId) as Chunk[],
+    vectors: embeddings(conversationId),
+  });
+  const expectNothingOldFindable = ({ chunks, vectors }: Rows) => {
+    expect(chunks.filter((c) => c.text.includes(OLD_WORD))).toEqual([]);
+    const ranking = hybridRank(chunks, vectors, [1, 0], OLD_WORD);
+    expect(ranking.bm25List).toEqual([]);
+    expect(ranking.fused.filter((f) => f.chunk.text.includes(OLD_WORD))).toEqual([]);
+    // A vector is only ever ranked with the text it was computed from.
+    const hashById = new Map(chunks.map((c) => [c.id, c.textHash]));
+    for (const e of ranking.embeddingList) expect(vectors.find((v) => v.chunkId === e.chunk.id)?.chunkTextHash).toBe(hashById.get(e.chunk.id));
+  };
+
+  it('leaves no chunk and no vector of the replaced answer, during the re-embed or after it', async () => {
+    const conv = 'regen~1';
+    h.adapterState.conversationId = conv;
+    h.adapterState.messages = [msg('10004', 'Tell me a story.', 'user'), msg(reusedId, oldAnswer)];
+    await runIndexPass();
+    const before = rowsOf(conv);
+    expect(before.chunks.filter((c) => c.messageId === reusedId).length).toBeGreaterThan(1); // several old chunks
+    expect(before.vectors.filter((v) => v.chunkId.startsWith(`${conv}:${reusedId}:`)).length).toBeGreaterThan(1);
+
+    // Regenerate: a different turn now holds the same number, with different (and shorter) text.
+    h.adapterState.messages = [msg('10004', 'Tell me a story.', 'user'), msg(reusedId, newAnswer)];
+    let during: Rows | null = null;
+    h.hooks.onEmbed = () => {
+      during = rowsOf(conv); // rows replaced, new text not embedded yet
+    };
+    await runIndexPass();
+
+    expect(during).not.toBeNull();
+    // In that moment the old vector is still stored under the reused chunk id ...
+    const stale = during!.vectors.find((v) => v.chunkId.endsWith(`:${reusedId}:0`));
+    const fresh = during!.chunks.find((c) => c.id === stale?.chunkId);
+    expect(stale && fresh && stale.chunkTextHash !== fresh.textHash).toBe(true);
+    // ... and it is not used.
+    expectNothingOldFindable(during!);
+
+    const after = rowsOf(conv);
+    expectNothingOldFindable(after);
+    expect(after.chunks.filter((c) => c.messageId === reusedId).map((c) => c.text)).toEqual([newAnswer]);
+    expect(after.vectors.filter((v) => v.chunkId.startsWith(`${conv}:${reusedId}:`)).map((v) => v.chunkId)).toEqual([`${conv}:${reusedId}:0`]);
   });
 });
 

@@ -15,6 +15,15 @@
 //    wanting a slot someone else holds, as after an edit), that is a CONFLICT: the frame is
 //    thrown away and the current window, which is the freshest truth, becomes the new base.
 //    A conflict is never silent: `generation` and `conflictCount` are what the caller shows.
+//
+// `keepsEverything` (the Gemini app, v11 decision 9) is for a site whose page keeps every turn it
+// has loaded, so a turn missing from a non-empty window is gone, not scrolled away:
+//  - turns no longer in the window are forgotten, so a new turn may take a freed slot quietly
+//    (a regenerate, or an edit with turns kept above it; the indexer rewrites the message by hash);
+//  - a window that overlaps nothing known, on a non-empty frame, means the chat was replaced (an edit
+//    of the first message): the frame restarts at the base with a new `generation` (stored rows are
+//    wiped, including any below the base) but `conflictCount` is unchanged, so no note is shown;
+//  - a known turn at another distance is still a loud conflict; an empty window still changes nothing.
 
 export type Role = 'user' | 'assistant';
 
@@ -42,10 +51,14 @@ export interface Observation {
   reset: boolean;
   /** Plain-words description of the conflict, when `reset` is true. */
   conflict: string | null;
+  /** Present (true) only with `keepsEverything`, when the frame restarted because the chat was replaced. */
+  restarted?: true;
 }
 
 export interface TurnSequenceOptions {
   baseSlot?: number;
+  /** The page keeps every turn it loads (the Gemini app). See the header. ChatGPT leaves it unset. */
+  keepsEverything?: boolean;
 }
 
 export class TurnSequence {
@@ -55,11 +68,13 @@ export class TurnSequence {
   conflictCount = 0;
 
   private readonly baseSlot: number;
+  private readonly keepsEverything: boolean;
   private readonly slotByTurn = new Map<string, number>();
   private readonly turnBySlot = new Map<number, string>();
 
   constructor(options: TurnSequenceOptions = {}) {
     this.baseSlot = options.baseSlot ?? BASE_SLOT;
+    this.keepsEverything = options.keepsEverything ?? false;
   }
 
   slotOf(turnId: string): number | null {
@@ -74,8 +89,13 @@ export class TurnSequence {
 
     if (anchorIndex === -1) {
       if (this.slotByTurn.size === 0) return this.place(window, this.baseSlot) ?? this.detach(window);
+      if (this.keepsEverything) return this.restart(window);
       return this.detach(window);
     }
+
+    // With keepsEverything, a slot held by a turn that has left the page is free to take.
+    const present = new Set(window);
+    const holds = (holder: string): boolean => !this.keepsEverything || present.has(holder);
 
     const anchorSlot = this.slotByTurn.get(window[anchorIndex]!)!;
     const first = anchorSlot - anchorIndex;
@@ -91,7 +111,7 @@ export class TurnSequence {
         );
       }
       const holder = this.turnBySlot.get(slot);
-      if (known === undefined && holder !== undefined && holder !== id) {
+      if (known === undefined && holder !== undefined && holder !== id && holds(holder)) {
         return this.reseed(
           window,
           `turn ${short(id)} sits where turn ${short(holder)} was at slot ${slot} (the chat changed here, for example an edit)`,
@@ -99,7 +119,28 @@ export class TurnSequence {
       }
     }
 
-    return this.place(window, first) ?? this.detach(window);
+    const placed = this.place(window, first);
+    if (!placed) return this.detach(window);
+    if (this.keepsEverything) this.forgetAllBut(present);
+    return placed;
+  }
+
+  /** Forgets every turn not in `present`; a slot already re-taken by a present turn keeps it. */
+  private forgetAllBut(present: ReadonlySet<string>): void {
+    for (const [id, slot] of [...this.slotByTurn]) {
+      if (present.has(id)) continue;
+      this.slotByTurn.delete(id);
+      if (this.turnBySlot.get(slot) === id) this.turnBySlot.delete(slot);
+    }
+  }
+
+  /** keepsEverything only: the chat was replaced. New generation (rows wiped), no conflict, no note. */
+  private restart(window: readonly string[]): Observation {
+    this.slotByTurn.clear();
+    this.turnBySlot.clear();
+    this.generation++;
+    const placed = this.place(window, this.baseSlot);
+    return placed ? { ...placed, restarted: true } : { ...this.detach(window), restarted: true };
   }
 
   /** Stores `window` starting at `first`, or returns null if that would leave the frame's range. */

@@ -56,6 +56,7 @@ eval/             # v6 only: dataset + evaluation scripts
 - **Anchor on the widest stable element, not the most specific one.** A site can render the same thing in more than one way. ChatGPT has at least TWO answer renderers: in one the blocks sit inside a `[data-dil-message-id]` renderer, in the other they are direct children of `[data-markdown-text-style="assistant-message"]` and there is no renderer at all. That wrapper exists in both. v8 first anchored on the renderer (the narrower, more specific element, the one the first fixture happened to show), so every answer of a chat in the other layout was unreadable (live checklist B5). For a new site: capture fixtures from several chats (old and new, plain and Projects/GPTs, with code, tables and math), find the element that is present in ALL of them for the thing you need, anchor there, and let the content reader cope with what is inside. Check a candidate anchor by reading both layouts through it and comparing the output (as `chatgptOtherRenderer.test.ts` does).
   - Chat sites change their HTML often, so when something breaks there should be exactly one file to fix.
   - Inspect the real page to find selectors. Never guess them.
+- **A site signal that might misfire may only ever drive a NOTE, never content** (decided in v11, decision 11). Then a misfire costs a wrong note, not a wrong prompt. Example: the Gemini app's "this answer was stopped" signals (a `response-info-line`, a missing action bar, a translated sentence) only add a popup note; what is read and indexed never depends on them. Before letting a signal change what is read, sent or stored, ask whether it can misfire. If it can, it may only drive a note.
 - The LLM sits behind the `LLMProvider` interface, so a local model (Ollama or Chrome's built-in Gemini Nano) can be added later without touching other code. Do **not** build those other providers now. The only extra provider planned is Ollama in v13; Gemini Nano is ruled out (see "Decisions already made").
 - The adapter must handle two things:
   - messages that are still streaming in (watch the page with a `MutationObserver`),
@@ -173,6 +174,25 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 ### v11: Gemini support
 - A third `SiteAdapter` (gemini.google.com), same approach as v8, including captured fixtures first. It comes after ChatGPT so the general lessons from the second site are already learned.
 - Careful with naming: "Gemini" is both a chat site and our LLM. The adapter is the site; `src/llm/gemini.ts` is the API.
+- **Decided (2026-10-19), plan `docs/superpowers/plans/2026-10-19-highlight-explainer-v11.md`:**
+  - **Naming:** the site is the **Gemini app**: `SiteId 'gemini-app'`, `src/sites/geminiApp*.ts`, fixtures `fixtures/gemini-app-*.html`. "Gemini API" is our LLM. User-visible error strings that said just "Gemini" (meaning the API) now say "the Gemini API", because on gemini.google.com "No reply from Gemini" reads as the site failing.
+  - **Thinking text is NOT indexed and NOT sent.** It is the model's scratchpad, not its answer. Indexing it would pollute retrieval with reasoning that was never meant to be read, and retrieval would then hand our explainer the model's working-out as if it were what the chat said. A highlight inside the thoughts panel gets a one-sentence reason in the popup.
+  - **Canvas, Deep Research and image answers are out of scope for v11**: a highlight there gets a one-sentence reason, never silence.
+  - **Also left out, with a reason in the popup (decided 2026-11-19):**
+    - **Rich cards** (the whole `card` wrapper, e.g. the weather card). Their text mixes data with control labels, and reading them properly would need one reader per card type.
+    - **Images Gemini inserts into an answer, with their captions.**
+    - **Code the model ran** (hidden behind "Show code"). It is the model's working, like thinking. The rule that finds it must **never** depend on `display: none` or other view state: "Show code" flips it, which would re-index the answer and change its content on every click. That was the deciding point.
+  - **Edits and regenerates are quiet (decision 9, accepted 2026-12-04).** On the Gemini app a regenerate gives the turn a new id, and an edit replaces every turn from the edited one on. Unchanged `TurnSequence` would turn every regenerate into a reset with a permanent note, and an edit of the first message into a "detached" window. So `TurnSequence` has one opt-in option, `keepsEverything`, which ChatGPT does not set:
+    - a turn gone from a non-empty window frees its slot, and a new turn takes it quietly;
+    - a window that overlaps nothing known means the chat was replaced: a new generation (rows wiped), but no note;
+    - a reorder stays a loud conflict;
+    - an empty window changes nothing.
+
+    A test proves that a reused number leaves none of the old turn findable, even in the moment before the new text is embedded.
+  - **Finished = footer `complete` AND no `.pending` (decision 10).** The window is cut at the first unfinished or id-less turn.
+  - **Stopped answers are indexed like any other; a highlight in one gets a note (decision 11).** See the design rule on signals that might misfire.
+  - **`TurnSequence` is reused, and its glue is COPIED from the ChatGPT adapter, not extracted.** Refactoring ChatGPT's working adapter in the same version that adds a third site would mix two risks. If both adapters end up with identical logic, extracting it is its own small version later, with both sites' tests already passing.
+  - **The reader's exclusions are explicit and tested, never implicit.** The widest stable answer element will contain things that are not the answer (the thoughts panel, source chips, buttons, labels). "Show thinking" or a source title silently entering the index is the well-formed-but-wrong failure mode, at the site level. So every excluded part is a named entry with its reason and the fixture it came from, and a test accounts for every piece of text in every fixture's answers: each is either read into a block or inside a named exclusion. Text that is neither fails the test, so new chrome in a future layout shows up as a failure, not as index pollution.
 
 ### v12: Popup UI improvements
 - After v9 and v10, because those change what the popup has to hold. Scope is set in its plan.
@@ -205,7 +225,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
 - The extension only sees text that is on the page. It cannot see the chat site's hidden instructions, its memory, the full contents of uploaded files, or older messages that haven't been loaded.
 - claude.ai virtualizes long chats (it un-mounts rows that scroll far out of view), so the chunk index only covers messages that have actually been in the DOM at some point — a very long chat you haven't scrolled through yet won't be fully indexed until you do. **The gaps are not just "the old messages".** Observed live on the long Supabase chat (v5 test): the mounted rows were `29–36`, `217`, and `403–405`, three disconnected islands, including a lone message `217` far from anything on screen. So the index can have arbitrary holes in the middle of a chat, not only a missing beginning, and a hole can sit right next to a highlight.
-- Gemini is a different model from the one that wrote the answer, so it interprets the text rather than "remembering" what was meant.
+- The explanation comes from a separate Gemini API call with no memory of the chat, so it interprets the text rather than "remembering" what was meant. This holds on the Gemini app too: there the answer was also written by a Gemini model, but in a different session our call cannot see.
 - Site HTML changes can break the adapter. **Supporting three sites (v8, v11) triples that maintenance:** when any one of them redesigns, only that site's adapter should need fixing, but each of the three can break independently and at any time. **Each site needs its own captured fixtures** in `fixtures/` (real HTML, never hand-written for selector work), and the adapter's selectors are checked against them.
 - Free-tier limits can change, and Google may use free-tier inputs to improve its models.
 - **Retrieval widens what leaves my machine.** Before v5, only the nearby messages went to Gemini. Now any chunk of the chat can be sent, including credentials, API keys or tokens I pasted into a chat much earlier. No redaction is built; this is a known, accepted risk. `__glossPrompt()` shows exactly what a click would send before I click.
@@ -233,6 +253,12 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   - `npm run build` now ends with `scripts/check-build-output.mjs` (the `postbuild` script), which scans `.output/` for exactly these characters and fails the build. It reproduced the failure before the fix.
   - To debug this error, strict-decode the built file and scan its code points; looking at the bytes (BOM, nulls, size) cannot find it.
   - Some editing tools turn a typed `\uXXXX` into the raw character. If a build suddenly will not load, scan the sources for stray noncharacters too.
+- **TRUSTED TYPES ON GOOGLE PAGES BLOCK THE PAGE, NOT OUR CONTENT SCRIPT. Do not re-test this.** gemini.google.com enforces Trusted Types through its CSP. Tested 2026-11-18 (v11): the same three lines ran on the same page at the same moment, once in DevTools' **"Highlight Explainer"** console context (our content script's isolated world) and once in **"top"** (the page):
+  - `innerHTML = '<b>x</b>'`: allowed in ours, **BLOCKED** in top ("This document requires 'TrustedHTML' assignment.").
+  - Creating our own Trusted Types policy: allowed in both.
+  - `DOMParser.parseFromString`: allowed in ours, **BLOCKED** in top (same message).
+
+  So the isolated world is exempt. `popup.ts`'s `innerHTML` and DOMPurify's `DOMParser` need no Trusted Types policy. Code we inject into the page's own world (a `<script>` tag, `world: 'MAIN'`) would be blocked; we have none. The contrast matters: a "top" result alone would have looked like a blocker. If a popup on a Google page ever renders blank, re-run the three lines in BOTH contexts before believing it is Trusted Types (they are in the v11 plan, "Still needed", item 1).
 - **SELECTIONS AND OUR SHADOW-DOM POPUP: inside is safe, a drag in from the page is not.** Probed in a real Chrome 155 during v10 (Task 2; full table in the v10 plan, "Task 2 probe results"). (1) A selection made entirely inside our popup (drag, double-click, the textarea, or a drag from the popup out into the page) is reported by `window.getSelection()` as **collapsed at `<body>`**, the host's parent, so it never brought up Explain. `toString()` still returns the popup text, so never trust `toString()` without `isCollapsed`. To read a selection inside the popup (the nested-explain stretch goal), use `shadowRoot.getSelection()` or `getComposedRanges`. (2) **A drag that starts in chat text and ends over the popup is a real, page-wide selection**: anchor = the chat text node, focus = **the host element**, and because WXT appends the host as the last child of `<body>`, the text runs from the drag start to the end of the page. Before v10 that showed the Explain button, and a click replaced the popup. Now `isInsideHosts` (`src/content/ui/selection.ts`) ignores any selection whose anchor or focus touches our popup or button. Nobody predicted (2) from the code; only the browser showed it. Confirmed in the v10 live test on both sites.
 - **TESTING LESSON: WHEN A CHECK HAS TWO HALVES, THE ONE THAT IS HARDER TO SEE IS THE ONE THAT GETS SKIPPED.** v10's T9 asked for the count of dropped follow-ups "in the prompt and the popup note". The console report was right in front of me; the popup note was not, and it did not exist (never built, missed by the self-review and the independent review). I confirmed the half I could see and called the check passed; the gap was found only while the results were being written up. For any check with more than one place to look, confirm each place separately and say which ones were seen, and write live checklist steps so that each half is its own line.
 - **RECURRING FAILURE MODE: a well-formed prompt with the wrong content in it, and no error.** The worst bugs in this project don't crash or log anything; they send Gemini a plausible prompt with the wrong content (or the right content in the wrong order), and the explanation just comes out subtly off. **This has now happened five times in the list below, plus one caused by a fix (the bullet after the list), and no test caught any of them. Each was found by reading (live output, or the code and design), not by running anything. It is a pattern, not a coincidence:**
@@ -253,7 +279,52 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
 ## Current status
 
-- **Current version:** v11 (Gemini support), **not started**. v10 is complete. 493 unit tests pass.
+- **Current version:** v11 (Gemini app support), **in progress: Phase 0**, on branch `v11-gemini-app`. No adapter code yet.
+  - **Done:** probes 0–2, and the Trusted Types test (not a blocker; see "Development gotchas").
+  - **Kept on the branch, uncommitted:** the one code change so far, `https://gemini.google.com/*` added to the content script's `matches`. It was the Trusted Types test build, and v11 needs it anyway.
+  - **Discarded:** the first six fixtures (a real work chat).
+  - **Replaced (2026-11-19):** seven throwaway-chat fixtures, `fixtures/gemini-app-*.html`, untracked. The signed image URL is replaced. The plan's §2 is re-verified against them.
+  - **Added (2026-11-19):** two more fixtures, `streaming` and `two-code-blocks`, both untracked.
+    - **Finish signal confirmed:** `response-footer.complete` is absent while writing and present on all 8 finished answers.
+    - **`.pending`** marks the blocks still arriving.
+    - **`processing-state-visible` and `response-container-header-processing-state` mean nothing:** both are present in all 9.
+  - **Decided 2026-11-19:** rich cards, inserted search images and code the model ran are all left out (see the v11 decisions). Code the model ran still needs one more capture before its selector can be written.
+  - **Skipped:** C5, the thinking capture. No "Show thinking" control appears on the user's Gemini app. The thinking exclusion will be tested only with synthetic text in a real turn, so it is not proven to catch real thoughts until a real C5 exists.
+  - **Done 2026-11-19:**
+    - **The 3-turn capture** (`gemini-app-three-turns.html`): the turns are the only, direct children of `infinite-scroller`.
+    - **The URL shapes:**
+      - the chat id is `/app/<16 hex>`;
+      - **a second account adds `/u/N/` before `/app`**, so the id is matched anywhere in the path, never anchored to its start;
+      - **a brand-new chat has no id** (`/app`), and the adapter does nothing until it has one.
+  - **Probe 3, read-only steps (2026-12-03, a 31-turn chat):**
+    - **The Gemini app keeps every turn it loads:** one chain, nothing left, no detached windows on fast drags, no recycling.
+    - **Turn ids are durable** across reloads and across weeks.
+    - **A sidebar switch removes the old chat** rather than hiding it.
+    - **Two `infinite-scroller`s always exist, one empty,** so the root is picked by its turns and its chat id, never by position.
+    - **0 turns are mounted for a moment during a switch;** that means "not ready".
+    - **The `jslog` chat id never disagreed with the URL.**
+    - **`TurnSequence` stays,** in its simplest regime: positions still have to be numbered as history loads above. Its checks are what would catch Gemini changing.
+    - **Persisting the index across reloads** (possible because the ids are durable) is a later version, not v11.
+  - **Probe 3, write steps (2026-12-03):**
+    - The finish passes through "pending cleared, footer not yet `complete`".
+    - A new turn briefly has no id.
+    - **A stopped answer is marked `complete`.** It has no `message-actions`.
+    - **A regenerate gives the turn a new id.**
+    - **An edit replaces everything from the edited turn on.**
+
+    Unchanged `TurnSequence` would turn every regenerate into a reset with a note, and an edit of the first message into a "detached" window. Decisions 9–11 fix this with a `keepsEverything` option (accepted 2026-12-04).
+  - **Stopped capture (2026-12-04, `gemini-app-stopped.html`):** "You stopped this response" sits in a `response-info-line`, outside `message-content`, so it needs no exclusion. That element may carry other status messages, so its presence alone does not mean "stopped".
+  - **Phase 0 complete.** Non-blocking leftovers: a capture of code the model ran, a thinking panel, `/u/1/app/<id>` seen live.
+  - **Phase 2:** **T1 done** (`0f0041d`):
+    - the registry maps gemini.google.com to `'gemini-app'`, and `getAdapter()` still returns `null` for it;
+    - `matches` includes gemini.google.com;
+    - every "Gemini" meaning our LLM now says "the Gemini API", guarded by `src/naming.test.ts`.
+
+    496 tests pass. **Run vitest from PowerShell:** through Git Bash every suite fails with "reading 'config'".
+
+    **T3a done:** `TurnSequence`'s `keepsEverything` option (decision 9), plus the user's reused-number test. 511 tests pass. **Next: T2** (the reader), then T3b (the adapter).
+
+  v10 is complete.
 - **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10 (v6 is deferred, not done)
 - **Remaining order:** v11, v12, v13, then v6 (deferred; see "Plan change")
 - **Notes:**
