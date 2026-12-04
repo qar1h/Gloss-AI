@@ -1,0 +1,465 @@
+// Gemini app (gemini.google.com) message DOM -> typed blocks (v11 T2). All Gemini app selectors for
+// message CONTENT live here and in geminiApp.ts; every one was read off the captured fixtures
+// (fixtures/gemini-app-*.html). "Gemini app" is the chat site; our LLM is the Gemini API (src/llm/).
+//
+// What the fixtures showed, and what this file does about it:
+//  - A message is identified by its widest element (`user-query`, `model-response`), which holds a lot
+//    that is not the message: screen-reader labels, source chips INSIDE paragraphs, suggested
+//    follow-ups, code labels, cards, images, footers, disclaimers. So nothing here takes a block's
+//    `textContent`: the reader WALKS, skipping a named list of exclusions (EXCLUSIONS, each with why
+//    and where it was seen), and writes formulas once from their `data-math` source.
+//  - Prose blocks are children of `div.markdown-main-panel`. Every other component (code, a table,
+//    follow-ups, a card, an image, even an inline source footnote) is wrapped in `response-element`,
+//    and what is inside decides what it is.
+//  - Code is `code-block > … > pre`, plain text with real-space indentation (no editor, no windowing).
+//    The label ("Python") and buttons sit beside the `pre` in `.code-block-decoration`.
+//  - KaTeX holds each formula three times; `[data-math]` holds its source once.
+//  - A user question is `p.query-text-line` per line (an empty one for a blank line), beside a hidden
+//    `h5` that repeats the whole question.
+//
+// Accounting. Every read can record, per text node, what happened to it: read, read as a formula, or
+// left out by which exclusion. `accountAnswer` / `accountUser` turn that into a per-text-node report
+// that tests check over every fixture: text that is neither read nor excluded is "unread", and text
+// read from inside a custom element (a site component) that is not in KNOWN_COMPONENTS is
+// "unfamiliar". Unfamiliar text is still read (an unfamiliar layout must not lose content live), but
+// it fails the tests, so new site chrome shows up as a failure instead of as index pollution.
+//
+// Nothing here changes the page.
+
+import type { Block } from '../rag/types';
+
+/** Why a highlight inside an excluded part gets a popup reason instead of an explanation (geminiApp.ts words it). */
+export type ExclusionReason = 'thinking' | 'card' | 'image' | 'ran-code';
+
+export interface Exclusion {
+  /** Stable label, used in the accounting report and in tests. */
+  name: string;
+  /** Whether `el` is this excluded part. By tag name for custom elements, by class otherwise, as found. */
+  matches(el: Element): boolean;
+  why: string;
+  /** Fixtures where it was seen (each is checked to really contain it). */
+  seenIn: string[];
+  /** True if it holds text in at least one of those fixtures (checked). */
+  holdsText: boolean;
+  /** Set when a highlight inside it gets a reason in the popup. */
+  reason?: ExclusionReason;
+}
+
+const sel =
+  (selector: string) =>
+  (el: Element): boolean =>
+    el.matches(selector);
+
+const f = (...names: string[]) => names.map((n) => `gemini-app-${n}.html`);
+
+export const EXCLUSIONS: readonly Exclusion[] = [
+  // Hold text in the fixtures.
+  {
+    name: 'screen-reader label',
+    matches: sel('.cdk-visually-hidden'),
+    why: 'screen-reader-only labels: the h5 before a question repeats the whole question ("You said …"), the h6 before an answer names the model',
+    seenIn: f('code', 'formula', 'table', 'three-turns'),
+    holdsText: true,
+  },
+  {
+    name: 'source chip',
+    matches: sel('sources-carousel-inline, source-inline-chip'),
+    why: 'the title of a cited source, placed inside a paragraph; read, it would be glued into the sentence',
+    seenIn: f('attachment', 'sources', 'three-turns'),
+    holdsText: true,
+  },
+  {
+    name: 'suggested follow-ups',
+    matches: sel('follow-up'),
+    why: "the site's suggested next questions, which would read as answer content",
+    seenIn: f('code', 'formula', 'table'),
+    holdsText: true,
+  },
+  {
+    name: 'code label',
+    matches: sel('.code-block-decoration'),
+    why: 'the language label ("Python", "Code output") and the download/copy buttons above a code block',
+    seenIn: f('code', 'math', 'two-code-blocks'),
+    holdsText: true,
+  },
+  {
+    name: 'response header',
+    matches: sel('.response-container-header'),
+    why: 'controls above an answer, such as the "Show code" toggle when the model ran code',
+    seenIn: f('math', 'code'),
+    holdsText: true,
+  },
+  {
+    name: 'response footer',
+    matches: sel('.response-footer'),
+    why: 'status below an answer: the sources list, disclaimers and the "You stopped this response" line',
+    seenIn: f('stopped', 'code'),
+    holdsText: true,
+  },
+  {
+    name: 'response disclaimers',
+    matches: sel('model-response-disclaimers'),
+    why: 'the "…can make mistakes" line the site puts beside the last answer of a chat',
+    seenIn: f('three-turns', 'two-code-blocks', 'code'),
+    holdsText: true,
+  },
+  // Decided out of scope (decisions 6-8), with a reason in the popup.
+  {
+    name: 'rich card',
+    matches: sel('card'),
+    why: 'an interactive card (weather, …): data mixed with control labels, one reader per card type would be needed (decision 6)',
+    seenIn: f('sources'),
+    holdsText: true,
+    reason: 'card',
+  },
+  {
+    name: 'inserted image',
+    matches: sel('single-image'),
+    why: 'an image the site inserted into the answer, with its caption and credit; images are out of scope (decisions 4 and 7)',
+    seenIn: f('prose', 'stopped'),
+    holdsText: true,
+    reason: 'image',
+  },
+  {
+    name: 'code the model ran',
+    // PROVISIONAL (2026-12-04): a code block with a result divider, which only code the model ran
+    // has (its output follows the divider). Structural, so it does not depend on "Show code", which
+    // only flips `display` (decision 8: never key off view state). Seen in one answer; capture 6a
+    // (ran code next to ordinary code, "Show code" closed and open) is what confirms it.
+    matches: (el) => el.tagName.toLowerCase() === 'code-block' && el.querySelector('.code-result-divider') !== null,
+    why: "the model's own working, like thinking, plus its output; hidden until asked for (decision 8)",
+    seenIn: f('math'),
+    holdsText: true,
+    reason: 'ran-code',
+  },
+  // Present, but empty in every fixture. Kept because each is a place where non-answer text appears.
+  {
+    name: 'thinking panel',
+    matches: sel('thinking-overlay'),
+    why: "the model's thoughts: its scratchpad, not its answer (decision 3)",
+    seenIn: f('code', 'math', 'stopped'),
+    holdsText: false,
+    reason: 'thinking',
+  },
+  { name: 'sources list', matches: sel('sources-list'), why: 'the list of sources under an answer', seenIn: f('code', 'sources'), holdsText: false },
+  { name: 'source footnote', matches: sel('source-footnote'), why: 'an inline citation marker inside a paragraph', seenIn: f('attachment', 'sources'), holdsText: false },
+  { name: 'overview carousel', matches: sel('overview-carousel'), why: 'a carousel of search results above an answer', seenIn: f('sources', 'three-turns'), holdsText: false },
+  { name: 'copy button', matches: sel('copy-button'), why: 'the copy control of an answer', seenIn: f('code', 'table'), holdsText: false },
+  { name: 'message actions', matches: sel('message-actions'), why: 'the action bar under an answer (rate, share, copy, redo)', seenIn: f('code', 'table'), holdsText: false },
+  { name: 'memories banner', matches: sel('sensitive-memories-banner'), why: 'a notice about saved memories', seenIn: f('code', 'stopped'), holdsText: false },
+  {
+    name: 'info disclaimers',
+    matches: sel('election-info-disclaimer, finance-info-disclaimer'),
+    why: 'topic notices (elections, finance) the site adds to some answers',
+    seenIn: f('code', 'stopped'),
+    holdsText: false,
+  },
+  {
+    name: 'plan notices',
+    matches: sel('freemium-rag-disclaimer, freemium-file-upload-near-quota-disclaimer, freemium-file-upload-quota-exceeded-disclaimer'),
+    why: 'notices about the account plan and upload quota',
+    seenIn: f('code', 'stopped'),
+    holdsText: false,
+  },
+  { name: 'attachments', matches: sel('user-query-file-carousel'), why: 'the files attached to a question (their names, a preview); contents are never on the page', seenIn: f('attachment'), holdsText: false },
+  { name: 'question buttons', matches: sel('.luminous-actions-container'), why: 'the icon buttons beside a question (copy, edit)', seenIn: f('code', 'stopped'), holdsText: false },
+];
+
+/**
+ * Custom elements (site components) that the reader may read text from. Each was seen holding
+ * answer or question text in the fixtures. Anything else that holds read text is "unfamiliar".
+ */
+export const KNOWN_COMPONENTS: ReadonlySet<string> = new Set([
+  'user-query', // the question
+  'user-query-content', // its body
+  'model-response', // the answer
+  'response-container', // its frame
+  'model-response-content', // its body
+  'structured-content-container', // around message-content
+  'message-content', // the markdown panel's host
+  'response-element', // the wrapper around every non-markdown component (code, table, …)
+  'code-block', // an ordinary code block (code the model ran is an exclusion)
+  'table-block', // a table
+]);
+
+/** The exclusion `el` is, if any. */
+export function exclusionOf(el: Element): Exclusion | null {
+  return EXCLUSIONS.find((e) => e.matches(el)) ?? null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading
+
+type Trace = Map<Node, string>;
+
+const READ = 'read';
+const FORMULA = 'formula';
+/** Elements that are blocks of their own wherever they appear, so line text never swallows them. */
+const NESTED = 'ul, ol, table, pre, code-block, .math-block, blockquote';
+/** Elements that end a line of text, inside a list item or a cell. */
+const LINE_BREAKS = /^(p|div|br|h[1-6]|li|section|tr|td|th)$/;
+const INLINE_TAGS = /^(span|a|strong|b|em|i|u|s|code|sub|sup|mark|small|abbr|kbd|del|ins|time|label|font|br)$/;
+// A seam is where excluded content or a block boundary was: a word boundary, unless whitespace or
+// closing punctuation is already there. Built at run time; never a raw control character in source.
+const SEAM = String.fromCharCode(1);
+
+function collapse(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function resolveSeams(text: string): string {
+  return text
+    .replace(new RegExp(`${SEAM}+`, 'g'), SEAM)
+    .replace(new RegExp(`\\s${SEAM}|${SEAM}(?=\\s)`, 'g'), (m) => m.replace(SEAM, ''))
+    .replace(new RegExp(`${SEAM}(?=[,.;:!?)\\]])`, 'g'), '')
+    .replace(new RegExp(SEAM, 'g'), ' ');
+}
+
+function normalizeCode(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '');
+}
+
+function markAll(el: Node, mark: string, trace?: Trace): void {
+  if (!trace) return;
+  if (el.nodeType === 3) {
+    trace.set(el, mark);
+    return;
+  }
+  for (const child of Array.from(el.childNodes)) markAll(child, mark, trace);
+}
+
+function isFormula(el: Element): boolean {
+  return el.hasAttribute('data-math');
+}
+
+function formulaText(el: Element, trace?: Trace): string {
+  markAll(el, FORMULA, trace);
+  const tex = collapse(el.getAttribute('data-math') ?? '');
+  return el.classList.contains('math-block') ? `$$${tex}$$` : `$${tex}$`;
+}
+
+/**
+ * The text of `el` as one line of prose: formulas once, exclusions out (leaving a word boundary),
+ * and every element matching NESTED skipped (the caller reads those as blocks of their own).
+ */
+function lineText(el: Element, trace?: Trace): string {
+  let out = '';
+  const walk = (node: Node): void => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        out += child.textContent ?? '';
+        if (trace) trace.set(child, READ);
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const e = child as Element;
+      const excluded = exclusionOf(e);
+      if (excluded) {
+        markAll(e, `excluded ${excluded.name}`, trace);
+        out += SEAM;
+      } else if (isFormula(e) && !e.classList.contains('math-block')) {
+        out += formulaText(e, trace);
+      } else if (e.matches(NESTED)) {
+        out += SEAM; // read as its own block by readNested
+      } else if (LINE_BREAKS.test(e.tagName.toLowerCase())) {
+        out += SEAM;
+        walk(e);
+        out += SEAM;
+      } else {
+        walk(e);
+      }
+    }
+  };
+  walk(el);
+  return collapse(resolveSeams(out));
+}
+
+function push(out: Block[], type: Block['type'], text: string): void {
+  if (text) out.push({ type, text });
+}
+
+/** The blocks nested inside `el` that lineText skipped, in order, through any wrappers. */
+function readNested(el: Element, out: Block[], trace?: Trace): void {
+  for (const child of Array.from(el.children)) {
+    if (exclusionOf(child)) continue; // already marked by lineText
+    if (child.matches(NESTED)) readBlock(child, out, trace);
+    else if (child.querySelector(NESTED)) readNested(child, out, trace);
+  }
+}
+
+function readList(list: Element, out: Block[], trace?: Trace): void {
+  for (const li of Array.from(list.children)) {
+    if (li.tagName.toLowerCase() !== 'li') {
+      readBlock(li, out, trace);
+      continue;
+    }
+    push(out, 'list-item', lineText(li, trace));
+    readNested(li, out, trace);
+  }
+}
+
+function readTable(table: Element, out: Block[], trace?: Trace): void {
+  for (const row of Array.from(table.querySelectorAll('tr'))) {
+    if (row.closest('table') !== table) continue; // a nested table's rows are read when it is reached
+    const cells = Array.from(row.children).filter((c) => /^(td|th)$/i.test(c.tagName));
+    const values = cells.map((c) => lineText(c, trace));
+    if (values.some(Boolean)) push(out, 'list-item', values.join(' | ').trim());
+    for (const cell of cells) readNested(cell, out, trace);
+  }
+}
+
+function readCode(pre: Element, out: Block[], trace?: Trace): void {
+  markAll(pre, READ, trace);
+  push(out, 'code', normalizeCode(pre.textContent ?? ''));
+}
+
+function isInline(el: Element): boolean {
+  if (exclusionOf(el)) return false;
+  if (isFormula(el)) return !el.classList.contains('math-block');
+  return INLINE_TAGS.test(el.tagName.toLowerCase()) && !el.querySelector(`${NESTED}, p, div, h1, h2, h3, h4, h5, h6`);
+}
+
+/** One element at block level. */
+function readBlock(el: Element, out: Block[], trace?: Trace): void {
+  const excluded = exclusionOf(el);
+  if (excluded) return markAll(el, `excluded ${excluded.name}`, trace);
+  const tag = el.tagName.toLowerCase();
+
+  if (isFormula(el) && el.classList.contains('math-block')) return push(out, 'paragraph', formulaText(el, trace));
+  if (tag === 'p') {
+    push(out, 'paragraph', lineText(el, trace));
+    return readNested(el, out, trace);
+  }
+  if (/^h[1-6]$/.test(tag)) return push(out, 'heading', lineText(el, trace));
+  if (tag === 'ul' || tag === 'ol') return readList(el, out, trace);
+  if (tag === 'table') return readTable(el, out, trace);
+  if (tag === 'pre') return readCode(el, out, trace);
+  if (tag === 'blockquote') {
+    push(out, 'blockquote', lineText(el, trace));
+    return readNested(el, out, trace);
+  }
+  readContainer(el, out, trace);
+}
+
+/**
+ * A container's children in order. Text and inline elements next to each other form a paragraph
+ * (nothing beside a block is dropped); every other element is read as a block.
+ */
+function readContainer(el: Element, out: Block[], trace?: Trace): void {
+  let run = '';
+  const flush = () => {
+    push(out, 'paragraph', collapse(resolveSeams(run)));
+    run = '';
+  };
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === 3) {
+      run += node.textContent ?? '';
+      if (trace && (node.textContent ?? '').trim()) trace.set(node, READ);
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+    const child = node as Element;
+    const excluded = exclusionOf(child);
+    if (excluded) {
+      markAll(child, `excluded ${excluded.name}`, trace);
+      run += SEAM;
+    } else if (isInline(child)) {
+      run += isFormula(child) ? formulaText(child, trace) : `${SEAM}${lineText(child, trace)}${SEAM}`;
+    } else {
+      flush();
+      readBlock(child, out, trace);
+    }
+  }
+  flush();
+}
+
+/** An answer (`model-response`, the widest answer element) as ordered blocks. */
+export function answerBlocks(response: Element, trace?: Trace): Block[] {
+  const out: Block[] = [];
+  readContainer(response, out, trace);
+  return out;
+}
+
+/**
+ * A question (`user-query`) as paragraphs: one `p.query-text-line` per line, a blank line (an empty
+ * line) separating paragraphs, line breaks inside a paragraph kept. The hidden label is excluded.
+ */
+export function userBlocks(query: Element, trace?: Trace): Block[] {
+  const lines: string[] = [];
+  const visit = (el: Element): void => {
+    for (const child of Array.from(el.children)) {
+      const excluded = exclusionOf(child);
+      if (excluded) markAll(child, `excluded ${excluded.name}`, trace);
+      else if (child.matches('p.query-text-line')) lines.push(lineText(child, trace));
+      else visit(child);
+    }
+  };
+  visit(query);
+  const out: Block[] = [];
+  const paragraphs: string[][] = [[]];
+  for (const line of lines) {
+    if (line) paragraphs[paragraphs.length - 1]!.push(line);
+    else if (paragraphs[paragraphs.length - 1]!.length > 0) paragraphs.push([]);
+  }
+  for (const p of paragraphs) push(out, 'paragraph', p.join('\n'));
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Accounting
+
+export interface TextAccount {
+  /** 'read', 'formula', 'excluded <name>', 'unread', or 'unfamiliar <tag>'. */
+  mark: string;
+  length: number;
+  /** Where it is, by structure only (tags and first class), never text. */
+  path: string;
+}
+
+function pathOf(node: Node, root: Element): string {
+  const parts: string[] = [];
+  for (let el = node.parentElement; el && el !== root.parentElement; el = el.parentElement) {
+    const cls = el.classList?.[0];
+    parts.unshift(`${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`);
+  }
+  return parts.join(' > ');
+}
+
+function unfamiliarAncestor(node: Node, root: Element): string | null {
+  for (let el = node.parentElement; el && el !== root.parentElement; el = el.parentElement) {
+    const tag = el.tagName.toLowerCase();
+    if (tag.includes('-') && !KNOWN_COMPONENTS.has(tag)) return tag;
+  }
+  return null;
+}
+
+function account(root: Element, read: (root: Element, trace: Trace) => void): TextAccount[] {
+  const trace: Trace = new Map();
+  read(root, trace);
+  const result: TextAccount[] = [];
+  const walk = (node: Node): void => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 1) walk(child);
+      else if (child.nodeType === 3 && (child.textContent ?? '').trim()) {
+        let mark = trace.get(child) ?? 'unread';
+        if (mark === READ || mark === FORMULA) {
+          const unfamiliar = unfamiliarAncestor(child, root);
+          if (unfamiliar) mark = `unfamiliar ${unfamiliar}`;
+        }
+        result.push({ mark, length: (child.textContent ?? '').trim().length, path: pathOf(child, root) });
+      }
+    }
+  };
+  walk(root);
+  return result;
+}
+
+/** What happened to every piece of text in an answer when it was read. */
+export function accountAnswer(response: Element): TextAccount[] {
+  return account(response, (root, trace) => void answerBlocks(root, trace));
+}
+
+/** What happened to every piece of text in a question when it was read. */
+export function accountUser(query: Element): TextAccount[] {
+  return account(query, (root, trace) => void userBlocks(root, trace));
+}

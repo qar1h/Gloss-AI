@@ -1,0 +1,768 @@
+# v11: Gemini app (gemini.google.com) Support — Plan, Phase 0 (before any capture)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. Work on a plain branch (`v11-gemini-app`), no ledger, no worktree. Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** Highlighting text on gemini.google.com gives a correct explanation, with chunking, indexing and retrieval working on its chats, and claude.ai and chatgpt.com behaving exactly as they do today.
+
+**Status of this document:** written BEFORE any Gemini fixture exists. Everything about Gemini's DOM below is either (a) a question with the capture or probe that answers it, or (b) a hypothesis marked **UNVERIFIED**. No selector in this file may be used in code. The fixtures decide. Phase 1 replaces the hypotheses with what the fixtures show.
+
+## Naming (read first)
+
+"Gemini" now means two different things in this project:
+
+| Term in this plan | What it is | Where it lives |
+|---|---|---|
+| **Gemini app** (the site) | gemini.google.com, the chat site we read | `src/sites/geminiApp*.ts` (new), fixtures `fixtures/gemini-app-*.html` |
+| **Gemini API** (our LLM) | the `streamGenerateContent` endpoint that writes our explanations | `src/llm/gemini.ts` (unchanged) |
+
+Proposed: `SiteId = 'gemini-app'`, adapter `geminiAppAdapter`. "Gemini app" is Google's own name for the site, and it keeps `grep gemini` readable: `llm/gemini` is the API, `sites/geminiApp` is the site.
+
+**Places that are ambiguous today** (found by grep; all are outside `src/sites/`):
+
+| Where | Text | Problem on gemini.google.com |
+|---|---|---|
+| `src/content/explainCall.ts:35` | "No reply from Gemini for 60 seconds…" | Reads as "the site didn't reply". User-visible. |
+| `src/background/handleExplain.ts:53` | "Unknown error while calling Gemini." | User-visible. |
+| `src/llm/gemini.ts:59,65,109,118,177` | "Gemini blocked the request…", "Gemini stopped without a full answer…", "Gemini request failed (…)", "Gemini response had no readable body.", "Gemini returned no text…" | User-visible in the popup's error line. |
+| `src/content/index.ts:147`, `src/content/threadState.ts:172` | debug label "prompt sent to Gemini" | Console only, still ambiguous. |
+| `CLAUDE.md`, Known limitations | "Gemini is a different model from the one that wrote the answer" | On the Gemini app the answer WAS written by a Gemini model. What stays true: our explanation is a separate API call with no memory of that chat. |
+| `CLAUDE.md`, v11 heading and status | "Gemini support" | Fine as a title, but should say "Gemini app (gemini.google.com)". |
+
+Fine as they are: `handleExplain.ts:26` ("No Gemini API key set"), the options page ("Gemini API key"), every comment inside `src/llm/`.
+
+**Proposal:** reword the user-visible strings to "the Gemini API" (wording only, no behaviour change, Task 1). These are outside `src/sites/`. They are cosmetic, but they are the first thing v11 has to change outside `src/sites/`.
+
+---
+
+## 1. What to capture (you, before anything else)
+
+### Why so many
+
+v8's lesson: one chat showed one answer renderer, and anchoring on it broke every answer of a chat in the other layout. On the Gemini app, the features most likely to render answers differently are **thinking models, Google Search grounding (source chips), Canvas, Deep Research, image generation, Gems, attachments, and older chats**. The capture list covers each one, so the widest common element can be found from evidence.
+
+### Privacy rules for capturing (the fixtures are committed to a public repo)
+
+- **Make fresh, throwaway chats with harmless prompts** for every fixture (suggested prompts below). Never capture a real working chat.
+- **Capture only the conversation area, not the whole page.** The whole page includes your Google account name, email, avatar and the sidebar list of every chat title.
+- **Probes on your real, long chats are fine.** They print only tag names, counts and attribute names, never text.
+- An old chat (C9) may hold private content. If it does, capture it, keep it **out of `fixtures/`** (save it somewhere else), and tell me. I can read it for structure, and you then reproduce the layout in a harmless chat for the committed fixture.
+- New fixtures stay **untracked** until I have scanned them for your email, name, `googleusercontent.com` avatar URLs and token-shaped strings, and you have looked at them once.
+
+### How to capture (no editor in the loop)
+
+v8's fixtures were reformatted by the editor when they were saved (CRLF, wrapped lines, collapsed spaces), which is why they can't be trusted for whitespace. To avoid that, these are saved straight from the browser as a download, byte for byte.
+
+1. Paste this helper once into the DevTools console of the gemini.google.com tab. It reads nothing until you call it.
+
+```js
+// Gloss v11 fixture saver. Saves ONE element (the one you pass) as an HTML file, exactly as the page
+// has it, minus <script>/<style>. Downloads the file; prints nothing from the page.
+window.__glossSave = (name, el) => {
+  if (!(el instanceof Element)) return console.warn('pass an element, e.g. __glossSave("prose", $0)');
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll('script, style').forEach((n) => n.remove());
+  const path = location.pathname.replace(/[^/]+$/, '<id>'); // the URL's shape, without the chat id
+  const html = `<!-- gloss fixture, captured ${new Date().toISOString()}, path ${path} -->\n${clone.outerHTML}`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  a.download = `gemini-app-${name}.html`;
+  a.click();
+  console.log('saved gemini-app-' + name + '.html,', html.length, 'characters');
+};
+```
+
+2. Right-click the **first message** of the chat → Inspect.
+3. In the Elements panel, click upward through the parents until the blue highlight on the page covers **the whole conversation, from the first message to the last, and nothing else** (no sidebar, no top bar). Then go **one or two levels higher still**, but stop before the sidebar gets included. Going higher is deliberate: the widest stable element might be above the one that looks right, and anything extra can be ignored.
+4. In the console: `__glossSave('prose', $0)` (`$0` is the element selected in the Elements panel).
+5. Move the downloaded file into `fixtures/` with the file manager. **Don't open it in VS Code and save it**; format-on-save would undo the point of all this.
+
+### The captures, in priority order
+
+Use **Chrome**, signed into the account you normally use (Google tests layouts per account). Make every chat at least 3 turns long so the turn-to-turn structure is visible.
+
+| # | File name (`__glossSave` name) | What the chat must contain | Suggested prompt | Why |
+|---|---|---|---|---|
+| C1 | `prose` | Headings, a numbered list, a **nested** bullet list, bold/italic, a blockquote, a link; 3+ turns | "Explain how bicycle gears work. Use two headings, a numbered list, a nested bullet list and one quote." Then 2 short follow-ups. | Baseline answer and user-message structure; turn container; role markers. |
+| C2 | `code` | 2+ short code blocks in different languages, one Python block with nested indentation, and inline `code` | "Show a Python function with a nested loop and a small JavaScript equivalent." | Code block shape(s); where the language label and copy button sit, so they can be excluded. |
+| C3 | `long-code-top`, `long-code-bottom` | One code block of **300+ lines**. Save twice: scrolled so the block's first lines are on screen, then its last lines. | "Write a 350-line Python script that implements a text adventure game, in one code block." | The `.cm-gap` question (§5): is a long block fully in the DOM, or only the visible part? |
+| C4 | `table-math` | A markdown table, an inline formula, a display formula | "Give the quadratic formula as a display equation, explain each symbol with inline math, then a table comparing three ways to solve quadratics." | Table structure; how formulas are rendered (KaTeX? MathJax? images?) and whether the TeX source is in the DOM. |
+| C5 | `thinking-collapsed`, `thinking-expanded` | One answer from a **thinking** model (the "Thinking"/Pro choice). Save with the thoughts panel closed, then open. | Any question that makes it think, e.g. "What's the probability two of 23 people share a birthday? Show the reasoning." | A probable second renderer: the thoughts sit inside the answer but are not the answer. |
+| C6 | `search` | An answer that used Google Search, with source chips / citations | "What is the latest LTS version of Node.js? Cite your sources." | Citation markers inside sentences (they must not be glued into words); source cards to exclude. |
+| C7 | `streaming` | An answer **captured while it is still being written** (see below) | "Write a 1200-word essay about the history of maps." | The streaming signal. On claude.ai this was only ever inferred, never seen live, and that stayed an open issue. |
+| C8 | `attachment` | One user turn with an image or file **plus** typed text, and one turn with **only** an attachment | Upload a harmless image (e.g. a photo of a mug): "What is this?" | User-message shape with attachments; the empty-question case v5 hit on claude.ai. |
+| C9 | `old-chat` | A chat **several months old** (see the privacy rule) | none (an existing chat) | The likeliest "other renderer" case, exactly like ChatGPT's B5. |
+| C10 | `gem` | A chat inside a **Gem** (URL contains `/gem/`) | Any Gem, any harmless prompt | A different URL form; possibly a different layout. |
+| C11 | `edited`, `regenerated` | One chat where you **edited** a prompt, one where you **regenerated** an answer (if a "drafts" switcher appears, save that too) | Any | What the DOM keeps after an edit/regenerate: drafts, version switchers, more than one answer body per turn. |
+| C12 | `canvas` (optional) | A turn that opened **Canvas** | "Open a canvas and write a short Python script." | Content in a side editor rather than the chat. Probably out of scope (see decisions); needed to show a clear "can't read this" reason. |
+| C13 | `deep-research`, `image` (optional) | Only if you use these features | none | Further renderers. Skip if you never use them. |
+
+**Capturing C7 mid-stream:** select the conversation element as in step 3 first, then run this, and send the prompt within 3 seconds:
+
+```js
+{ const el = $0; setTimeout(() => __glossSave('streaming', el), 8000); console.log('saving in 8 s; send the prompt now'); }
+```
+
+**Also write down, as a short note (paths only, chat id replaced by `<id>`):** the URL of a new empty chat, of a normal chat, of a Gem chat, and of a chat in a second Google account if you have one (Google uses `/u/1/…`). Also note whether "temporary chat" gives a URL with an id.
+
+**Do not capture the long chat.** It is a real chat. Use the probes on it instead.
+
+---
+
+## Phase 0 probes (you, on the live page, about 10 minutes, text-free)
+
+These don't need any selector, because I don't know Gemini's yet. Paste each into the console of a gemini.google.com tab.
+
+### Probe 0: does the page enforce Trusted Types? (30 seconds)
+
+```js
+try { document.createElement('div').innerHTML = '<b>x</b>'; console.log('innerHTML allowed in the page world'); }
+catch (e) { console.log('Trusted Types ENFORCED in the page world:', e.message); }
+```
+
+The popup puts sanitized markdown into the page with `innerHTML` (`src/content/ui/popup.ts:230,237,441,447`). If Google's page enforces Trusted Types, that may throw. **The result in the page world does not settle it for us**, because a content script runs in an isolated world and may be exempt (UNVERIFIED). If the probe says ENFORCED, the first build checks the extension's own world; if we are affected too, the fix is a Trusted Types policy plus DOMPurify's `RETURN_TRUSTED_TYPE`, in `popup.ts`. That would be a change outside `src/sites/` (see §6).
+
+### Probe 1: virtualization, using what appears and disappears while you scroll
+
+Open your **longest** Gemini app chat, at the bottom. Paste, then **scroll slowly all the way to the top** (wait for older messages to load each time it stops), then **all the way back to the bottom**, then run `__glossProbe1Stop()`.
+
+```js
+// Gloss v11 probe 1. Tracks every custom element (tag with a hyphen, which is how Angular renders
+// components) while you scroll: how many there are, how many were added and how many REMOVED.
+// Prints tag names and numbers only. Never text, never attribute values.
+(() => {
+  const ids = new WeakMap(); let next = 0;
+  const live = new Map();   // element id -> tag
+  const stats = new Map();  // tag -> counts
+  const scroller = [...document.querySelectorAll('*')]
+    .filter((e) => e.scrollHeight > e.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(e).overflowY))
+    .sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+  const startHeight = scroller?.scrollHeight;
+  const sample = (first) => {
+    const now = new Set();
+    for (const el of document.querySelectorAll('*')) {
+      const tag = el.tagName.toLowerCase();
+      if (!tag.includes('-')) continue;
+      let id = ids.get(el);
+      if (id === undefined) {
+        id = next++; ids.set(el, id); live.set(id, tag);
+        const s = stats.get(tag) ?? { atStart: 0, added: 0, removed: 0, fewest: Infinity, most: 0 };
+        if (first) s.atStart++; else s.added++;
+        stats.set(tag, s);
+      }
+      now.add(id);
+    }
+    for (const [id, tag] of live) if (!now.has(id)) { stats.get(tag).removed++; live.delete(id); }
+    const count = new Map();
+    for (const tag of live.values()) count.set(tag, (count.get(tag) ?? 0) + 1);
+    for (const [tag, s] of stats) { const c = count.get(tag) ?? 0; s.fewest = Math.min(s.fewest, c); s.most = Math.max(s.most, c); }
+  };
+  sample(true);
+  const timer = setInterval(() => sample(false), 200);
+  window.__glossProbe1Stop = () => {
+    clearInterval(timer); sample(false);
+    const shadowHosts = new Set([...document.querySelectorAll('*')].filter((e) => e.shadowRoot).map((e) => e.tagName.toLowerCase()));
+    console.log('scroller found:', !!scroller, '| its height at start:', startHeight, '| now:', scroller?.scrollHeight,
+      '| iframes:', document.querySelectorAll('iframe').length, '| elements with a shadow root:', [...shadowHosts]);
+    console.table(Object.fromEntries([...stats].filter(([, s]) => s.atStart + s.added > 1)));
+  };
+  console.log('recording: scroll slowly to the very top, then back to the bottom, then run __glossProbe1Stop()');
+})();
+```
+
+Paste the table back, and tell me roughly how many prompts the chat has. How to read it:
+
+| What the turn-like tag shows | Meaning |
+|---|---|
+| `added` > 0, `removed` = 0, and the scroller grew | **Lazy-loads older history and keeps everything.** The best case: the mounted turns are always one unbroken run ending at the newest message. |
+| `removed` > 0 (thousands of px of scrolling) | **Unmounts what scrolled away.** A window like ChatGPT's (contiguous) or islands like claude.ai's. Probe 3 tells which. |
+| `added` = `removed` = 0 and `most` ≈ number of turns | The whole chat is in the DOM at once. |
+
+`removed` can also come from Angular re-rendering a component that never left the screen, so probe 3 (identity, after the fixtures) confirms whatever this suggests. The last line also answers two risk questions: **elements with a shadow root** (§5, §6) and **iframes** (content we cannot read at all).
+
+### Probe 2: what changes while an answer is being written
+
+Paste, send a prompt that gives a long answer, wait until it has **completely finished**, then run `__glossProbe2Stop()`.
+
+```js
+// Gloss v11 probe 2. Records which attributes change on the page while an answer streams.
+// Values are shown only for class (as added/removed class names), aria-busy and short data-*;
+// for everything else only the attribute's name. Never text.
+(() => {
+  const seen = new Map();
+  const show = (name, v) => v == null ? '(none)' : (name === 'aria-busy' || (name.startsWith('data-') && v.length <= 40)) ? v : `(${v.length} chars)`;
+  const obs = new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type !== 'attributes' || r.attributeName === 'style') continue;
+      const tag = r.target.tagName.toLowerCase(), name = r.attributeName, now = r.target.getAttribute(name);
+      let change;
+      if (name === 'class') {
+        const before = new Set((r.oldValue ?? '').split(/\s+/).filter(Boolean)), after = new Set((now ?? '').split(/\s+/).filter(Boolean));
+        change = [...after].filter((c) => !before.has(c)).map((c) => '+' + c).concat([...before].filter((c) => !after.has(c)).map((c) => '-' + c)).join(' ');
+        if (!change) continue;
+      } else change = `${show(name, r.oldValue)} -> ${show(name, now)}`;
+      const key = `${tag} [${name}] ${change}`;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    }
+  });
+  obs.observe(document.body, { attributes: true, attributeOldValue: true, subtree: true });
+  window.__glossProbe2Stop = () => { obs.disconnect(); console.table([...seen].map(([change, times]) => ({ change, times }))); };
+  console.log('recording: send a prompt, wait until the answer has fully finished, then run __glossProbe2Stop()');
+})();
+```
+
+What I am looking for: something that flips once at the start and once at the end of the answer (an attribute, a class, `aria-busy`, a stop button that appears and goes away). That becomes `isStreaming` and `observedAttributes`. The C7 fixture is the same moment frozen in HTML.
+
+---
+
+## Phase 0 results (2026-11-17)
+
+**DISCARDED (2026-11-18), user's decision.** The six first-round files below came from a real work chat (project paths, a screenshot, a signed image URL), so they were deleted from `fixtures/`, never committed. The tests cite only the second round.
+
+**Second round (2026-11-19): seven throwaway-chat fixtures** (raw blob downloads, no editor involved, 0 CR characters), now in `fixtures/` as:
+- `gemini-app-prose.html`: headings, nested lists, prose, 4 inline formulas, and an inserted search image with a caption.
+- `gemini-app-code.html`: a 16-line Python block.
+- `gemini-app-table.html`: a 5-row table.
+- `gemini-app-formula.html`: 23 formulas, 2 of them display.
+- `gemini-app-math.html`: 11 inline formulas, lists, and **code the model ran**.
+- `gemini-app-attachment.html`: an image attachment, plus inline source chips.
+- `gemini-app-sources.html`: a web search, with a source chip and a weather card.
+
+They are still untracked. Each holds one turn. §2 below is now re-confirmed against them.
+
+**Privacy (second round):**
+- **Fixed:** the signed attachment preview URL (332 characters, `lh3.googleusercontent.com`) is replaced by `https://placeholder.invalid/gemini-app-attachment-preview.png`.
+- **Checked, harmless:** no email, API key or OAuth token.
+- **Remaining:**
+  - A public licensed thumbnail URL (`encrypted-tbn1.gstatic.com`) in `prose`.
+  - Google's `jslog` analytics attributes, base64 of `[["r_<turn id>","c_<chat id>",…,"rc_<draft id>",…]]`. They contain these throwaway chats' ids, which are useless without the account.
+  - The weather question names a city ("…weather in Chennai"). It is the user's own wording, not something detected; if that is the user's home city, it is theirs to keep or recapture.
+
+**Fixtures received, first round (now deleted)** (untracked; raw blob downloads, so for the first time in this project their whitespace can be trusted): `gemini-prose.html`, `gemini-lists.html`, `gemini-code.html`, `gemini-math.html` (code + inline math), `gemini-attachment.html`, `gemini-three-turns.html`. Each holds **one turn** (`.conversation-container`), captured below the turn list. `gemini-three-turns.html` is three real turns inside a **hand-made** `<div id="conversation-run">` wrapper, so its parent structure is not real and no test may rely on it. Its first turn is the same turn as `gemini-prose.html`.
+
+**Privacy:** no email, name or token-shaped string. One signed image URL (`lh3.googleusercontent.com/gg/…`, the uploaded image's preview in `gemini-attachment.html`) must be replaced with a placeholder before committing. **The chats are real working chats** (a finance Angular project: file paths, a screenshot of the app), not throwaway ones. Committing them is the user's call; until then they stay untracked. When they are added, they are renamed to `gemini-app-*.html` (decision 1).
+
+**Probes (user, live):**
+- **Probe 0: Trusted Types IS enforced in the page world** ("This document requires 'TrustedHTML' assignment"). The extension's isolated world is still untested, and that is what decides it (see "Still needed").
+- **Trusted Types in the isolated world (2026-11-18): NOT A BLOCKER.** The test build added only `https://gemini.google.com/*` to `matches`. The same three lines ran on the same page at the same moment, in two console contexts:
+
+  | Line | "Highlight Explainer" context (our content script) | "top" context (the page) |
+  |---|---|---|
+  | 1. `innerHTML = '<b>x</b>'` | allowed | **BLOCKED**: "This document requires 'TrustedHTML' assignment." |
+  | 2. our own policy | allowed | allowed |
+  | 3. `DOMParser.parseFromString` | allowed | **BLOCKED**: same message |
+
+  The content script's isolated world is exempt from the page's Trusted Types CSP. `popup.ts` needs no change, and neither does DOMPurify's use of `DOMParser`. The contrast with "top" shows the test ran in the right context: the page itself is still restricted. The one-line `matches` change stays on the branch, because v11 needs it anyway.
+- **Probe 1: no shadow roots** (0 open shadow roots; `attachShadow` is native). The selection-code risk and the possible interface change are gone. Turns went from 10 to 20 while scrolling up: the last turn stayed, ten were added above it, and scrolling to the top afterwards lost nothing and added nothing. This points to **progressive history loading that keeps what it loaded**, not a sliding window. Not confirmed: the chat had only 20 turns.
+
+## 2. How the Gemini app's DOM answers each adapter question (verified in the seven second-round fixtures, 2026-11-19)
+
+```
+div.conversation-container#<16 hex>              the TURN; its id is the only identity in the turn
+├── user-query                                    the QUESTION (no id)
+│   └── … div.query-text
+│       ├── h5.cdk-visually-hidden.screen-reader-user-query-label   EXCLUDE: "You said " + the whole question
+│       └── p.query-text-line × N                 one per line; a blank line is an empty p
+│   (also: user-query-file-carousel = attachments; div.luminous-actions-container = icon buttons)
+└── model-response                                the ANSWER (no id)
+    └── … div.response-container
+        ├── div.response-container-header         EXCLUDE. Empty, except the "Show code" toggle when the model ran code
+        ├── … div.response-content
+        │   ├── thinking-overlay                  EXCLUDE (empty in all seven)
+        │   ├── … h6.cdk-visually-hidden          EXCLUDE: "Gemini said" (always 11 characters)
+        │   ├── … message-content > div.markdown.markdown-main-panel
+        │   │     its children: p, h2, h3, ol, ul, blockquote … (prose, never wrapped)
+        │   │                   response-element.no-md (one per COMPONENT) holding one of:
+        │   │                     code-block  → READ its pre(s), skip .code-block-decoration
+        │   │                     table-block → READ the table inside
+        │   │                     follow-up   → EXCLUDE (suggested next questions)
+        │   │                     card > weather-card → RICH CARD, decision pending
+        │   │                   div.attachment-container.search-images > response-element > single-image → decision pending
+        │   │     INSIDE a p:  span.math-inline[data-math]                 → read the attribute
+        │   │                  sources-carousel-inline > source-inline-chip → EXCLUDE (source title, 6–42 chars)
+        │   │                  span > span > response-element > source-footnote → EXCLUDE (empty so far)
+        │   └── div.response-footer(.complete) > sources-list, disclaimers   (all empty)
+        └── sensitive-memories-banner, message-actions, model-response-disclaimers,
+            freemium-*-disclaimer × 3, election-/finance-info-disclaimer      (all empty)
+```
+
+| Adapter question | Answer from the fixtures |
+|---|---|
+| Turn | `.conversation-container` with a 16-hex `id`. Every fixture turn has exactly one `user-query` and one `model-response`. |
+| User vs assistant | By element: `user-query` / `model-response`. No text involved (the hidden labels are localized text and are never used). |
+| User text | `p.query-text-line`, one per line, empty `p` for a blank line. The `h5` beside them is "You said " plus the **whole** question in all seven (its length is always exactly 9 + the lines' length: 33, 54, 61, 62, 67, 78, 92). So reading `.query-text` whole puts the question in twice ("what is in this picture? what is in this picture?"). (The first round saw it cut with "…" on 86–110-character questions; excluded either way.) |
+| Answer blocks | Prose blocks are direct children of `div.markdown-main-panel`. **`response-element` is the wrapper Gemini puts around every non-markdown component, not around the answer's parts**: code, a table, the suggested follow-ups, a card, an image, and even an inline source footnote inside a `p` (the attachment answer has 7, all footnotes). So an answer is not "a sequence of response-elements"; the reader walks the markdown panel, and a response-element's child decides what it is. |
+| Inline chrome inside paragraphs | **New and important:** source chips (`sources-carousel-inline > source-inline-chip`) sit **inside** `p`, so a paragraph's `textContent` would glue the source's title into the sentence (attachment: 6 chips, 237 characters). Inline formulas are inside `p` too. The reader cannot take a block's `textContent`: it walks inside each block, skipping exclusions and substituting `data-math`. |
+| Code | `response-element > code-block > div.code-block > … > div.code-block-decoration` (the label "Python" as text; "Download code" / "Copy code" buttons whose text is only in `aria-label`) and `pre`. `code-block.textContent` starts "Pythondef …" and `pre.textContent` starts "def …", so read the `pre`. **No CodeMirror** (0 `.cm-line`, 0 `.cm-gap`); a 16-line block is complete. Indentation is real spaces (0,4,4,4,8,8,4,4,8,8,…), 0 tabs. **A code block can hold two `pre`s:** see "code the model ran" below. |
+| Formulas | `span.math-inline[data-math]` and `div.math-block[data-math]`. 23 `data-math` = 23 `.katex` = 23 `<math>`, one each. The KaTeX inside holds each formula three times (`ax2+bx+c=0ax^2 + bx + c = 0ax2+bx+c=0`), so the reader takes the attribute, skips the subtree, and writes `$…$` (inline) or `$$…$$` (block). Key off `math-inline` / `math-block`; `.katex-display` agreed with `math-block` here (2 and 2), but nothing relies on it. |
+| Tables | `response-element > table-block > … table` with ordinary `tr`/`th`/`td` (5 rows: 3 `th`, 12 `td`). `table-block` adds no text of its own. Read as one `list-item` per row, as on ChatGPT. |
+| Code the model ran | **New (`math`):** the answer ran Python. Its `code-block` holds the code **and** its output (two `pre`s, decorations "Python" and "Code output"), inside `div.code-block` with an inline `display: none`, opened by a `button.toggle-code` ("Show code") in `.response-container-header`. Turn-level marks: `contains-extensions-response` and `has-thoughts` on the footer and on `structured-content-container`. **No class on the block itself separates it from ordinary code** (both are `div.code-block … ng-trigger-codeBlockRevealAnimation`); only `display: none` does, and that is view state, which changes when the user clicks. Decision pending (below). |
+| Rich cards | **New (`sources`):** `response-element > card > weather-card` holds about half the answer's text (189 of 337 characters), but it mixes data ("27", "Partly Cloudy", "High: 31") with control labels ("Temperature Precipitation Wind", "°C \| °F") and an hourly strip. It is neither a markdown block nor chrome. Decision pending (below). |
+| Inserted images | **New (`prose`):** `div.attachment-container.search-images > response-element > single-image` with an 80-character caption ("Overview of … AI generated", "Source: … / Getty Images"). The draft accounting test flagged it as unclassified, which is exactly its job. Decision pending (below). |
+| Streaming | **Confirmed both ways (C7, `gemini-app-streaming.html`, 2026-11-19).** Compared over all nine fixtures:<br>• **`response-footer.complete`:** absent while writing (`response-footer.animated.is-mobile.gap`), present on all 8 finished answers.<br>• **`.pending`:** on the elements still arriving (19: `p`, `span`, `i`), only in the streaming file, and only at the tail (blocks 9–10 of 10, nothing finished after them).<br>• **Meaningless, present in all 9:** `processing-state-visible` and `div.response-container-header-processing-state`.<br>• **Draft id:** the streaming answer's `jslog` has the turn and chat ids but **not yet** the draft id (`rc_`) every finished answer has.<br>• **Turn id:** the streaming turn already has its 16-hex id. Whether it is the *same* id after finishing is probe 3 (A2).<br>**Rule (recommended):** an answer is streaming if its footer exists without `complete`, **or** if anything inside it is `.pending`. The two are read independently, so a layout that drops one still reads correctly. `.pending` is **not** used to index the finished part early: a block can still change while later ones arrive (for example, a paragraph becoming part of a list), and v8 already chose to keep a message out until it finishes. A message that never gets `complete` (a stopped or failed answer) is caught by the indexer's existing 60 s stuck-streaming fallback. Probe 3 checks what a stopped answer shows.<br>**`has-thoughts`:** on only 2 of 9 answers, the two that used a tool (code execution, search), together with `contains-extensions-response`. So on this account "thoughts" may mean tool use. |
+| Not an exclusion | **`collapsible-content-wrapper`** (user's finding, 2026-11-19): a `div` in all nine fixtures, directly under `model-response-content`, containing `message-content`, never hidden. It wraps the whole answer and is a container like any other. **`is-mobile`** appears on the footer and `structured-content-container` in `streaming` and `two-code-blocks` (captured in a narrower window); it changed nothing the reader uses, and both files account fully. |
+| Conversation id | **Candidate found in the DOM:** Google's `jslog` attribute (on `response-container`, the code block, and some buttons) is base64 of `[["r_<turn id>","c_<chat id>",null,"rc_<draft id>",…]]`. So each turn names its chat (and its draft, relevant to C11). It is analytics data in a positional array, so it is more fragile than a named attribute. Probe 3 still decides whether a cleaner source exists. Not used yet. |
+| Transcript root | **`infinite-scroller.chat-history[data-test-id="chat-history-container"]`** (fixture `gemini-app-three-turns.html`, 2026-11-19). The file's root **is** the scroller. Its parent, `div#chat-history.chat-history-scroll-container`, was seen live but is not in the file. The scroller has **exactly the turns as direct children and nothing else** (3 of 3, nothing between them), simpler than claude.ai's rows and ChatGPT's nesting. The `data-test-id` is the preferred anchor (test ids usually outlive classes). Its own `jslog` carries no chat id. The two off-screen turns have `turn-content-visibility`; the last does not. |
+| URL shapes | User's note (2026-11-19). The probe-0 assumption `/c/<id>` was ChatGPT's shape and **wrong** here:<br>• **A brand-new chat has no id at all** (`/app`) until its first message is sent. The adapter must then return `null` and do nothing, never guess.<br>• **A normal chat** is `/app/<16 hex>`.<br>• **A second account** is `/u/1/app?pageId=none`, a **`/u/N/` prefix before `/app`** and a query string.<br>• **Gems** are not in use, so their shape is unseen; a Gem chat gets `null` (do nothing) until one is captured.<br>**Rule:** take the id from `/app/<hex>` **anywhere in the path**, never anchored to the path's start (an anchored pattern would silently find no chat for every multi-account user), and ignore the query string. `/u/1/app/<id>` itself is inferred from the two shapes, not seen; probe 3 or the live checklist (B14) confirms it. |
+| Other | Some turns have `turn-content-visibility` (CSS `content-visibility`): the turn is still fully in the DOM, it is only not painted off screen. |
+
+### Draft accounting run (2026-11-19, a scratch script, not the real test)
+
+Every non-whitespace text node in each `model-response` was classified by its nearest match: an exclusion, a `data-math` formula, or a block (`p`, `h1`–`h6`, `li`, `pre`, `td`, `th`, `blockquote`). Six of the seven files account fully with the list below. The `prose` one has 80 unclassified characters, the image caption. Sources has the weather card, which was counted separately. The real test classifies **leaf** blocks by walking, not by summing `querySelectorAll` (user's finding: `li > p` double-counts, 2348 against 1984 characters).
+
+### Anchors (the widest-element rule, applied in two halves)
+
+- **Identify** a message by the widest element: `user-query` and `model-response` (not `message-content`). Both exist in every fixture; `message-content` is just a known container inside one of them. If an older or different layout puts its blocks somewhere else inside `model-response`, the message is still found, and the reader's accounting reports the unfamiliar part instead of the message disappearing (the ChatGPT B5 failure).
+- **Read** with an explicit walk of that element: known containers are entered, known blocks are read, listed exclusions are skipped, and anything else is "unclassified" (a test failure in fixtures, a structural debug log live).
+
+### Exclusion list, second draft (each entry: what, why, where found)
+
+The user found 18 names across the fixtures. They split by **whether they hold text in any fixture**, which decides how well each can be tested.
+
+**Hold text, so each gets a real test** (its text appears in no block, and the content around it is still read):
+
+| Exclude | Why | Text seen in |
+|---|---|---|
+| `.cdk-visually-hidden` (`h5.screen-reader-user-query-label`, `h6.screen-reader-model-response-label`) | screen-reader-only; the h5 repeats the whole question | all seven (h5 33–92 characters, h6 always 11) |
+| `source-inline-chip` (inside `sources-carousel-inline`, **inside a `p`**) | a source's title, not the answer; would glue into the sentence | `attachment` (6 × 39–42), `sources` (1 × 6) |
+| `follow-up` | Gemini's suggested next questions; would read as answer content | `code` (67), `formula` (81), `table` (72) |
+| `.code-block-decoration` | the language label ("Python", "Code output") and icon buttons | `code`, `math` |
+| `.response-container-header` | draft controls and the "Show code" toggle | `math` ("Show code", 9) |
+| the KaTeX subtree under `[data-math]` (read the attribute) | each formula three times over | `prose`, `formula`, `math` |
+
+**Present but EMPTY in all seven, so tested only for not swallowing content** (plus a synthetic-text test for `thinking-overlay`, see "Still needed" item 7). The list keeps them because each is a place where non-answer text will appear: `thinking-overlay`, `sources-list`, `source-footnote`, `overview-carousel`, `copy-button`, `message-actions`, `sensitive-memories-banner`, `model-response-disclaimers`, `election-info-disclaimer`, `finance-info-disclaimer`, `freemium-rag-disclaimer`, `freemium-file-upload-near-quota-disclaimer`, `freemium-file-upload-quota-exceeded-disclaimer`, `.response-footer`, `user-query-file-carousel`, `.luminous-actions-container`.
+
+**Decided 2026-11-19 (decisions 6–8), excluded with a popup reason:** `card` (rich cards), `single-image` with its caption, and the code the model ran. The selector for the last waits for the capture in "Still needed" item 6a. Each gets the same per-exclusion test as the others: its text reaches no block, and the content around it is still read.
+
+Matching: by **tag name** for the custom elements, by **class** for the rest, exactly as found (the user listed the h5/h6 by class; `cdk-visually-hidden` covers both). Unknown custom elements inside the markdown panel that held no text (`gem-icon`, `gem-icon-button`, `mat-icon`, `gem-popover`, `mat-divider`) need no entry. If one ever holds text, the accounting test flags it.
+
+### Decisions 6–8 (2026-11-19): all three accepted as recommended
+
+- **6. Rich cards:** the whole `card` wrapper is left out of the index and the prompt. A highlight inside one gets a one-sentence reason.
+- **7. Inserted search images:** `single-image`, with its caption, is left out. A highlight inside one gets the image reason (decision 4).
+- **8. Code the model ran: Option A.** It is left out of the index and the prompt, the same as thinking, and a highlight in it, once shown, gets a reason.
+  - **The deciding point (the user's):** the rule must never depend on `display: none` or any other view state. "Show code" flips it, so the answer would be re-indexed, and its content would change, on every click.
+  - **Still needed before writing:** the rule is written only from the capture in "Still needed", item 6a.
+
+The three questions, as they were put (kept for the reasoning):
+
+1. **Rich cards** (`card > weather-card`). **Recommended: exclude the whole `card` wrapper, with a popup reason** ("This is an interactive card, which I don't read. Highlight the text around it instead."). Why:
+   - Its text mixes data with control labels ("Temperature Precipitation Wind", "°C | °F"), so flattening it would index a garbled string that looks like content.
+   - Reading it properly needs a reader per card type: weather today, flights, stocks or maps tomorrow, each fragile.
+   - Matching `card` rather than `weather-card` covers card types we have not seen.
+   - Cost: retrieval cannot find the card's numbers. The prose around the card (141 characters here) is still read.
+
+   The alternative is to read each card type's data fields, which means one reader per type.
+2. **Inserted search images** (`single-image` and its caption). **Recommended: exclude, with the reason that images are out of scope** (decision 4 already covers image answers). The caption describes a picture the explainer cannot see, and the credit line is plainly not content.
+3. **Code the model ran** (the `code-block` hidden behind "Show code"). Like thinking, this is the model's working, hidden until asked for, and the answer's prose already states the result.
+   - **Option A, recommended: exclude it from the index and the prompt**, the same as decision 3. A highlight inside it, once shown, gets a reason.
+   - **Option B: read it as ordinary code.** It is real code the user can open and might want explained.
+
+   **Either way, one capture is not enough to write the selector.** On the block itself only `display: none` marks it, and that is view state (it flips when you click "Show code"; reading it would re-index the message on every click). The turn-level marks (`button.toggle-code`, `contains-extensions-response`) say "this answer ran code" but not which block is the ran one. If an answer can hold both ran code and ordinary code, that matters. **Needed: one capture of an answer that runs code AND shows an ordinary code block** (e.g. "Use Python to compute 2^64, then show me the same in JavaScript as a code snippet"), saved once with "Show code" closed and once open.
+
+## 3. Message identity and ordering
+
+**What it hinges on:** does a turn carry an id that is (a) stable while the page is open and (b) unique per turn? And is there anything in the DOM that is an **absolute position** in the chat (claude.ai's `data-index`)?
+
+- **If there's an absolute position (like claude.ai):** use it directly. This is the simplest case, the index survives reloads, and none of the ChatGPT machinery is needed. I'd be surprised (most Angular lists don't number their rows), but the fixtures decide.
+- **If there's a stable per-turn id but no position (like ChatGPT):** **reuse `TurnSequence` (`src/sites/turnSequence.ts`) unchanged.** It is already site-neutral (it takes a list of string keys, knows nothing about ChatGPT) and is pure and tested. The page-load namespace (`src/rag/namespace.ts`), the generation gate and the `OrderStatus` note channel are site-neutral too, and are driven entirely through the optional `getIndexGeneration` / `getOrderStatus` hooks. So **no third scheme**. One detail favours the Gemini app: if probe 1 shows "lazy-loads history and keeps everything", then older turns are always discovered *above* the first window. `TurnSequence` already handles that (it gives them slots below `BASE_SLOT`, which is 5000), and the "detached window" case (a scrollbar jump) would never happen.
+- **If there's no stable per-turn id at all:** stop and re-plan with you, as v8 did. Positions are not derived from DOM order alone, from labels, or from pixel geometry.
+
+**What gets duplicated:** the ChatGPT adapter wraps `TurnSequence` in about 150 lines of glue (snapshot, tracker, `chooseRoot`, order status). The Gemini adapter needs the same shape. **I recommend copying the pattern, not extracting a shared helper in v11.** Extracting it means editing the working ChatGPT adapter in the same version that adds a site, which mixes two risks. Two copies are worth comparing after v11; a refactor can be its own small step later, with ChatGPT's tests as the guard.
+
+**Edit and regenerate:** whether a regenerated answer keeps its turn id decides how `TurnSequence` reacts (no change, or a conflict that rebuilds the index with a visible note). C11 and the live checklist answer it.
+
+**Stale tail:** if probe 1 shows the newest turn is always mounted, the last mounted turn IS the chat's last message, so `getLastMessagePosition()` could return it and the stale-tail cleanup after an edit would work on the Gemini app (it doesn't on ChatGPT). Only if probes prove it; otherwise `null`, as on ChatGPT. **Probe 3 (2026-12-03) proved the newest turn is always mounted;** the `edited` write step still has to show what an edit does to later turns (§4, "Is TurnSequence still needed?").
+
+## 4. Virtualization: how to check
+
+Probe 1 (above) gives the first answer from what appears and disappears. Once the fixtures show the turn element and its id, I write **probe 3**: an id recorder like v8's `__probe3` that logs only turn ids and their order every 150 ms while you (a) sweep top to bottom slowly and (b) drag the scrollbar fast. It reports chains, jumps, conflicts, and whether any element was **recycled** (the same element showing a different turn). Expected readings:
+
+| Shape | Probe 3 says |
+|---|---|
+| Keeps everything (lazy history) | 1 chain on both runs; turns only ever added at the top; 0 removed |
+| Contiguous window (ChatGPT) | slow sweep: 1 chain; fast drag: several chains with jumps, 0 conflicts |
+| Islands (claude.ai) | turns mounted that are not adjacent: only safe with an absolute index |
+
+**Verified so far (2026-11-17):** the turn id (`.conversation-container#<16 hex>`) carries no ordering information, and `user-query` / `model-response` have no ids of their own. That is ChatGPT's `data-turn-key` situation, so **`TurnSequence` keyed by the turn id, with the ChatGPT glue copied** (decision 5). Ids stay `slot*2` (question) and `slot*2+1` (answer). Still to confirm with probe 3: the id survives an answer finishing, scrolling away and back, and history loading; and what regenerate and edit do to it.
+
+### Probe 3 results, read-only steps (user, live, 2026-12-03, a 31-turn chat)
+
+| Step | Result |
+|---|---|
+| `start` | mounted 10, chains 1, jslog agree 10, DISAGREE 0 |
+| `top` | mounted 31, distinct 31, left 0, chains 1, conflicts 0, recycled 0 |
+| `bottom` | identical to `top`: nothing lost coming back down |
+| `drag` | identical again. Fast drags produced **no detached windows** (ChatGPT: 2 chains, 5 jumps) |
+| `switched` | mounted 31 → 2, left 31, DISAGREE 0: **the old chat is removed, not hidden.** There is no stale tree, so ChatGPT's B4 case does not arise |
+| `switched-back` | all 31 back, same ids, same order, conflicts 0 |
+| `reload` | **turn ids survive a reload** (first `a0d1dc`, last `e16cef` before and after). `87c0e1` also matches a first-round fixture turn captured two weeks earlier, so the ids are server-side and durable |
+
+**What it establishes:**
+- **Keeps everything it loads.** History loads above, and turns are never removed while the chat is open (fewest 10, most 31, only ever grew). There are no islands, no window and no holes.
+- **Turn ids are durable across reloads and sessions.**
+- **No element is recycled.** `isMessageCurrent` stays as a cheap check (element connected and its `id` unchanged); it is not expected to fire.
+- **Two `infinite-scroller` elements exist at all times, one always empty**, even without switching. The root is picked by its turns and the chat-id check, **never by position**.
+- **During a switch there is a moment with 0 turns mounted.** The adapter must read that as "not ready", never as "an empty chat" (an empty frame must not reseed anything or purge rows).
+- **The `jslog` chat id held at DISAGREE 0 through every step, including the switch.** It becomes the right-chat guard, scoped per scroller (the ChatGPT `chooseRoot` lesson).
+- **A reload shows only the newest 10 turns,** so coverage still builds by scrolling up, but on this site what is scrolled through stays.
+
+### Is `TurnSequence` still needed? Yes, in its simplest regime (recommendation, 2026-12-03)
+
+**Why positions still need it:** the pipeline needs integer positions (`positionFromId`, the chunk ids, chat order, before/after labels). The DOM offers durable ids but **no absolute position**. A turn's index in the list is not a position either: older turns load *above*, so the turn that is 1st of 10 at load is 22nd of 31 after scrolling up. Something has to number a list that grows at both ends (history above, new messages below) consistently. That is exactly what `TurnSequence` does: the first window at slot 5000, history below it, new turns above.
+
+**The simpler scheme considered, and why not.** Remember one anchor turn at slot 5000, and number every turn by its list distance from the anchor.
+- **In the happy path it gives identical numbers,** because on this site the list is always one chain and the anchor never leaves.
+- **But it has no way to notice when that stops being true:** an edit that replaces later turns, a regenerate that changes a turn id, or a future redesign that starts virtualizing. It would then number wrongly and silently. That is the recurring failure mode (reading order from the page on an assumption that held on the site it was written for).
+- **`TurnSequence` makes the same assumption, but checks it** on every snapshot (a known turn at a new distance or a slot taken by another turn becomes a conflict, a reseed and a visible note). Its 20 tests already cover this.
+
+**On Gemini its extra paths should simply stay quiet.** If they ever fire, that is the signal Gemini changed, which is what they are for. The glue is copied anyway (decision 5), so keeping them costs nothing.
+
+**What the probe does simplify:**
+1. **Stale-tail cleanup can work here, unlike on ChatGPT.** The newest turn is always loaded, so the last turn in the list is the chat's last message. `getLastMessagePosition()` can return its answer's id, which retires ChatGPT's "a stale tail survives an edit" limitation for this site. It returns `null` while nothing is mounted (the switch moment) and while the last turn is still being written. **To be confirmed by the `edited` write step** (an edit could replace later turns rather than keep them).
+2. **No stale-tree handling beyond the guard:** a switch removes the old chat, so root choice is just "the non-empty scroller whose turns name the URL's chat".
+3. **Detached windows should never occur.** The path stays, but expect it never to fire.
+
+**Persisting the index across reloads: possible here, NOT in v11.** Durable ids make ChatGPT's unbuilt "Option C" workable on this site: store each chat's turn-id → slot map, and on reload seed `TurnSequence` from it (the newest 10 turns' ids are already in the map, so they get their old slots back). Then the index could keep the chat id without a page-load token. It is not for v11 because:
+- it changes the namespace and generation scheme, which is shared code outside `src/sites/`;
+- it brings back the two-writers question (two tabs seeding from the same map and writing new slots) that v8's failure #3 and its fix were about;
+- it would be a second new idea in the version that adds a site.
+
+**Recommended:** v11 uses the per-page-load namespace exactly as ChatGPT does. A persisted map is its own small version afterwards, with both sites' tests as the guard and a design review aimed at the two-tab question.
+
+### Probe 3 results, write steps (user, live, 2026-12-03, a throwaway chat)
+
+1. **`sent`: the finish has three states, and `.pending` clears first.**
+   - Writing: `NOT-complete`, pending yes.
+   - Text done but footer not yet marked: `NOT-complete`, pending no.
+   - Finished: `complete`, pending no.
+
+   Waiting only for "no `.pending`" would index during the middle state. Also:
+   - **A new turn exists briefly with NO id** before it gets its real one.
+   - The URL changes from `/app` to `/app/<id>` on the first send.
+2. **`stopped`: a stopped answer IS marked `complete`** (`7d0214`: complete, pending no, 1485 characters of a partial story).
+   - The footer cannot tell it from a finished answer.
+   - The only marks are the visible text "You stopped this response" (no class or attribute; probably translated) and a **missing `message-actions` bar** (only "Copy prompt" and "Edit" remain).
+   - **During the stop the footer disappears entirely for a moment**, then comes back.
+3. **`regenerated`: the answer's turn gets a NEW id** (`25f260 → 7d0214 → 1ba543` became `25f260 → 7d0214 → bd4158`; `1ba543` removed). Redo exists only on the latest answer, and not on a stopped one.
+4. **`edited` (the first message): everything from the edited turn on is removed and replaced by one new turn** (`25f260 → 7d0214 → bd4158` became `bd2fb2`). So clean-up after an edit works here. But the new list overlaps **nothing** known.
+5. `recycled` 0 throughout.
+
+**What `TurnSequence` would do with these, unchanged** (read in `src/sites/turnSequence.ts`):
+- **Regenerate:** the new id wants a slot held by the removed one, so this is a **conflict**. The frame is reseeded, `generation` goes up (the gate wipes the chat's rows and every mounted turn is re-embedded), and `conflictCount` goes up, which puts the "chat changed" note on every popup for the rest of the page load. ChatGPT's regenerate kept its key and showed no note (B6). Here **every regenerate** would.
+- **Edit of the first message:** the window overlaps nothing known, so it is **detached**: retrieval off, "not connected" note, nothing indexed. On this site that is never true (probe 3: drags never produced a detached window).
+
+### Decisions 9–11 (proposed 2026-12-03; all three ACCEPTED 2026-12-04)
+
+**Added by the user on acceptance:**
+- **On 9, a test:** a regenerate, then the freed number reused by a different turn, then none of the old turn's text is retrievable: no old chunks, and no old vector ranked under that number. Built in T3a, in `src/rag/indexer.test.ts` ("a number reused by a different turn"). It checks after the pass AND in the moment between the replace and the re-embed, when the old vector still sits under the reused chunk id. That vector is kept out of the ranking only by v8's F4 hash check in `search.ts`. Disabling that check makes the test fail at exactly that moment (mutation-checked 2026-12-04). The adapter half (a regenerated turn on a fixture DOM gets the same message id) is a T3b test.
+- **On 11, a general rule (now in CLAUDE.md, Design rules):** a site signal that might misfire may only ever drive a NOTE, never content. A misfire then costs a wrong note, not a wrong prompt.
+
+**9. Gemini-app numbering: `TurnSequence` gets one opt-in option, `keepsEverything`, which ChatGPT does not set.** Both of its effects follow from the one property probe 3 proved: on this site the page holds every turn it has loaded, so a turn missing from the page is gone, not scrolled away.
+- **(a) A turn that has left the page frees its slot.** After each non-empty observation, turns no longer in the window are forgotten. A new turn may then take a free slot **quietly**: no reseed, no generation change, no note. This covers regenerate (last turn replaced) and an edit with turns kept above it (the tail replaced). The replaced message's rows are rewritten through the normal hash check (v2). Anything beyond a now-shorter end is deleted by the stale-tail clean-up, which works here because `getLastMessagePosition()` returns the last turn.
+- **(b) A non-empty window that overlaps nothing known, while the frame is non-empty, means the chat was replaced** (an edit of the first message). The frame restarts at the base slot with `generation` + 1, so the discarded branch's rows are wiped, which is correct. But `conflictCount` does **not** change, so there is no popup note. Nothing the page shows is lost: the whole new branch is mounted and re-indexed.
+- **Unchanged and still loud:** a known turn found at a **different distance** (turns reordered or inserted in the middle). That has never been seen, and is exactly what a Gemini redesign would look like. It stays a conflict: reseed plus the note.
+- **An empty window changes nothing** (the switch moment, probe 3's `fewest 0`). It never forgets, restarts or reseeds.
+- **Why an option, not a third scheme or a wrapper:**
+  - it is additive;
+  - ChatGPT constructs `TurnSequence` with no options, so its behaviour is byte-identical and its 20 tests must pass unchanged;
+  - doing the same from the Gemini glue would need private access (the frame's maps, `reseed`) or a second generation counter, which is more code that could drift.
+
+  This is the one change to shared code inside `src/sites/` in v11, and it is named here for that reason.
+
+**10. Finished = the footer has `complete` AND nothing inside is `.pending`.** This replaces the earlier rule ("a footer without `complete`, or `.pending`"), which would have read the stop's no-footer moment as finished. The window is cut at the first turn that is not finished or **has no id**, the same as ChatGPT cutting at `in_progress`. Such turns are always the tail, since Gemini writes one answer at a time, and a turn without an id is never numbered.
+- **Risk, accepted:** a layout with no footer at all (an old chat, C9, unseen) would read as never finished. Its answers would then be refused as "still being written". That is a visible failure, not a silent one. The indexer's 60 s stuck-streaming fallback still indexes them. If it happens, capture that chat and teach it.
+
+**11. A stopped answer is read and indexed like any other.** It is what the chat shows, and a highlight in it should work. A highlight inside one gets a popup note, "This answer was stopped before it finished", through the existing `OrderStatus.note` channel. Detection: the turn has no `message-actions`, while finished turns always have one (true in all fixtures; to be checked on the stopped capture). Only the note depends on this weaker signal, so if it ever misfires, the worst case is a missing or extra note, never wrong content. **Needed before T2 is finished: a capture of a stopped answer** (`gemini-app-stopped.html`). Where "You stopped this response" lives decides whether it needs an exclusion: if it is inside the markdown panel, it would otherwise be indexed as answer text.
+
+**The stopped capture (user, 2026-12-04, `gemini-app-stopped.html`, 3613 characters of a partial story).**
+- **"You stopped this response" is NOT inside `message-content`.** Its path is `span < div.info-content < response-info-line < … < div.response-content < … < model-response`. Reading from `message-content` already leaves it out, so **no exclusion entry is needed**. The accounting test must still classify it, since it walks the whole turn.
+- **Stopped signals, most trusted first:**
+  1. a `response-info-line` element is present (structural, so it should work in any language);
+  2. no `message-actions` bar on the answer;
+  3. the visible text "You stopped this response" (probably translated, so least reliable).
+- **They drive only the note**, never what is indexed (the rule above).
+- **`response-info-line` may carry other status messages besides "stopped".** So its presence alone does not mean a stop. Match on what it contains; an info line we don't recognise gets a generic note instead.
+
+## 5. The two v8 problems, on the Gemini app
+
+**Verified so far (2026-11-17):** chat code is plain `pre > code` with no CodeMirror, so **ChatGPT's partly drawn code does not exist here**; C3 (a 300+ line block) still confirms a long one is complete. Answer renderers: only one layout in six fixtures, all from recent chats. The other candidates below are still untested.
+
+**Partly rendered code (ChatGPT's `.cm-gap`).** ChatGPT's problem came from CodeMirror, an editor that draws only the lines near the viewport. If the Gemini app shows chat code as plain highlighted `<pre><code>` (UNVERIFIED), a long block is fully in the DOM and the problem doesn't exist. C3 settles it: if the two captures have the same line count and that count matches the script's length, nothing is windowed; if they differ, or there are spacer elements with large inline heights, it is the same problem as ChatGPT's and the same answer applies (a constant placeholder plus a popup note). **The likelier place for an editor is Canvas (C12)**, whose code lives in a side panel rather than the chat. I propose Canvas is out of scope for v11: a highlight there gets a one-sentence reason, never silence.
+
+**More than one answer renderer.** Likely, and this is the main reason the capture list is long. Candidates, roughly most likely first:
+
+1. **Thinking models:** a thoughts panel *inside* the answer. This is a new kind of problem. On ChatGPT the widest element (`assistant-message`) contained only the answer. On the Gemini app the widest answer element will probably contain things that are not the answer: the thoughts panel, source chips, buttons, maybe a "double-check" layer. **So "anchor on the widest element" has two halves here:** *identify* a message by the widest element present in every layout, and *read* it with a block reader that keeps content and explicitly drops known non-content (thoughts, buttons, citations chrome). Each excluded thing gets a test.
+2. **Search-grounded answers:** citation markers inside sentences.
+3. **Older chats:** an older layout (the ChatGPT B5 case).
+4. **Gems, Deep Research, Canvas, image answers:** different components altogether.
+5. **Drafts / regenerated versions:** more than one answer body in one turn (ChatGPT refuses such a turn with a reason. Same here unless the fixture shows which one is displayed).
+
+The check is the v8 one: for every candidate anchor, read every answer of every fixture through it and compare (as `chatgptOtherRenderer.test.ts` does). The anchor must exist in all of them.
+
+## 6. Does the SiteAdapter interface hold?
+
+**Honest expectation: the interface holds; I see no change it needs.** v8 added exactly the hooks a session-scoped site needs (`getIndexGeneration`, `getOrderStatus`, `isMessageCurrent`, `explainBlockedReason`), and everything Gemini-specific I can foresee fits inside them. Two things could prove that wrong, and both are probe results, not guesses:
+
+1. **Shadow DOM in the answer.** If the Gemini app renders message content inside shadow roots (probe 1's last line lists them), then `window.getSelection()` won't see a highlight there: v10's probe showed Chrome reports a selection inside a shadow root as collapsed at the host's parent. The Explain button would never appear. Fixing that means reading selections with `getComposedRanges` in `src/content/ui/selection.ts`, and probably a way for the adapter to tell the content script which shadow roots to look in: **a real interface change.** Also, `outerHTML` doesn't include shadow content, so the fixtures would miss it (we'd see empty hosts).
+2. **Content in iframes.** Unreachable from a content script on the main page, so not readable at all. It becomes a known limitation and an `explainBlockedReason`, not an interface change.
+
+**What will change outside `src/sites/` regardless** (as in v8, worth naming):
+
+| File | Change | Why unavoidable |
+|---|---|---|
+| `src/entrypoints/content.ts:4` | add `https://gemini.google.com/*` to `matches` (**done**, 2026-11-18, on `v11-gemini-app`, uncommitted; it was the Trusted Types test build) | A content script only runs where it is matched. |
+| user-facing strings listed under "Naming" | "Gemini" → "the Gemini API" | Ambiguous on this site (your call, recommended). |
+| ~~`src/content/ui/popup.ts`~~ | ~~Trusted Types policy~~ **not needed**: the isolated world is exempt (Phase 0 results, 2026-11-18) | — |
+| `src/content/promptDebug.ts:71` | **already a leak:** a ChatGPT-specific hint ("a window you jumped to with the scrollbar…") hard-coded outside `src/sites/`. Leave it unless the Gemini app needs a similar hint; if it does, move the hint behind the adapter instead of adding a second site's text here. | Found while reading for this plan. |
+
+`wxt.config.ts` `host_permissions` should not need gemini.google.com (v8 confirmed a content script only needs `matches`). `registry.ts` and `index.ts` are inside `src/sites/`.
+
+## 7. Tests and the live checklist
+
+### Unit and fixture tests (vitest + linkedom, already set up)
+
+- **Registry:** `gemini.google.com` → `'gemini-app'`; look-alikes (`gemini.google.com.evil.com`, `notgemini.google.com`) → `null`; claude.ai and chatgpt.com unchanged.
+- **Conversation id from the URL:** every path shape from your note (`/app/<id>`, `/gem/<gem>/<id>`, `/u/1/…`, new empty chat → `null`).
+- **Blocks, per fixture:** prose, headings, nested lists, quotes; code with newlines kept and **no** label or button text; tables as one `list-item` per row; each formula **once**; citation markers not glued into words; **no thinking text**; user text with line breaks; an attachment-only question → empty, with its reason.
+- **Anchor cross-read:** every answer of every fixture readable through the chosen anchor (the `chatgptOtherRenderer.test.ts` pattern).
+- **Ids:** every id passes `positionFromId`; a user message and its answer get consecutive positions; the question of an answer is its own turn's.
+- **Streaming:** the C7 fixture reads as streaming, every finished turn as not.
+- **Refusals recover:** every `explainBlockedReason` path, plus a test that it stops refusing when the condition clears (the v8 B4 lesson).
+- **A real prompt from a fixture:** the `prepareExplainPrompt` harness run on a Gemini app fixture; sections and message numbers in chat order (an automated stand-in for reading a report, not a replacement).
+- **Unchanged:** the Claude golden test, every ChatGPT test, the full suite (493 today), `npm run build` with the noncharacter scan.
+
+### Live checklist (each half of a two-place check is its own line)
+
+**A. Probes on the live page**
+- [ ] A1 virtualization shape (probe 1, then probe 3).
+- [ ] A2 a turn's id does not change when its answer finishes streaming.
+- [ ] A3 a turn's id survives scrolling away and back.
+- [ ] A4 no element is recycled for another turn.
+- [ ] A5 long code: line count in the DOM matches the real length (C3).
+- [ ] A6 the streaming signal seen **during** an answer.
+- [ ] A7 the streaming signal clears **at the end** of the answer.
+- [ ] A8 Trusted Types: the popup shows formatted markdown (bold, a list, a code block), and the console shows no Trusted Types error. (The isolated-world probe already passed; this confirms it with the real popup.)
+- [ ] A9 the Explain button appears for a highlight in prose, in code, in a table, in a formula (one line each when run).
+
+**B. Behaviour**
+- [ ] B1 claude.ai: Explain, `__glossSearch`, `__glossHybrid`, `__glossPrompt` as before.
+- [ ] B2 chatgpt.com: the same four, as before.
+- [ ] B3 extraction (`__glossDumpChunks`): code indentation (live only, never from fixtures), formulas once, tables as rows, no "Copy code" / "Show thinking" / source-chip text.
+- [ ] B4 a real `__glossPrompt()` report, **message numbers read**: question = same turn, recent messages = the ones just above, excerpts in chat order.
+- [ ] B5 switching chats in the sidebar without reloading: ids and index follow the new chat; any refusal clears on its own.
+- [ ] B6 scrolling to the top loads older history: it is indexed, with no conflict warning.
+- [ ] B7 edit vs regenerate: behaves as C11 predicts.
+- [ ] B8 two tabs of one chat: both keep embedding ranks (the v8 F2 check).
+- [ ] B9 the Gemini app's own selection UI (if any) doesn't hide or fight the Explain button.
+- [ ] B10 keys typed in the follow-up box don't trigger the site's shortcuts (v10 T4); Escape behaves as in v10.
+- [ ] B11 Simpler (all four levels) and follow-ups work on the Gemini app.
+- [ ] B12 blocked reasons: a highlight in thinking, a Canvas card, the composer, the sidebar → one sentence each, never silence.
+- [ ] B13 an error message (e.g. a wrong API key) says "Gemini API", not "Gemini".
+- [ ] B14 a Gem chat and a `/u/1/` chat work.
+
+## Things that will cause problems (flagged)
+
+1. **Google tests layouts per account and changes them often.** A third site means a third thing that can break on its own. Capture from the account you actually use.
+2. **The widest answer element will contain non-answer parts** (thoughts, chips, buttons). The block reader must exclude them explicitly, or the index fills with "Show thinking" and source titles. That would be a well-formed prompt with the wrong content, the recurring failure mode.
+3. ~~**Trusted Types** could break the popup on this site only (probe 0, A8).~~ **Resolved:** the content script's isolated world is exempt (Phase 0 results). A8 stays as the live confirmation.
+4. **Shadow DOM** would hide highlights from our selection code, and is the one thing that would change the interface (probe 1, A9).
+5. **Canvas / Deep Research / image answers** probably can't be read sensibly; I propose explicit refusals with a reason.
+6. **If positions are per page load (the ChatGPT scheme), every ChatGPT known limitation carries over:** the index resets on reload, and a second tab purges the first tab's rows. Documented as such.
+7. **The streaming signal** must be seen live, not inferred from a fixture.
+8. **Thinking content is a privacy-neutral but correctness-relevant choice** (see decisions).
+
+## Decisions (2026-10-19): all five accepted
+
+1. **Naming:** `SiteId 'gemini-app'`, files `src/sites/geminiApp*.ts`, fixtures `gemini-app-*.html`.
+2. **User-visible "Gemini" error strings say "the Gemini API".** Wording only, outside `src/sites/`, in Task 1.
+3. **Thinking text is left out of the index and the prompt**; a highlight inside it gets a one-sentence reason. Why (also in CLAUDE.md): it is the model's scratchpad, not its answer, and indexing it would pollute retrieval with reasoning that was never meant to be read.
+4. **Canvas, Deep Research and image answers are out of scope**, each with a clear reason in the popup.
+5. **The `TurnSequence` glue is copied, not extracted.** ChatGPT's working adapter is not refactored in the version that adds a third site. If the two copies end up identical, extracting them is its own small version later, with both sites' tests already passing.
+
+## Design requirement: explicit, tested exclusions (from decision 3 and flagged problem 2)
+
+The user named this the risk to watch hardest. The widest answer element will contain non-answer parts, and any of them silently entering the index is the recurring well-formed-but-wrong failure, here at the site level. So the reader's exclusions are **explicit data, not side effects of which selectors happen to match**:
+
+- **One named list** in `src/sites/geminiAppBlocks.ts`: each entry is a selector (from a fixture), a reason ("thinking: the model's scratchpad"), and the fixture it was found in. Nothing is excluded except through this list. Nothing outside it is skipped by accident: the reader walks the answer element and every element is either a known content block, a known container to descend into, or a listed exclusion.
+- **Accounting test, over every fixture:** for every answer, every non-whitespace text node is either inside a block the reader produced, or inside a listed exclusion. A text node that is neither is reported as **unclassified** and fails the test, with its path (tags and attribute names). New chrome in a future layout shows up as a test failure, not as index pollution, and also not as content silently dropped.
+- **One test per exclusion:** with that fixture, the excluded part's text appears in no block, and the content around it is still read (an exclusion that swallows the answer is the opposite failure).
+- **Thinking specifically:** C5 was skipped, so there is no real thinking fixture yet. The test inserts text into a real turn's `thinking-overlay` and checks that none of it reaches a block. When a real C5 exists, it is tested both closed and open (the open one has the most thinking text on the page), and the synthetic test stays as well.
+- **At runtime, debug only:** if the reader meets unclassified text on the live page, it logs the count and the structural path (never the text), so a layout change is visible in the console before it is visible in an answer.
+
+## Still needed before the adapter is written (2026-11-17)
+
+**Blocking the whole version**
+1. **DONE (2026-11-18): not a blocker.** The isolated world is exempt; see Phase 0 results. The original test, kept for reference: **Trusted Types in the extension's own world.** A throwaway build with only `https://gemini.google.com/*` added to `matches` (the content script does nothing there, because no adapter exists). In DevTools, pick the extension in the console's context menu (top left, where it says "top"), and run:
+   ```js
+   try { document.createElement('div').innerHTML = '<b>x</b>'; console.log('1. innerHTML: allowed'); } catch (e) { console.log('1. innerHTML BLOCKED:', e.message); }
+   try { const p = trustedTypes.createPolicy('gloss-probe', { createHTML: (s) => s }); document.createElement('div').innerHTML = p.createHTML('<b>x</b>'); console.log('2. own policy: allowed'); } catch (e) { console.log('2. own policy BLOCKED:', e.message); }
+   try { new DOMParser().parseFromString('<b>x</b>', 'text/html'); console.log('3. DOMParser: allowed'); } catch (e) { console.log('3. DOMParser BLOCKED:', e.message); }
+   ```
+   - 1 allowed: nothing to change.
+   - 1 blocked, 2 allowed: a small fix in `popup.ts` (a named policy, DOMPurify's `RETURN_TRUSTED_TYPE`).
+   - 1 and 2 blocked (the page restricts policy names): the popup must build its DOM without HTML strings (markdown tokens to nodes). That is a real change outside `src/sites/`, planned separately before anything else.
+
+**Blocking the adapter's core**
+
+2. **Probe 3** (below): identity, order, finish signal, stale trees after a sidebar switch, where the chat id appears in the DOM, and a chat longer than 20 turns. (The fixtures already show one place the chat id appears: `jslog`, §2. Probe 3 should say whether it is on every turn live and matches the URL.)
+3. **C7, a mid-stream capture: DONE (2026-11-19)**, as `gemini-app-streaming.html`. `complete` is absent while writing and present when finished, and `.pending` marks the tail (§2, Streaming). Left for probe 3: the same turn's id before and after finishing (A2), and what a **stopped** answer shows (does it ever get `complete`?).
+4. **A real transcript-root capture: DONE (2026-11-19),** `gemini-app-three-turns.html`. It is rooted at the scroller itself, which is enough (§2, Transcript root).
+5. **The URL shapes note: DONE (2026-11-19)** (§2, URL shapes). Gem chats are unseen, since Gems are not in use.
+6. **DONE (2026-11-19):** seven throwaway recaptures, renamed and with the signed URL replaced (Phase 0 results, second round). Still untracked.
+6a. **Decisions 6–8 are made (2026-11-19).** One capture is still needed for decision 8, an answer that both runs code and shows an ordinary code block, saved with "Show code" closed and then open. The capture must show **which block is the ran one by something other than view state**. If nothing does, the fallback is decided then, not now.
+   - **First attempt (2026-11-19), `gemini-app-two-code-blocks.html`:** "compute 2^64 in Python, then show JavaScript" ran **nothing**. It gave two ordinary blocks (Python, JavaScript), both `display: block`, no `toggle-code`, no "Code output". It is a useful fixture for two ordinary code blocks in one answer, but the rule for ran code stays open.
+   - **Only known example:** `math` (a question that needed a calculation). A prompt that more reliably makes it run code is something like "Use code execution to compute the 30th Fibonacci number, then separately write a JavaScript function that does the same". If it still won't, the rule falls back on what `math` shows, decided at that point.
+
+**Blocking only the reader's exclusion tests** (the adapter core can start without them, but the reader is not finished until they exist)
+
+7. **C5 thinking, panel closed and open: SKIPPED (2026-11-18).** No "Show thinking" control appears on the user's Gemini app, so there is nothing to capture. The user will capture one if a thinking panel ever shows up in normal use. Until then:
+   - **What is tested:** the mechanism. A recaptured real turn gets text inserted into its (real, empty) `thinking-overlay`, and the test checks that none of it reaches a block while the answer around it is still read. The test is labelled as synthetic content in real structure.
+   - **What is NOT tested:** that real thoughts render inside `thinking-overlay` at all. They could appear in a sibling element when the panel opens. If so, the exclusion would miss them. The accounting test cannot see this either, since no fixture has thoughts. The runtime unclassified-text log (debug only) is then the only thing that would show it.
+   - **Live checklist B12, the "highlight in thinking" line:** cannot be run. It is marked not run, not passed.
+8. **C6 search with sources: DONE (`sources`, `attachment`).** Inline chips have text and are tested. `sources-list` and `source-footnote` are still empty in all seven, so they are tested only for not swallowing content.
+9. **C4 table plus display formula: DONE** (`table`: 5 rows; `formula`: 2 `math-block`s).
+
+**Before the anchor is called settled**
+
+10. **C9 an old chat, C11 a regenerated answer** (`div.single-draft-response-container` in every header suggests multiple drafts exist), **C10 a Gem chat.**
+
+### Probe 3: identity, order, the finish signal and the chat id (rewritten 2026-11-19)
+
+Rewritten after the second-round fixtures:
+- **The finish signal** is `complete` plus `.pending`. `processing-state-visible` is dropped, since it means nothing.
+- **The chat id** is taken from `/app/<id>` anywhere in the path, so `/u/N/` and query strings are handled.
+- **New:** the report compares each turn's chat id in `jslog` with the URL's.
+- **New:** it shows how many chats each `infinite-scroller` holds (the stale-tree question from ChatGPT's B4).
+- **New:** the last turn's state is printed (for the stopped answer).
+
+**Read-only steps (1–4, 8, 9)** run on the long chat. **Steps 5–7 and 7b send messages**, so they run in a throwaway chat. After each step, run `__glossProbe3Report("step name")` and keep the output. It prints no message text and never the chat id itself; turn ids are cut to 6 characters.
+
+```js
+// Gloss v11 probe 3: turn identity, order, finish signal and chat id on the Gemini app.
+// Prints turn ids cut to 6 characters, counts, tag and attribute names. Never message text, never the chat id.
+(() => {
+  const TURN = '.conversation-container';
+  const short = (id) => (id || '(no id)').slice(0, 6);
+  const urlChat = () => (location.pathname.match(/\/app\/([0-9a-f]{8,})(?:\/|$)/i) || [])[1] || null;
+  const jslogChat = (t) => {
+    for (const el of t.querySelectorAll('[jslog]')) {
+      const b = (el.getAttribute('jslog').match(/W1sic[A-Za-z0-9_+\/-]+/) || [])[0];
+      if (!b) continue;
+      try {
+        let s = b.replace(/-/g, '+').replace(/_/g, '/');
+        while (s.length % 4) s += '=';
+        const m = atob(s).match(/"c_([0-9a-f]+)"/);
+        if (m) return m[1];
+      } catch { /* not base64: ignore */ }
+    }
+    return null;
+  };
+  const succ = new Map(), pred = new Map(), conflicts = [], recycled = [], dupes = [];
+  const elId = new WeakMap(), seen = new Set(), left = new Set(), stateOf = new Map(), transitions = new Map();
+  let last = [], samples = 0, most = 0, fewest = Infinity;
+  const state = (t) => {
+    const footer = t.querySelector('.response-footer');
+    const pending = t.querySelectorAll('.pending').length;
+    return `footer:${footer ? (footer.classList.contains('complete') ? 'complete' : 'NOT-complete') : 'none'} pending:${pending ? 'yes' : 'no'}`;
+  };
+  const sample = () => {
+    samples++;
+    const turns = [...document.querySelectorAll(TURN)];
+    const ids = turns.map((t) => t.id);
+    most = Math.max(most, turns.length); fewest = Math.min(fewest, turns.length);
+    if (new Set(ids).size !== ids.length) dupes.push(samples);
+    turns.forEach((t, i) => {
+      const was = elId.get(t);
+      if (was !== undefined && was !== t.id) recycled.push(`${short(was)} -> ${short(t.id)}`);
+      elId.set(t, t.id); seen.add(t.id);
+      const s = state(t), p = stateOf.get(t.id);
+      if (p !== undefined && p !== s) { const k = `${p}  =>  ${s}`; transitions.set(k, (transitions.get(k) ?? 0) + 1); }
+      stateOf.set(t.id, s);
+      if (i === 0) return;
+      const a = ids[i - 1], b = ids[i];
+      if (succ.has(a) && succ.get(a) !== b) conflicts.push(`after ${short(a)}: ${short(succ.get(a))}, later ${short(b)}`);
+      if (pred.has(b) && pred.get(b) !== a) conflicts.push(`before ${short(b)}: ${short(pred.get(b))}, later ${short(a)}`);
+      succ.set(a, b); pred.set(b, a);
+    });
+    for (const id of last) if (!ids.includes(id)) left.add(id);
+    last = ids;
+  };
+  const timer = setInterval(sample, 150);
+  window.__glossProbe3Report = (step = '') => {
+    sample();
+    const chains = [...seen].filter((id) => !pred.has(id)).length;
+    const chat = urlChat();
+    const holders = new Set();
+    if (chat) for (const el of document.querySelectorAll('*')) for (const a of el.attributes) if (a.value.includes(chat)) holders.add(`${el.tagName.toLowerCase()}[${a.name}]`);
+    let agree = 0, disagree = 0, noJslogChat = 0;
+    for (const t of document.querySelectorAll(TURN)) { const c = jslogChat(t); if (!c) noJslogChat++; else if (chat && c === chat) agree++; else disagree++; }
+    const scrollers = [...document.querySelectorAll('infinite-scroller')].map((s) => {
+      const ts = [...s.querySelectorAll(TURN)];
+      const chats = new Set(ts.map(jslogChat).filter(Boolean));
+      return `${ts.length} turns, ${chats.size} chat(s)${chat && chats.has(chat) ? ' incl. the URL chat' : ''}${s.getClientRects().length === 0 ? ', HIDDEN' : ''}`;
+    });
+    const parents = new Set([...document.querySelectorAll(TURN)].map((t) => `${t.parentElement?.tagName.toLowerCase()}.${[...(t.parentElement?.classList ?? [])].filter((c) => !c.startsWith('ng-')).join('.')}`));
+    const lastTurn = last.length ? document.getElementById(last[last.length - 1]) : null;
+    console.log(`[probe3] ${step} | path ${location.pathname.replace(/[0-9a-f]{8,}/gi, '<id>')}${location.search ? ' +query' : ''} | URL chat id ${chat ? 'found' : 'NONE'} | samples ${samples} | mounted ${last.length} (fewest ${fewest}, most ${most}), first ${short(last[0])}, last ${short(last[last.length - 1])} | distinct turns ${seen.size} | chains ${chains} | turns that left the page ${left.size} | conflicts ${conflicts.length} | recycled ${recycled.length} | samples with a duplicate id ${dupes.length}`);
+    console.log(`[probe3] jslog chat id vs URL: ${chat ? `agree ${agree}, DISAGREE ${disagree}, none ${noJslogChat}` : 'n/a (no chat id in the URL)'} | last turn ${short(lastTurn?.id)}: ${lastTurn ? state(lastTurn) : '-'}`);
+    console.log('[probe3] infinite-scrollers:', scrollers, '| turn parents:', [...parents], '| attributes holding the URL chat id in plain text:', [...holders]);
+    if (conflicts.length) console.log('[probe3] conflicts:', conflicts.slice(-10));
+    if (recycled.length) console.log('[probe3] recycled:', recycled.slice(-10));
+    console.table([...transitions].map(([change, times]) => ({ change, times })));
+  };
+  window.__glossProbe3Stop = () => { clearInterval(timer); window.__glossProbe3Report('final'); };
+  console.log('[probe3] recording. After each step run __glossProbe3Report("step name").');
+})();
+```
+
+| Step | Where | Do | Expect, if the "keeps what it loads" reading is right |
+|---|---|---|---|
+| 1 `start` | long chat | at the bottom, paste the probe | URL chat id found; jslog agree = mounted, disagree 0 |
+| 2 `top` | long chat | scroll slowly to the very top, letting older turns load each time | distinct turns = all of them; chains 1; left 0; conflicts 0; still disagree 0 |
+| 3 `bottom` | long chat | scroll slowly back to the bottom | unchanged: left 0 |
+| 4 `drag` | long chat | drag the scrollbar fast, top to bottom, a few times | left 0, conflicts 0, recycled 0 |
+| 8 `switched` | long chat | switch to another chat in the sidebar, report; then switch back, report as `switched-back` | how many infinite-scrollers; whether one still holds the old chat (and is HIDDEN); jslog **disagree** > 0 means the old chat's turns stay mounted |
+| 9 `reload` | long chat | note the `last` id, reload, **paste the probe again**, report | the same `last` id after a reload means the turn id is stable across loads |
+| 5 `sent` | throwaway (paste again there) | send "say hi", wait until it finishes | a transition `footer:NOT-complete pending:yes => footer:complete pending:no`; the new turn's id did not change (left 0) |
+| 7b `stopped` | throwaway | ask for "a 1500-word story about a lighthouse", press **Stop** after a few lines, wait 10 s | the last turn's state: does a stopped answer ever get `complete`? Does `.pending` stay? |
+| 6 `regenerated` | throwaway | regenerate an answer | does the turn keep its id (left 0) or get a new one (left 1, a conflict)? |
+| 7 `edited` | throwaway | edit a prompt and send | same question |
+
+Steps 8 and 9 are read-only, so they run on the long chat right after 1–4. Then `__glossProbe3Stop()`.
+
+## Phases after capture
+
+- **Phase 1 (me):** read the fixtures; replace §2–§5 with verified answers and selectors; write probe 3. **Gate:** no stable per-turn identity, or turns mounted as islands without an absolute index → stop and re-plan with you.
+- **Phase 2 tasks** (each with failing tests first, one commit each): T1 registry + `matches` + naming strings (no behaviour change on the other two sites); T2 block extraction against the fixtures; T3 the adapter (identity, streaming, conversation id, blocked reasons); T4 the prompt-harness test; T5 an independent fresh-context review of the whole branch; T6 your live checklist and the docs.
+
+### Phase 2, refined after Phase 0 (2026-12-03)
+
+Phase 0 is complete, apart from three non-blocking items (ran code, a thinking panel, `/u/1/app/<id>` seen live), plus the stopped capture, which T2 needs before it is finished. Branch `v11-gemini-app`. The fixtures are committed with T2, the first task that cites them.
+
+| Task | What | Depends on |
+|---|---|---|
+| **T1** | `SiteId 'gemini-app'` and gemini.google.com in `registry.ts` (exact host; look-alikes rejected); the `matches` line (already on the branch); user-visible "Gemini" (the API) → "the Gemini API". `getAdapter()` still returns `null` for the Gemini app until T3, so the content script stays inert there. | nothing |
+| **T2 (DONE 2026-12-04)** | See "T2 as built" below the table. `src/sites/geminiAppBlocks.ts`: the walk-based reader. It reads blocks (`p`, headings, lists, `blockquote`, the `pre` of a code block, table rows), substitutes `data-math` (`$…$` / `$$…$$`) and skips the **named exclusion list**, with no `textContent` on a whole block. Tests: blocks per fixture, the **accounting test** over all fixtures, one test per exclusion (its text reaches no block, its neighbours are still read), the synthetic `thinking-overlay` test, user text with line breaks and without the `h5`, and the code labels. | the stopped capture, to finish |
+| **T3a** | `TurnSequence` option `keepsEverything` (decision 9). ChatGPT's 20 tests unchanged; new tests for replacement, restart, the empty window and the still-loud reorder. A quiet restart reports `restarted: true` (an optional field, present only with the option) instead of `reset`, because the glue logs a warning on `reset`. Plus the user's reused-number test in `indexer.test.ts`. **DONE 2026-12-04.** | decision 9 confirmed |
+| **T3b** | `src/sites/geminiApp.ts`, with the glue copied from `chatgpt.ts`:<br>• the conversation id from `/app/<hex>` anywhere in the path (`null` on `/app`), plus the page-load token;<br>• the root: the non-empty `infinite-scroller` whose turns' `jslog` chat id is the URL's, judged per scroller and recovering when the condition clears;<br>• the window cut at the first unfinished or id-less turn (decision 10);<br>• `getLastMessagePosition`, `getOrderStatus` (detached path kept, the stopped-answer note), `isMessageCurrent`;<br>• `explainBlockedReason`: thinking, cards, images, ran code, still being written, no chat id, page and URL disagree, unfamiliar layout. It logs structure, never text. | T2, T3a, decisions 9–11 |
+| **T4** | the `prepareExplainPrompt` harness on a Gemini app fixture: message numbers and sections in chat order. | T3b |
+| **T5** | an independent fresh-context review of the whole branch, aimed at the recurring failure mode (order, ids, keys, exclusions). | T1–T4 |
+| **T6** | the live checklist (A1–A9, B1–B14, plus regenerate and edit, and a stopped answer's note) and the docs. | T5 |
+
+### T2 as built (2026-12-04)
+
+**The final exclusion list is `EXCLUSIONS` in `src/sites/geminiAppBlocks.ts`**, one entry per excluded part: its name, match rule, why, the fixtures it was seen in, whether it holds text there, and a popup reason where one applies. Tests check every entry against the fixtures: its selector matches a real element in each fixture it names, and its "holds text" flag is true. So the list in this plan is no longer the source of truth.
+
+**How the accounting works.** The reader records, while it reads, what happened to every text node:
+- read into a block;
+- read as a formula;
+- left out by a named exclusion.
+
+`accountAnswer` / `accountUser` report every text node of a turn. Text that is none of these is **unread**. Text read from inside a custom element (a site component, a tag with a hyphen) that is not in `KNOWN_COMPONENTS` is **unfamiliar**. Both fail the accounting test, which runs over every turn of all 11 fixtures. Unfamiliar text is still read, so a new layout loses nothing live; the failure only shows in tests. **Mutation-checked:** disabling the source-chip exclusion fails the accounting in exactly the three fixtures with chips.
+
+**Changes from the second draft, all found in the fixtures:**
+- **`.response-footer` holds text** in `stopped` ("You stopped this response", inside `response-info-line`).
+- **`model-response-disclaimers` holds text** in `three-turns` and `two-code-blocks` ("…can make mistakes."). It sits in the turn, beside `model-response`, not inside it. The reader never reads outside `model-response`, and a test now requires that any turn text outside the question and answer is inside a named exclusion.
+- **Source chips** are also in `three-turns`. The entry matches `sources-carousel-inline` as well as the chip.
+- **Code the model ran: PROVISIONAL rule.** It is a `code-block` containing `.code-result-divider`. In `math` the ran block has a `mat-divider.code-result-divider` and then the output `pre`; the ordinary blocks in `code` and `two-code-blocks` have neither. The rule is structural, so it does not depend on "Show code" (a test sets the block's `display` and checks nothing changes). **One sighting only.** Capture 6a still has to confirm it: ran code next to ordinary code, "Show code" closed and open. Note: `two-code-blocks` was that request, but the model did not run code there (both blocks are ordinary), so it does not count.
+- **Read output checked by eye** (every block of every fixture, not only the tests): questions once, no "You said" label, no chip titles, follow-ups, code labels, card text, image captions or info line; formulas once; table rows intact; the ran code and its output absent.

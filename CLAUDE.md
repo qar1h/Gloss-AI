@@ -322,7 +322,14 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
     496 tests pass. **Run vitest from PowerShell:** through Git Bash every suite fails with "reading 'config'".
 
-    **T3a done:** `TurnSequence`'s `keepsEverything` option (decision 9), plus the user's reused-number test. 511 tests pass. **Next: T2** (the reader), then T3b (the adapter).
+    **T3a done** (`2bc217a`): `TurnSequence`'s `keepsEverything` option (decision 9), plus the user's reused-number test.
+
+    **T2 done:** the reader, `src/sites/geminiAppBlocks.ts`.
+    - Exclusions are data (`EXCLUSIONS`), each checked against the fixtures.
+    - An accounting test covers every text node of all 11 fixtures.
+    - The rule for code the model ran (a `code-block` with `.code-result-divider`) is **provisional**: one sighting; capture 6a confirms it.
+
+    559 tests pass. **Next: T3b** (the adapter).
 
   v10 is complete.
 - **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10 (v6 is deferred, not done)
