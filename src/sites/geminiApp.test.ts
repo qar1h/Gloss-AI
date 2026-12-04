@@ -1,0 +1,433 @@
+// The Gemini app adapter (v11 T3b), checked against the real fixtures and against hand-built pages
+// that finish, regenerate, edit, switch chats and disagree with the URL, as probe 3 saw them.
+// Each test gets a fresh copy of the module: the numbering lives in module state for a page load.
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseHTML } from 'linkedom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SiteAdapter } from './types';
+
+// Every optional hook is implemented by this adapter.
+let adapter: Required<SiteAdapter>;
+
+beforeEach(async () => {
+  vi.resetModules();
+  loadDom('<div></div>', '/app');
+  adapter = (await import('./geminiApp')).geminiAppAdapter as Required<SiteAdapter>;
+});
+
+function loadDom(bodyHtml: string, pathname: string): Document {
+  const { document } = parseHTML(`<!doctype html><html><body>${bodyHtml}</body></html>`);
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.document = document;
+  g.location = { pathname };
+  return document as unknown as Document;
+}
+
+const SCROLLER = (inner: string) => `<infinite-scroller data-test-id="chat-history-container" class="chat-history">${inner}</infinite-scroller>`;
+/** The page always has a second, empty scroller; put it first so position can never be what picks the root. */
+const page = (turnsHtml: string) => SCROLLER('') + SCROLLER(turnsHtml);
+
+function fixture(name: string): string {
+  const html = readFileSync(resolve(__dirname, '../../fixtures', `gemini-app-${name}.html`), 'utf8');
+  return html.includes('<infinite-scroller') ? SCROLLER('') + html : page(html);
+}
+
+const FIXTURE_CHAT: Record<string, string> = {
+  'three-turns': '98a367e48f8c978e',
+  sources: '3e3edf7e18a12756',
+  stopped: '069112a59ddc2c5d',
+  streaming: '71dda3e6f06ae638',
+  math: '969d0dd5cf08db09',
+  prose: 'f4c5c9a26a0dfa86',
+  code: '7a6fef3f59a9e585',
+  table: '8f586997a59a651d',
+  attachment: 'f40e0806e85c8fac',
+};
+const showFixture = (name: string, path = `/app/${FIXTURE_CHAT[name]}`) => loadDom(fixture(name), path);
+
+let chatCounter = 0;
+const nextChat = () => `c0ffee${(++chatCounter).toString(16).padStart(10, '0')}`;
+
+const jslog = (turnId: string, chat: string) =>
+  `188576;track:impression,attention;BardVeMetadataKey:${btoa(JSON.stringify([[`r_${turnId}`, `c_${chat}`, null, `rc_${turnId}`]]))}`;
+
+interface TurnOptions {
+  finished?: boolean;
+  pending?: boolean;
+  question?: string;
+  answer?: string;
+  info?: string;
+  /** Another chat's id in this turn's jslog (a page that disagrees with the URL). */
+  chatInJslog?: string;
+  noId?: boolean;
+}
+
+function turn(id: string, chat: string, o: TurnOptions = {}): string {
+  const q = o.question ?? `question ${id}`;
+  const a = o.answer ?? `answer ${id}`;
+  const info = o.info ? `<response-info-line><div class="info-content"><span>${o.info}</span></div></response-info-line>` : '';
+  return (
+    `<div class="conversation-container"${o.noId ? '' : ` id="${id}"`}>` +
+    `<user-query><div class="query-text"><h5 class="cdk-visually-hidden">You said ${q}</h5><p class="query-text-line">${q}</p></div></user-query>` +
+    `<model-response><response-container jslog="${jslog(id, o.chatInJslog ?? chat)}"><div class="response-content">` +
+    `<message-content><div class="markdown markdown-main-panel"><p${o.pending ? ' class="pending"' : ''}>${a}</p></div></message-content>` +
+    `<div class="response-footer gap${o.finished === false ? '' : ' complete'}">${info}</div>` +
+    `</div></response-container></model-response></div>`
+  );
+}
+
+/** Shows the page and lets the adapter see it, as its own watcher does on every change of the list. */
+function show(chat: string, turns: string[], path = `/app/${chat}`): Document {
+  const doc = loadDom(page(turns.join('')), path);
+  adapter.getAllMessages();
+  return doc;
+}
+
+const ids = (messages: { id: string }[]) => messages.map((m) => m.id);
+const P = (slot: number, role: 'user' | 'assistant') => String(slot * 2 + (role === 'assistant' ? 1 : 0));
+
+describe('getConversationId: /app/<hex> anywhere in the path', () => {
+  it('reads a normal chat and a second account\'s chat; is null for a new chat and for other pages', () => {
+    const cases: [string, string | null][] = [
+      ['/app/71dda3e6f06ae638', '71dda3e6f06ae638'],
+      ['/u/1/app/71dda3e6f06ae638', '71dda3e6f06ae638'], // inferred from the two seen shapes
+      ['/app/71dda3e6f06ae638/', '71dda3e6f06ae638'],
+      ['/app/71DDA3E6F06AE638', '71dda3e6f06ae638'],
+      ['/app', null], // a brand-new chat has no id until its first message
+      ['/u/1/app', null],
+      ['/', null],
+      ['/gem/some-gem', null], // Gems are unseen: do nothing
+      ['/notapp/71dda3e6f06ae638', null],
+    ];
+    for (const [path, expected] of cases) {
+      loadDom('', path);
+      const id = adapter.getConversationId();
+      if (expected === null) expect(id, path).toBeNull();
+      else expect(id, path).toMatch(new RegExp(`^${expected}~[a-z0-9]+$`)); // namespaced by page load
+    }
+  });
+
+  it('gives the same id for the whole page load', () => {
+    loadDom('', '/app/71dda3e6f06ae638');
+    const first = adapter.getConversationId();
+    loadDom('', '/app/71dda3e6f06ae638');
+    expect(adapter.getConversationId()).toBe(first);
+  });
+});
+
+describe('the real three-turn fixture', () => {
+  it('numbers the messages from the base slot, user then answer, in chat order', () => {
+    showFixture('three-turns');
+    const messages = adapter.getAllMessages();
+    expect(ids(messages)).toEqual(['10000', '10001', '10002', '10003', '10004', '10005']);
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+    expect(messages[0]!.element.tagName.toLowerCase()).toBe('user-query');
+    expect(messages[1]!.element.tagName.toLowerCase()).toBe('model-response');
+  });
+
+  it('reads content through the reader: the question once, without its hidden label', () => {
+    showFixture('three-turns');
+    const [q0, a0] = adapter.getAllMessages();
+    expect(adapter.getMessageContent(q0!.element)).toBe('Hi');
+    expect(adapter.getMessageContent(a0!.element)).toBe('Hey! How can I help you today?');
+    expect(adapter.getMessageText(a0!.element)).not.toMatch(/\n/);
+  });
+
+  it('finds an answer\'s question in its own turn, and the messages before it', () => {
+    showFixture('three-turns');
+    expect(adapter.getUserQuestionFor('10005')).toEqual({ message: { id: '10004', role: 'user', text: 'what day is it' }, status: 'found' });
+    const recent = adapter.getRecentMessages('10004', 2);
+    expect(ids(recent.messages)).toEqual(['10002', '10003']);
+    expect(recent.endsAtGap).toBe(false);
+    expect(adapter.getRecentMessages('10001', 3).endsAtGap).toBe(true); // older history may not be loaded
+  });
+
+  it('knows the last message (the page keeps every turn and always shows the newest)', () => {
+    showFixture('three-turns');
+    expect(adapter.getLastMessagePosition()).toBe(10005);
+  });
+
+  it('picks the scroller with the turns, not the empty one before it', () => {
+    const doc = showFixture('three-turns');
+    const root = adapter.getTranscriptRoot()!;
+    expect(root.querySelectorAll('div.conversation-container')).toHaveLength(3);
+    expect(root).toBe(doc.querySelectorAll('infinite-scroller')[1]);
+  });
+
+  it('watches class changes (the finish is one) and reports a generation', () => {
+    showFixture('three-turns');
+    expect(adapter.observedAttributes).toEqual(['class']);
+    expect(adapter.getIndexGeneration()).toMatch(/:98a367e48f8c978e:0$/);
+  });
+
+  it('isMessageCurrent: true for the element on the page, false once it is gone', () => {
+    const doc = showFixture('three-turns');
+    const message = adapter.getAllMessages()[5]!;
+    expect(adapter.isMessageCurrent!(message)).toBe(true);
+    doc.querySelectorAll('div.conversation-container')[2]!.remove();
+    expect(adapter.isMessageCurrent!(message)).toBe(false);
+  });
+});
+
+describe('which chat the page shows (the jslog guard, per scroller)', () => {
+  it('reads nothing when the page is another chat than the URL, and says so', () => {
+    showFixture('three-turns', '/app/0000000000000001');
+    expect(adapter.getAllMessages()).toEqual([]);
+    expect(adapter.getIndexGeneration()).toBeNull();
+    const node = (globalThis as unknown as { document: Document }).document.querySelector('model-response p')!;
+    expect(adapter.explainBlockedReason!(node)).toMatch(/can't tell which chat/);
+  });
+
+  it('reads nothing while no turn is on the page (the moment of a chat switch)', () => {
+    loadDom(page(''), '/app/98a367e48f8c978e');
+    expect(adapter.getAllMessages()).toEqual([]);
+    expect(adapter.getLastMessagePosition()).toBeNull();
+  });
+
+  it('refuses a scroller with one turn of another chat, and recovers the moment it is gone', () => {
+    const chat = nextChat();
+    const doc = show(chat, [turn('aa01', chat), turn('aa02', chat, { chatInJslog: 'ffffffffffffffff' })]);
+    expect(adapter.getAllMessages()).toEqual([]);
+    doc.getElementById('aa02')!.remove();
+    expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
+  });
+
+  it('reads a single scroller whose turns name no chat yet', () => {
+    const chat = nextChat();
+    loadDom(page(turn('aa01', chat).replace(/ jslog="[^"]*"/, '')), `/app/${chat}`);
+    expect(adapter.getAllMessages()).toHaveLength(2);
+  });
+
+  it('does nothing on a new chat (/app)', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat)], '/app');
+    expect(adapter.getAllMessages()).toEqual([]);
+    expect(adapter.getConversationId()).toBeNull();
+    expect(adapter.explainBlockedReason!((globalThis as unknown as { document: Document }).document.body)).toMatch(/no chat yet/);
+  });
+});
+
+describe('finished (decision 10): footer complete AND nothing pending; the window stops at the first unfinished or id-less turn', () => {
+  it('the real streaming fixture: its turn is not placed, and a highlight there says it is being written', () => {
+    const doc = showFixture('streaming');
+    expect(adapter.getAllMessages()).toEqual([]);
+    const p = doc.querySelector('model-response p')!;
+    expect(adapter.getMessageForNode(p)).toBeNull();
+    expect(adapter.explainBlockedReason!(p)).toMatch(/still being written/);
+    expect(adapter.isStreaming(doc.querySelector('model-response') as HTMLElement)).toBe(true);
+  });
+
+  it('needs both signals: complete with something pending is not finished, nor is no-complete without pending', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat, { pending: true })]);
+    expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
+    const chat2 = nextChat();
+    show(chat2, [turn('aa01', chat2), turn('aa02', chat2, { finished: false })]);
+    expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
+  });
+
+  it('cuts at a turn with no id (a new turn, briefly) and has no last position while it is cut', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat, { noId: true })]);
+    expect(adapter.getAllMessages()).toHaveLength(2);
+    expect(adapter.getLastMessagePosition()).toBeNull();
+  });
+
+  it('a message above a cut is readable; a finished turn below an unfinished one waits', () => {
+    const chat = nextChat();
+    const doc = show(chat, [turn('aa01', chat), turn('aa02', chat, { finished: false }), turn('aa03', chat)]);
+    const below = doc.getElementById('aa03')!.querySelector('model-response p')!;
+    expect(adapter.getMessageForNode(below)).toBeNull();
+    expect(adapter.explainBlockedReason!(below)).toMatch(/above this one is still being written/);
+    expect(adapter.getMessageForNode(doc.getElementById('aa01')!.querySelector('model-response p')!)).not.toBeNull();
+  });
+});
+
+describe('regenerate and edit (decision 9): quiet, and the numbers stay right', () => {
+  it('a regenerated answer (a new turn id) takes the old turn\'s numbers; no reset, no note', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('aa03', chat)]);
+    const before = adapter.getIndexGeneration();
+    // While regenerating: the old turn is gone and the new one has no id yet.
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('bb03', chat, { noId: true })]);
+    expect(adapter.getAllMessages()).toHaveLength(4);
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('bb03', chat, { answer: 'a new answer' })]);
+    const messages = adapter.getAllMessages();
+    expect(ids(messages)).toEqual([P(5000, 'user'), P(5000, 'assistant'), P(5001, 'user'), P(5001, 'assistant'), P(5002, 'user'), P(5002, 'assistant')]);
+    expect(adapter.getMessageContent(messages[5]!.element)).toBe('a new answer');
+    expect(adapter.getIndexGeneration()).toBe(before);
+    expect(adapter.getOrderStatus!(P(5002, 'assistant')).note).toBeNull();
+    expect(adapter.getLastMessagePosition()).toBe(Number(P(5002, 'assistant')));
+  });
+
+  it('the real fixture, regenerated: the new last turn gets the same message ids', () => {
+    const doc = showFixture('three-turns');
+    expect(ids(adapter.getAllMessages()).slice(4)).toEqual(['10004', '10005']);
+    const last = doc.getElementById('092f2a6ae2998aab')!;
+    last.id = '0123456789abcdef';
+    last.querySelector('model-response p')!.textContent = 'A regenerated answer.';
+    const messages = adapter.getAllMessages();
+    expect(ids(messages).slice(4)).toEqual(['10004', '10005']);
+    expect(adapter.getMessageContent(messages[5]!.element)).toBe('A regenerated answer.');
+    expect(adapter.getIndexGeneration()).toMatch(/:0$/);
+  });
+
+  it('an edit with turns kept above: the tail is replaced; the last position moves back, so the old tail is cleaned up', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('aa03', chat), turn('aa04', chat)]);
+    expect(adapter.getLastMessagePosition()).toBe(Number(P(5003, 'assistant')));
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('bb03', chat)]);
+    expect(ids(adapter.getAllMessages()).slice(-2)).toEqual([P(5002, 'user'), P(5002, 'assistant')]);
+    expect(adapter.getLastMessagePosition()).toBe(Number(P(5002, 'assistant')));
+    expect(adapter.getIndexGeneration()).toMatch(/:0$/);
+  });
+
+  it('an edit of the first message replaces the chat: numbering restarts, a new generation, still no note', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('aa03', chat)]);
+    show(chat, [turn('cc01', chat)]);
+    expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
+    expect(adapter.getIndexGeneration()).toMatch(/:1$/);
+    expect(adapter.getOrderStatus!(P(5000, 'assistant'))).toMatchObject({ retrieval: 'ok', note: null });
+  });
+
+  it('turns in a different order are a loud conflict, with a note from then on', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat)]);
+    show(chat, [turn('aa02', chat), turn('aa01', chat)]);
+    expect(adapter.getIndexGeneration()).toMatch(/:1$/);
+    expect(adapter.getOrderStatus!(P(5000, 'assistant')).note).toMatch(/changed earlier on this page/);
+  });
+
+  it('history loaded above gets lower numbers; the numbers already given do not move', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa03', chat), turn('aa04', chat)]);
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('aa03', chat), turn('aa04', chat)]);
+    expect(ids(adapter.getAllMessages())).toEqual(
+      [4998, 4999, 5000, 5001].flatMap((s) => [P(s, 'user'), P(s, 'assistant')]),
+    );
+  });
+});
+
+describe('the stopped-answer note (decision 11): a note only, never content', () => {
+  it('the real stopped fixture: read like any other answer, with the stop note', () => {
+    showFixture('stopped');
+    const [, answer] = adapter.getAllMessages();
+    expect(adapter.getMessageContent(answer!.element).length).toBeGreaterThan(2000);
+    expect(adapter.getMessageContent(answer!.element)).not.toContain('You stopped this response');
+    expect(adapter.getOrderStatus!(answer!.id).note).toBe('this answer was stopped before it finished');
+  });
+
+  it('another info line gets the general note; no info line, no note; the question gets none', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat, { info: 'Something else happened' }), turn('aa02', chat)]);
+    expect(adapter.getOrderStatus!(P(5000, 'assistant')).note).toBe('there is a status line under this answer, so it may not be complete');
+    expect(adapter.getOrderStatus!(P(5001, 'assistant')).note).toBeNull();
+    expect(adapter.getOrderStatus!(P(5000, 'user')).note).toBeNull();
+  });
+
+  it('the content is the same with or without the info line', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat, { info: 'You stopped this response' })]);
+    const withLine = adapter.getMessageContent(adapter.getAllMessages()[1]!.element);
+    const chat2 = nextChat();
+    show(chat2, [turn('aa01', chat2)]);
+    expect(adapter.getMessageContent(adapter.getAllMessages()[1]!.element)).toBe(withLine);
+  });
+});
+
+describe('a highlight inside an excluded part gets a reason, never an explanation of it', () => {
+  const docOf = () => (globalThis as unknown as { document: Document }).document;
+  const blocked = (el: Element) => {
+    expect(adapter.getMessageForNode(el)).toBeNull();
+    return adapter.explainBlockedReason!(el);
+  };
+
+  it('a rich card', () => {
+    showFixture('sources');
+    expect(blocked(docOf().querySelector('card')!)).toMatch(/interactive card/);
+  });
+
+  it('an inserted image', () => {
+    showFixture('prose');
+    expect(blocked(docOf().querySelector('single-image')!)).toMatch(/Images and their captions/);
+  });
+
+  it('code the model ran', () => {
+    showFixture('math');
+    expect(blocked(docOf().querySelector('code-block pre')!)).toMatch(/code the model ran/);
+  });
+
+  it('the thinking panel (synthetic text in a real turn\'s empty panel)', () => {
+    showFixture('code');
+    const panel = docOf().querySelector('thinking-overlay')!;
+    panel.innerHTML = '<p>Thinking about this.</p>';
+    expect(blocked(panel.querySelector('p')!)).toMatch(/model's thinking/);
+  });
+
+  it('a suggested follow-up, a source title: the general reason', () => {
+    showFixture('code');
+    expect(blocked(docOf().querySelector('follow-up')!)).toMatch(/around the answer/);
+    showFixture('attachment');
+    expect(blocked(docOf().querySelector('source-inline-chip')!)).toMatch(/around the answer/);
+  });
+
+  it('the answer itself, next to those parts, is explainable', () => {
+    const doc = showFixture('sources');
+    const p = [...doc.querySelectorAll('message-content p')].find((el) => !el.closest('card, response-element'))!;
+    expect(adapter.getMessageForNode(p)).not.toBeNull();
+    expect(adapter.explainBlockedReason!(p)).toBeNull();
+  });
+});
+
+describe('getParagraphAround: the paragraph as it is indexed', () => {
+  const fake = (node: Node, text: string) => ({ commonAncestorContainer: node, toString: () => text }) as unknown as Range;
+
+  it('a paragraph with a source chip in it: without the chip\'s title', () => {
+    const doc = showFixture('attachment');
+    const chip = doc.querySelector('source-inline-chip')!;
+    const p = chip.closest('p')!;
+    const text = adapter.getParagraphAround(fake(p, 'x'));
+    expect(text.length).toBeGreaterThan(20);
+    expect(text).not.toContain(chip.textContent!.trim());
+  });
+
+  it('a table cell gives its whole row, as indexed', () => {
+    const doc = showFixture('table');
+    const cell = doc.querySelectorAll('table td')[0]!;
+    const row = [...cell.closest('tr')!.children].map((c) => c.textContent!.replace(/\s+/g, ' ').trim()).join(' | ');
+    expect(adapter.getParagraphAround(fake(cell.firstChild ?? cell, 'x'))).toBe(row);
+  });
+
+  it('code gives the code block, with its newlines', () => {
+    const doc = showFixture('code');
+    const pre = doc.querySelector('code-block pre')!;
+    expect(adapter.getParagraphAround(fake(pre, 'def'))).toContain('\n');
+  });
+
+  it('a question gives its paragraph, without the hidden label', () => {
+    const doc = showFixture('three-turns');
+    const line = doc.querySelector('p.query-text-line')!;
+    expect(adapter.getParagraphAround(fake(line, 'Hi'))).toBe('Hi');
+  });
+});
+
+describe('debug: unrecognised rows and unfamiliar parts (structure only)', () => {
+  it('reports an unfamiliar component holding text in an answer, by tag, never its text', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat, { answer: 'Kept.</p><flight-card><p>Secret flight text</p></flight-card><p>more' })]);
+    const rows = adapter.getUnrecognizedRowIds();
+    expect(rows.some((r) => r.includes('unfamiliar flight-card'))).toBe(true);
+    expect(rows.join(' ')).not.toContain('Secret');
+  });
+
+  it('reports nothing on the real fixtures', () => {
+    for (const name of Object.keys(FIXTURE_CHAT)) {
+      if (name === 'streaming') continue;
+      showFixture(name);
+      expect(adapter.getUnrecognizedRowIds(), name).toEqual([]);
+    }
+  });
+});

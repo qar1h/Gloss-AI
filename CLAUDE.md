@@ -329,7 +329,14 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
     - An accounting test covers every text node of all 11 fixtures.
     - The rule for code the model ran (a `code-block` with `.code-result-divider`) is **provisional**: one sighting; capture 6a confirms it.
 
-    559 tests pass. **Next: T3b** (the adapter).
+    **T3b done:** the adapter, `src/sites/geminiApp.ts`, registered.
+    - **The extension is now active on gemini.google.com.**
+    - Excluded parts get a reason instead of an explanation.
+    - Stopped answers get a note.
+    - Stale-tail cleanup works on this site.
+    - Canvas and Deep Research have no capture, so no reason sentence yet (live checklist item).
+
+    598 tests pass. **Next: T4** (prompt harness), then T5 (independent review), then T6 (live checklist).
 
   v10 is complete.
 - **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10 (v6 is deferred, not done)

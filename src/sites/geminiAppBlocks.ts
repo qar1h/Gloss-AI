@@ -406,6 +406,53 @@ export function userBlocks(query: Element, trace?: Trace): Block[] {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Around a selection
+
+/** The nearest excluded part that `node` is inside (up to, not past, `within`), or null. */
+export function exclusionAt(node: Node, within: Element | null = null): Exclusion | null {
+  for (let el = node.nodeType === 1 ? (node as Element) : node.parentElement; el && el !== within; el = el.parentElement) {
+    const excluded = exclusionOf(el);
+    if (excluded) return excluded;
+  }
+  return null;
+}
+
+const PARAGRAPH_ELEMENTS = 'pre, .math-block, tr, li, p, h1, h2, h3, h4, h5, h6, blockquote';
+
+/**
+ * The block element of an answer around `node`, read the way it is indexed: a code block's `pre`, a
+ * display formula, a table ROW (a row is one indexed block), a list item (its paragraphs are one
+ * item), or a paragraph, heading or quote. Null outside one.
+ */
+export function paragraphElementFor(node: Node): Element | null {
+  const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const el = start?.closest(PARAGRAPH_ELEMENTS) ?? null;
+  if (!el) return null;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'p') {
+    // A paragraph inside a list item is part of that item's one block.
+    const li = el.parentElement?.closest('li, model-response');
+    if (li && li.tagName.toLowerCase() === 'li') return li;
+  }
+  return el;
+}
+
+/** The text of an element from paragraphElementFor, exactly as the reader puts it in its block. */
+export function paragraphText(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'pre') return normalizeCode(el.textContent ?? '');
+  if (isFormula(el) && el.classList.contains('math-block')) return formulaText(el);
+  if (tag === 'tr') {
+    const cells = Array.from(el.children).filter((c) => /^(td|th)$/i.test(c.tagName));
+    return cells
+      .map((c) => lineText(c))
+      .join(' | ')
+      .trim();
+  }
+  return lineText(el);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Accounting
 
 export interface TextAccount {
