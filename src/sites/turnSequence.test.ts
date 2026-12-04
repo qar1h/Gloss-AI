@@ -284,6 +284,73 @@ describe('TurnSequence with keepsEverything: what stays the same', () => {
   });
 });
 
+// v11 review, Important 2: the numbered window is cut at the first unfinished turn, but the page
+// holds every turn, so what is forgotten, what anchors the window and whether the chat was replaced
+// are judged on the whole page (`page`, the window being its prefix; '' marks a turn with no id yet).
+describe('TurnSequence with keepsEverything: the page, not only the numbered window, decides', () => {
+  const keeps = () => new TurnSequence({ keepsEverything: true });
+
+  it('history loaded above with an unfinished turn in it: anchored by a known turn below the cut, nothing restarts or moves', () => {
+    const seq = keeps();
+    seq.observe(t('c', 'd', 'e'));
+    const r = seq.observe(t('a'), ['a', 'b', 'c', 'd', 'e']); // b still being written
+    expect(r.slots).toEqual([BASE_SLOT - 2]);
+    expect(r.detached).toBe(false);
+    expect(r.reset).toBe(false);
+    expect(r.restarted).toBeUndefined();
+    expect(seq.generation).toBe(0);
+    expect([seq.slotOf('c'), seq.slotOf('d'), seq.slotOf('e')]).toEqual([BASE_SLOT, BASE_SLOT + 1, BASE_SLOT + 2]);
+    // once b finishes, everything is where it was
+    expect(seq.observe(t('a', 'b', 'c', 'd', 'e')).slots).toEqual([-2, -1, 0, 1, 2].map((i) => BASE_SLOT + i));
+    expect(seq.generation).toBe(0);
+  });
+
+  it('does not forget a known turn that is on the page below the cut', () => {
+    const seq = keeps();
+    seq.observe(t('a', 'b', 'c'));
+    seq.observe(t('a'), ['a', 'b', 'c']); // b went unfinished again for a moment
+    expect([seq.slotOf('b'), seq.slotOf('c')]).toEqual([BASE_SLOT + 1, BASE_SLOT + 2]);
+  });
+
+  it('still forgets a turn that has left the page while the window is cut (a regenerate being written)', () => {
+    const seq = keeps();
+    seq.observe(t('a', 'b', 'c'));
+    const r = seq.observe(t('a', 'b'), ['a', 'b', '']); // c replaced by a turn with no id yet
+    expect(r.slots).toEqual([BASE_SLOT, BASE_SLOT + 1]);
+    expect(seq.slotOf('c')).toBeNull();
+    expect(seq.generation).toBe(0);
+  });
+
+  it('restarts only when nothing on the page is known', () => {
+    const seq = keeps();
+    seq.observe(t('a', 'b', 'c'));
+    const r = seq.observe(t('Z'), ['Z', '']);
+    expect(r.restarted).toBe(true);
+    expect(seq.generation).toBe(1);
+    expect(seq.conflictCount).toBe(0);
+  });
+
+  it('keeps a known turn below the cut at another distance a loud conflict', () => {
+    const seq = keeps();
+    seq.observe(t('a', 'b', 'c'));
+    const r = seq.observe(t('a'), ['a', 'c', 'b']);
+    expect(r.reset).toBe(true);
+    expect(seq.conflictCount).toBe(1);
+  });
+
+  it('treats a repeated id anywhere on the page as detached and forgets nothing', () => {
+    const seq = keeps();
+    seq.observe(t('a', 'b'));
+    const r = seq.observe(t('a'), ['a', 'b', 'b']);
+    expect(r.detached).toBe(true);
+    expect(seq.slotOf('b')).toBe(BASE_SLOT + 1);
+  });
+
+  it('refuses a page the window is not the start of (a caller bug, never a guess)', () => {
+    expect(() => keeps().observe(t('a', 'b'), ['b', 'a'])).toThrow(/prefix/);
+  });
+});
+
 describe('TurnSequence without keepsEverything (ChatGPT) is unchanged', () => {
   it('still calls a replaced turn a conflict, and a window with no overlap detached', () => {
     const seq = new TurnSequence();

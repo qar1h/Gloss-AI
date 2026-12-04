@@ -106,7 +106,7 @@ async function openStream(
     }
 
     const errorBody = await response.text().catch(() => '');
-    throw new Error(`Gemini API request failed (${response.status}):${errorBody || response.statusText}`);
+    throw new Error(`Gemini API request failed (${response.status}): ${errorBody || response.statusText}`);
   }
 }
 

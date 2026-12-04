@@ -195,10 +195,31 @@ describe('which chat the page shows (the jslog guard, per scroller)', () => {
     expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
   });
 
-  it('reads a single scroller whose turns name no chat yet', () => {
+  // v11 review, Important 3 (the ChatGPT B4 lesson: scope the guard to what it protects). A turn's
+  // chat is its own answer's response-container jslog; another chat named by something INSIDE an
+  // answer (a past-chat reference, say; not seen, but nothing rules it out) must not refuse the page.
+  it('judges each turn by its own response-container, not by every jslog inside it', () => {
     const chat = nextChat();
-    loadDom(page(turn('aa01', chat).replace(/ jslog="[^"]*"/, '')), `/app/${chat}`);
-    expect(adapter.getAllMessages()).toHaveLength(2);
+    const foreign = `<span jslog="${jslog('zz99', 'ffffffffffffffff')}">a link to another chat</span>`;
+    show(chat, [turn('aa01', chat), turn('aa02', chat, { answer: `see ${foreign}` })]);
+    expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant'), P(5001, 'user'), P(5001, 'assistant')]);
+  });
+
+  it('reads a single scroller whose turns name no chat yet, and says once that the check is off when finished turns name none', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const chat = nextChat();
+      loadDom(page(turn('aa01', chat, { finished: false }).replace(/ jslog="[^"]*"/, '')), `/app/${chat}`);
+      adapter.getAllMessages();
+      expect(warn).not.toHaveBeenCalled(); // a first turn still arriving: normal
+      loadDom(page(turn('aa01', chat).replace(/ jslog="[^"]*"/, '')), `/app/${chat}`);
+      expect(adapter.getAllMessages()).toHaveLength(2);
+      adapter.getAllMessages();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toMatch(/name no chat/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('does nothing on a new chat (/app)', () => {
@@ -229,11 +250,25 @@ describe('finished (decision 10): footer complete AND nothing pending; the windo
     expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
   });
 
-  it('cuts at a turn with no id (a new turn, briefly) and has no last position while it is cut', () => {
+  it('cuts at a turn with no id (a new turn, briefly); the last position is the last turn above it, since a new tail only follows it', () => {
     const chat = nextChat();
     show(chat, [turn('aa01', chat), turn('aa02', chat, { noId: true })]);
     expect(adapter.getAllMessages()).toHaveLength(2);
-    expect(adapter.getLastMessagePosition()).toBeNull();
+    expect(adapter.getLastMessagePosition()).toBe(Number(P(5000, 'assistant')));
+  });
+
+  // v11 review, Important 2.
+  it('history loaded above with an unfinished turn in it: nothing restarts, nothing moves, nothing is wiped', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa03', chat), turn('aa04', chat), turn('aa05', chat)]);
+    const generation = adapter.getIndexGeneration();
+    show(chat, [turn('aa01', chat), turn('aa02', chat, { pending: true }), turn('aa03', chat), turn('aa04', chat), turn('aa05', chat)]);
+    expect(adapter.getIndexGeneration()).toBe(generation);
+    expect(ids(adapter.getAllMessages())).toEqual([P(4998, 'user'), P(4998, 'assistant')]);
+    expect(adapter.getLastMessagePosition()).toBeNull(); // known turns sit below the cut: the end is not known
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('aa03', chat), turn('aa04', chat), turn('aa05', chat)]);
+    expect(adapter.getIndexGeneration()).toBe(generation);
+    expect(ids(adapter.getAllMessages()).filter((_, i) => i % 2 === 0)).toEqual([4998, 4999, 5000, 5001, 5002].map((s) => P(s, 'user')));
   });
 
   it('a message above a cut is readable; a finished turn below an unfinished one waits', () => {
@@ -261,6 +296,31 @@ describe('regenerate and edit (decision 9): quiet, and the numbers stay right', 
     expect(adapter.getIndexGeneration()).toBe(before);
     expect(adapter.getOrderStatus!(P(5002, 'assistant')).note).toBeNull();
     expect(adapter.getLastMessagePosition()).toBe(Number(P(5002, 'assistant')));
+  });
+
+  // v11 review, Important 1: while the replacement is being written, the replaced turns' rows must
+  // already be cleaned up, or they are retrievable (as excerpts after the highlight) with no note.
+  it('while a regenerate is being written, the last position is the last turn above it', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('aa03', chat)]);
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('bb03', chat, { noId: true })]);
+    expect(adapter.getLastMessagePosition()).toBe(Number(P(5001, 'assistant')));
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('bb03', chat, { finished: false })]); // id arrived, still writing
+    expect(adapter.getLastMessagePosition()).toBe(Number(P(5001, 'assistant')));
+  });
+
+  it('while an edit in the middle is being written, the last position is the last turn kept above it', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat), turn('aa03', chat), turn('aa04', chat)]);
+    show(chat, [turn('aa01', chat), turn('bb02', chat, { pending: true })]);
+    expect(adapter.getLastMessagePosition()).toBe(Number(P(5000, 'assistant')));
+  });
+
+  it('has no last position while the first message\'s edit is being written (nothing placed yet)', () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat), turn('aa02', chat)]);
+    show(chat, [turn('cc01', chat, { finished: false })]);
+    expect(adapter.getLastMessagePosition()).toBeNull();
   });
 
   it('the real fixture, regenerated: the new last turn gets the same message ids', () => {

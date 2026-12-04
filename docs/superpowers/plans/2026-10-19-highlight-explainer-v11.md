@@ -558,7 +558,11 @@ The check is the v8 one: for every candidate anchor, read every answer of every 
 - [ ] B11 Simpler (all four levels) and follow-ups work on the Gemini app.
 - [ ] B12 blocked reasons: a highlight in thinking, a Canvas card, the composer, the sidebar → one sentence each, never silence.
 - [ ] B13 an error message (e.g. a wrong API key) says "Gemini API", not "Gemini".
-- [ ] B14 a Gem chat and a `/u/1/` chat work.
+- [ ] B14 a Gem chat and a `/u/1/` chat work. (A Gem chat is expected to say "no chat yet": Gems are unseen and out of scope. Record what it says.)
+- [ ] B15 (T5 review) a chat with an image-generation, Deep Research, Canvas or error answer in the MIDDLE: does that turn get `.response-footer.complete` and lose every `.pending`? If not, highlights in the turns below it are refused ("a message above this one is still being written"). Report which, before anything is changed.
+- [ ] B16 (T5 review) the 31-turn chat: the page stays smooth while an answer streams (passes fire on class changes).
+- [ ] B17 (T5 review) regenerate an answer, and while the new one is being written, run `__glossPrompt()` on an earlier answer: no text of the replaced answer anywhere, no message number past the last kept turn.
+- [ ] B18 (T5 review, only if B15 finds a turn that never finishes) open a long chat with such a turn ABOVE the first screen and scroll up past it: no "replaced from its first message" or "rebuilt" log, and the messages below it keep their numbers in `__glossPrompt()`.
 
 ## Things that will cause problems (flagged)
 
@@ -792,3 +796,33 @@ Phase 0 is complete, apart from three non-blocking items (ran code, a thinking p
 **Corrections to earlier sections of this plan:**
 - Decision 10's "the indexer's 60 s stuck-streaming fallback still indexes them" is **wrong for this site**. Unfinished turns are cut from the window, so they never reach the indexer, exactly as on ChatGPT. A layout with no footer at all would leave its turns unreadable, with the "still being written" reason. That is still visible, not silent.
 - **Canvas and Deep Research have no reason sentence yet** (decision 4): nothing has been captured, so there is no selector. Canvas lives in a side panel, outside the turns, so a highlight there gets "not part of a chat message". If Deep Research renders inside `model-response`, its text would be read, and the debug log would report it as unfamiliar. Live checklist item: try both once, and capture them if they are inside a turn.
+
+### T5: independent review (2026-12-04), and what was done
+
+A fresh-context reviewer read `3cca4d4..5bd16a9`, aimed at the three places the user named (picking the right list, the quiet regenerate/edit path, the tail clean-up). It confirmed the strengths below with two probe tests (deleted afterwards), and found three Important issues, two of them verified by probe. All three are fixed, each with a failing test first and a mutation check.
+
+**Confirmed sound:** a reused number can't expose old text (the T3a test, plus F4); the right-chat guard is pure and per scroller, the empty scroller is never a candidate, and a pass that straddles a sidebar switch aborts (the generation string carries the chat id); the reader takes no block's `textContent` except a `pre`, and nothing depends on view state; decision 11 holds (the info line only feeds the note); claude.ai and ChatGPT are untouched apart from strings, `matches`, the registry and an opt-in flag.
+
+**Important 1 (verified by probe), FIXED: the replaced turns were sent while their replacement was being written.** The answer being written is cut from the window, so `whole` was false, `getLastMessagePosition()` was null and the tail clean-up did nothing. The replaced turn's rows stayed and came back as excerpts "after" the highlight (or in whole-chat mode), with no note: the recurring failure. Probe: index `[t1, t2, t3]`, regenerate `t3`, click in `t1`: the old `t3` text was in the prompt as 10004/10005. A mid-chat edit left the whole discarded tail. If the new answer never finished, it would last the page load.
+- **Fix:** `readSnapshot` notes, before observing, whether every turn from the cut on is unknown to the sequence (no id, or never placed): `tailIsNew`. Such a tail is new (a message, a regenerate, an edit) and can only follow the last placed turn, so `getLastMessagePosition()` returns that turn even though the window is cut. A known turn below the cut still means "end unknown", so nothing is deleted then.
+- **Tests:** the probe kept as an end-to-end test (`geminiAppPrompt.test.ts`: a regenerate without and with an id, an edit of the second message; no replaced text, no number past the last kept turn, no note), and adapter tests. Without the fix, 6 fail.
+- **Left:** between the regenerate and the next index pass (debounced, about a second), a click could still see the old rows.
+
+**Important 2 (verified by probe), FIXED: forgetting and restarting were judged on the cut window, not the page.** History loading above an unfinished turn (`[aa01, aa02 pending, aa03…]` with `aa03…` known) restarted the frame: a new generation (the whole index wiped and re-embedded), and the known turns renumbered. Content stayed right; the cost was a full re-index.
+- **Fix:** `TurnSequence.observe(window, page)`. `page` is every turn on the page, the window its prefix, `''` for a turn with no id. With `keepsEverything` the anchor, the order check, what is forgotten and whether the chat was replaced are judged on the page; only the window is numbered. A repeated id anywhere on the page is detached; a page the window is not the start of throws (a caller bug). ChatGPT passes no page, so its behaviour is identical. The adapter passes every turn's id.
+- **Tests:** 7 in `turnSequence.test.ts`, 1 in the adapter (history loaded above with a pending turn: no generation change, `aa01` at 4998, nothing moves when it finishes). Without the wiring, the adapter test fails.
+- **Not fixed, needs live evidence (decision 10 is unchanged):** a turn that NEVER finishes in the middle of a chat (an error answer, or an out-of-scope type such as Deep Research, Canvas or image generation, if those never get `.response-footer.complete` or keep a `.pending`) would leave every turn below it unplaced for good, refused with "a message above this one is still being written". `.pending` is also searched across the whole turn, including excluded parts. Live check below (B15). If it happens, deciding how to handle it is the user's call, not a guess.
+
+**Important 3 (plausible, not seen), FIXED: the guard's scope was wider than what it protects.** `chatIdsIn` decoded every `jslog` anywhere in the scroller, so any component inside an answer naming another chat (a past-chat reference, say) would refuse the chat for good: the B4 lesson again.
+- **Fix:** one carrier per turn: its own answer's `response-container[jslog]`, read at `[0][1]` (`"c_<chat>"`). Every turn of all 12 fixtures has exactly one such carrier, in that shape. This also replaces about 20 decodes per turn with one (the reviewer's performance minor).
+- **Test:** an answer containing another chat's `jslog` is read normally (failed before the fix). The existing "one turn of another chat is refused, and recovers" test still passes.
+
+**Minor, done:** a one-time `console.warn` when finished turns name no chat (the guard would otherwise switch off silently if Google changed the `jslog` format), with a test; the missing space in the Gemini API error string (`gemini.ts`).
+
+**Minor, recorded, not done:**
+- Performance: a pass reads the snapshot several times per message, and passes fire on any `class` change. Now one decode per turn; still worth timing on the 31-turn chat in the live test (B16).
+- Gem chats (`/gem/…`) say "this page has no chat yet", which is misleading. Gems are unseen and out of scope (B14).
+- A slot taken by a turn with no `user-query` keeps the old turn's question row (only the roles present are rewritten). Rare; not seen.
+- If the last turn has two answers, there is never a tail clean-up. Rare; not seen.
+
+**Set aside by the reviewer, with reasons:** the same text hash in a different turn (identical content, harmless); two turns mapped to one slot (distinct within a window, rewritten by hash over time, stale elements skipped by `isMessageCurrent`); a quiet renumber after a forget (heals); the sidebar switch in its variants (nothing leaks, nothing real is deleted); editing the top turn while older history is not loaded (a gated restart, content right); clean-up during a partial top-down render (accepted above); the `range.toString()` paragraph fallback (same on every site); edit mode briefly showing an empty question (transient, unverified).

@@ -23,7 +23,9 @@
 //  - a window that overlaps nothing known, on a non-empty frame, means the chat was replaced (an edit
 //    of the first message): the frame restarts at the base with a new `generation` (stored rows are
 //    wiped, including any below the base) but `conflictCount` is unchanged, so no note is shown;
-//  - a known turn at another distance is still a loud conflict; an empty window still changes nothing.
+//  - a known turn at another distance is still a loud conflict; an empty window still changes nothing;
+//  - "on the page" means the whole page (`observe`'s `page`), not only the numbered window, which the
+//    caller cuts at the first unfinished turn.
 
 export type Role = 'user' | 'assistant';
 
@@ -81,11 +83,26 @@ export class TurnSequence {
     return this.slotByTurn.get(turnId) ?? null;
   }
 
-  observe(window: readonly string[]): Observation {
+  /**
+   * Places `window`, the turns to number, in the frame.
+   *
+   * `page` (keepsEverything only; defaults to `window`) is every turn on the page in order, the
+   * window being its start: the window is cut at the first unfinished turn, but the turns after the
+   * cut are still the chat. So the anchor, the order check, what is forgotten and whether the chat
+   * was replaced are judged on the page, while only the window is numbered. '' is a turn with no id
+   * yet: it holds its place in the order and is never known. (v11 review, Important 2: judged on the
+   * window alone, history loading above an unfinished turn restarted the frame and wiped the index.)
+   */
+  observe(window: readonly string[], page: readonly string[] = window): Observation {
+    if (page.length < window.length || window.some((id, i) => page[i] !== id)) {
+      throw new Error('TurnSequence.observe: the window must be a prefix of the page');
+    }
     if (window.length === 0) return { slots: [], detached: false, reset: false, conflict: null };
     if (new Set(window).size !== window.length) return this.detach(window); // the same turn twice: do not trust it
+    const named = page.filter((id) => id !== '');
+    if (new Set(named).size !== named.length) return this.detach(window);
 
-    const anchorIndex = window.findIndex((id) => this.slotByTurn.has(id));
+    const anchorIndex = page.findIndex((id) => id !== '' && this.slotByTurn.has(id));
 
     if (anchorIndex === -1) {
       if (this.slotByTurn.size === 0) return this.place(window, this.baseSlot) ?? this.detach(window);
@@ -94,22 +111,23 @@ export class TurnSequence {
     }
 
     // With keepsEverything, a slot held by a turn that has left the page is free to take.
-    const present = new Set(window);
+    const present = new Set(named);
     const holds = (holder: string): boolean => !this.keepsEverything || present.has(holder);
 
-    const anchorSlot = this.slotByTurn.get(window[anchorIndex]!)!;
+    const anchorSlot = this.slotByTurn.get(page[anchorIndex]!)!;
     const first = anchorSlot - anchorIndex;
 
-    for (let i = 0; i < window.length; i++) {
-      const id = window[i]!;
+    for (let i = 0; i < page.length; i++) {
+      const id = page[i]!;
       const slot = first + i;
-      const known = this.slotByTurn.get(id);
+      const known = id === '' ? undefined : this.slotByTurn.get(id);
       if (known !== undefined && known !== slot) {
         return this.reseed(
           window,
           `turn ${short(id)} was at slot ${known} but this window puts it at slot ${slot} (the turns are in a different order)`,
         );
       }
+      if (i >= window.length) continue; // below the cut: checked for order, never numbered
       const holder = this.turnBySlot.get(slot);
       if (known === undefined && holder !== undefined && holder !== id && holds(holder)) {
         return this.reseed(

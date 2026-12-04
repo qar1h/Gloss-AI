@@ -74,6 +74,8 @@ interface Snapshot {
   detached: boolean;
   /** True when every turn on the page was placed (none unfinished or without an id). */
   whole: boolean;
+  /** True when the window is cut and no turn from the cut on was ever placed: a new tail being written. */
+  tailIsNew: boolean;
   byId: Map<string, Entry>;
   byElement: Map<Element, string>;
 }
@@ -97,26 +99,38 @@ function conversationIdFromUrl(): string | null {
   return location.pathname.match(/(?:^|\/)app\/([0-9a-f]{8,})(?:\/|$)/i)?.[1]?.toLowerCase() ?? null;
 }
 
-/** The chat ids an element's `jslog` attributes name (decoded from base64, found by their "c_" label). */
-function chatIdsIn(el: Element): Set<string> {
-  const ids = new Set<string>();
-  const carriers = [...(el.hasAttribute('jslog') ? [el] : []), ...Array.from(el.querySelectorAll('[jslog]'))];
-  for (const carrier of carriers) {
-    const encoded = carrier.getAttribute('jslog')?.match(/BardVeMetadataKey:([A-Za-z0-9+/=_-]+)/)?.[1];
-    if (!encoded) continue;
-    let decoded: string;
-    try {
-      decoded = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'));
-    } catch {
-      continue;
-    }
-    for (const m of decoded.matchAll(/"c_([0-9a-f]+)"/gi)) ids.add(m[1]!.toLowerCase());
+/**
+ * The chat a turn belongs to, from ONE carrier: its own answer's `response-container`, whose `jslog`
+ * decodes to `[["r_<turn>","c_<chat>",…` (every turn of all 12 fixtures has exactly one). Scoped to
+ * that element on purpose (v11 review, Important 3, the B4 lesson): another chat named by something
+ * inside an answer must not decide which chat the page is. Null for a turn with no such carrier yet.
+ */
+function chatIdOfTurn(turn: Element): string | null {
+  const encoded = turn
+    .querySelector(`${ASSISTANT} response-container[jslog]`)
+    ?.getAttribute('jslog')
+    ?.match(/BardVeMetadataKey:([A-Za-z0-9+/=_-]+)/)?.[1];
+  if (!encoded) return null;
+  try {
+    const head = (JSON.parse(atob(encoded.replace(/-/g, '+').replace(/_/g, '/'))) as unknown[][])[0]?.[1];
+    return typeof head === 'string' && /^c_[0-9a-f]+$/i.test(head) ? head.slice(2).toLowerCase() : null;
+  } catch {
+    return null;
   }
-  return ids;
 }
 
 function turnsIn(root: Element): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(TURN)).filter((t) => !t.parentElement?.closest(TURN));
+}
+
+/** The distinct chats a scroller's turns name, one per turn. */
+function chatIdsIn(root: Element): Set<string> {
+  const ids = new Set<string>();
+  for (const turn of turnsIn(root)) {
+    const id = chatIdOfTurn(turn);
+    if (id) ids.add(id);
+  }
+  return ids;
 }
 
 /**
@@ -140,9 +154,20 @@ function chooseRoot(conversationId: string): RootChoice {
   const yes = named.find((n) => n.ids.size > 0 && [...n.ids].every((id) => id === conversationId));
   if (yes) return { root: yes.root, seen };
   const unknown = named.filter((n) => n.ids.size === 0);
-  if (unknown.length === 1 && named.length === 1) return { root: unknown[0]!.root, seen };
+  if (unknown.length === 1 && named.length === 1) {
+    // Accepted unchecked. Normal for a first turn still arriving; if finished turns name no chat, the
+    // jslog format has probably changed and the guard is off, so say so once (never silently).
+    const root = unknown[0]!.root;
+    if (!uncheckedLogged.has(conversationId) && turnsIn(root).some(isFinished)) {
+      uncheckedLogged.add(conversationId);
+      console.warn('[highlight-explainer] Gemini app: finished turns on this page name no chat, so the check that the page shows chat ' + short(conversationId) + ' is off. The page layout may have changed.');
+    }
+    return { root, seen };
+  }
   return { root: null, seen };
 }
+
+const uncheckedLogged = new Set<string>(); // diagnostic only, never read back to decide anything
 
 let waitingLogged = '';
 let trackedRoot: Element | null = null;
@@ -188,13 +213,24 @@ function readSnapshot(): Snapshot | null {
   const all = turnsIn(choice.root);
   const cut = all.findIndex((t) => !isFinished(t));
   const placed = cut === -1 ? all : all.slice(0, cut);
+  // Every turn on the page, '' for one with no id yet: what is forgotten, what anchors the window and
+  // whether the chat was replaced are judged on the page, not on the cut window (review, Important 2).
+  const pageIds = all.map((t) => t.id || '');
 
   let sequence = sequences.get(conversationId);
   if (!sequence) {
     sequence = new TurnSequence({ keepsEverything: true });
     sequences.set(conversationId, sequence);
   }
-  const observation = sequence.observe(placed.map((t) => t.id));
+  // Read before observing. When nothing after the cut was ever placed, the cut turns are a new tail
+  // being written (a new message, a regenerate, an edit), which can only follow the last placed turn,
+  // so that turn is the chat's end and stored rows after it belong to turns that are gone (review,
+  // Important 1: kept until the new tail finished, they were retrievable with no note).
+  const tailIsNew = cut !== -1 && pageIds.slice(cut).every((id) => id === '' || sequence.slotOf(id) === null);
+  const observation = sequence.observe(
+    placed.map((t) => t.id),
+    pageIds,
+  );
   if (observation.reset) {
     console.warn(
       `[highlight-explainer] the order of this Gemini app chat changed (${observation.conflict}). The index of this chat was rebuilt from the messages on the page.`,
@@ -226,7 +262,7 @@ function readSnapshot(): Snapshot | null {
     }
   });
 
-  return { conversationId, sequence, turns, detached: observation.detached, whole: cut === -1, byId, byElement };
+  return { conversationId, sequence, turns, detached: observation.detached, whole: cut === -1, tailIsNew, byId, byElement };
 }
 
 function roleOf(el: Element): Role | null {
@@ -404,9 +440,11 @@ export const geminiAppAdapter: SiteAdapter = {
 
   getLastMessagePosition(): number | null {
     // The page keeps every turn and always has the newest one, so the last placed turn is the chat's
-    // last message, but only when nothing after it was cut (an unfinished tail may replace it).
+    // last message when nothing after it was cut, or when everything cut is a new tail being written
+    // (`tailIsNew`). A known turn below the cut (history loading above an unfinished turn) means the
+    // end is not known: no position, so nothing is deleted.
     const snapshot = readSnapshot();
-    if (!snapshot || snapshot.detached || !snapshot.whole) return null;
+    if (!snapshot || snapshot.detached || !(snapshot.whole || snapshot.tailIsNew)) return null;
     const last = snapshot.turns[snapshot.turns.length - 1];
     if (!last || !last.recognized) return null;
     if (last.assistant) return positionOf(last.slot, 'assistant');

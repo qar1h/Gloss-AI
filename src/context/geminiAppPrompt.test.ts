@@ -255,3 +255,43 @@ describe('a regenerate, then a click: the new answer under the old number, nothi
     expect(prepared.assembled.report.orderNote).toBeNull();
   });
 });
+
+// v11 review, Important 1 (the reviewer's probe, kept as a test): while the replacement is still
+// being written, the replaced turns were still in the index and came back as excerpts "after" the
+// highlight, with no note: a well-formed prompt with text the chat no longer has.
+describe('a click while a regenerate or an edit is still being written: nothing of the replaced turns', () => {
+  const chat = 'aa00000000000003';
+  const ids = ['ae00000000000000', 'ae00000000000001', 'ae00000000000002', 'ae00000000000003'];
+  const full = () =>
+    SCROLLER('') +
+    SCROLLER(ids.map((id, i) => turn(id, chat, `question ${i}`, { answerHtml: `<p>OLDANSWER${i} about lighthouses.</p>` })).join(''));
+
+  async function clickInFirstAnswer(doc: Document) {
+    const first = doc.getElementById(ids[0]!)!.querySelector('message-content p')!;
+    return explain(selection(textNodeContaining(first, 'lighthouses'), 'lighthouses'), 'lighthouses');
+  }
+
+  it.each([
+    ['a regenerate, the new turn without an id yet', 3, true],
+    ['a regenerate, the new turn with its id, still writing', 3, false],
+    ['an edit of the second message, still writing', 1, false],
+  ] as const)('%s', async (_name, keep, noId) => {
+    loadPage(full(), `/app/${chat}`);
+    await runIndexPass();
+    expect(requireAdapter().getAllMessages()).toHaveLength(8);
+
+    let writing = turn('af00000000000009', chat, 'NEWQUESTION', { answerHtml: '<p class="pending">NEWANSWER</p>', unfinished: true });
+    if (noId) writing = writing.replace(' id="af00000000000009"', '');
+    const kept = ids.slice(0, keep).map((id, i) => turn(id, chat, `question ${i}`, { answerHtml: `<p>OLDANSWER${i} about lighthouses.</p>` }));
+    const doc = loadPage(SCROLLER('') + SCROLLER(kept.join('') + writing), `/app/${chat}`);
+    await runIndexPass();
+
+    const prepared = await clickInFirstAnswer(doc);
+    const prompt = prepared.assembled.prompt;
+    for (let i = keep; i < ids.length; i++) expect(prompt, `OLDANSWER${i}`).not.toContain(`OLDANSWER${i}`);
+    expect(prompt).not.toContain('NEWANSWER');
+    const lastKept = 10000 + keep * 2 - 1;
+    for (const x of numbered(prompt)) expect(Number(x.number), x.tag).toBeLessThanOrEqual(lastKept);
+    expect(prepared.assembled.report.orderNote).toBeNull();
+  });
+});
