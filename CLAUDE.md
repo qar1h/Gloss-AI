@@ -190,6 +190,8 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
     A test proves that a reused number leaves none of the old turn findable, even in the moment before the new text is embedded.
   - **Finished = footer `complete` AND no `.pending` (decision 10).** The window is cut at the first unfinished or id-less turn.
+    - **Correction to the plan (2026-12-04):** the plan said the indexer's 60 s stuck-streaming fallback would still index a layout with no footer. **It cannot.** Unfinished turns are cut from the window before the indexer sees them, as on ChatGPT.
+    - So a footer-less layout (an old chat, unseen) fails **visibly**: its answers are refused with "still being written" and not indexed. That is the right direction, a refusal the user can see rather than content read on a guess. If it happens, capture that chat and teach the adapter.
   - **Stopped answers are indexed like any other; a highlight in one gets a note (decision 11).** See the design rule on signals that might misfire.
   - **`TurnSequence` is reused, and its glue is COPIED from the ChatGPT adapter, not extracted.** Refactoring ChatGPT's working adapter in the same version that adds a third site would mix two risks. If both adapters end up with identical logic, extracting it is its own small version later, with both sites' tests already passing.
   - **The reader's exclusions are explicit and tested, never implicit.** The widest stable answer element will contain things that are not the answer (the thoughts panel, source chips, buttons, labels). "Show thinking" or a source title silently entering the index is the well-formed-but-wrong failure mode, at the site level. So every excluded part is a named entry with its reason and the fixture it came from, and a test accounts for every piece of text in every fixture's answers: each is either read into a block or inside a named exclusion. Text that is neither fails the test, so new chrome in a future layout shows up as a failure, not as index pollution.
@@ -336,7 +338,14 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
     - Stale-tail cleanup works on this site.
     - Canvas and Deep Research have no capture, so no reason sentence yet (live checklist item).
 
-    598 tests pass. **Next: T4** (prompt harness), then T5 (independent review), then T6 (live checklist).
+    **T4 done:** `src/context/geminiAppPrompt.test.ts`, an Explain click end to end.
+    - Real adapter, reader, indexer, `prepareExplainPrompt` and assembler; only storage, the embedder and settings are in memory.
+    - Three cases: a retrieval-mode chat, the real three-turn fixture, a regenerate then a click.
+    - It checks every `message_number`, the before/after labels, the section order, and that no excluded or unfinished text gets in.
+    - Mutation-checked: removing the chip exclusion, or `keepsEverything`, each fails its test.
+
+    601 tests pass. **Next: T5** (independent review), then T6 (live checklist).
+  - **Capture 6a: no result recorded.** The user's reply had an unfilled placeholder, so the ran-code rule stays provisional (one example), as they decided for that case.
 
   v10 is complete.
 - **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10 (v6 is deferred, not done)
