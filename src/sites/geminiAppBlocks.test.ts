@@ -53,6 +53,7 @@ describe('the fixtures this file relies on', () => {
       'gemini-app-formula.html',
       'gemini-app-math.html',
       'gemini-app-prose.html',
+      'gemini-app-ran-code.html',
       'gemini-app-sources.html',
       'gemini-app-stopped.html',
       'gemini-app-streaming.html',
@@ -230,13 +231,51 @@ describe('exclusions on the real fixtures: their text reaches no block, and what
     expect(blocks.length).toBeGreaterThan(0);
   });
 
-  it('the rule for code the model ran does not depend on whether "Show code" is open', () => {
-    const doc = fixtureDoc('gemini-app-math.html');
-    const answer = answerOf(turnsOf(doc)[0]!);
-    const closed = joined(answerBlocks(answer));
-    answer.querySelector('div.code-block')!.setAttribute('style', 'display: block;'); // as after a click
-    expect(joined(answerBlocks(answer))).toBe(closed);
+  it('decides PER CODE BLOCK: in an answer with ran code and ordinary code, only the ran block is left out (capture 6a)', () => {
+    const answer = answerOf(turnsOf(fixtureDoc('gemini-app-ran-code.html'))[0]!);
+    const [ran, ordinary] = [...answer.querySelectorAll('code-block')];
+    expect(ran!.querySelector('.code-result-divider')).not.toBeNull();
+    expect(ordinary!.querySelector('.code-result-divider')).toBeNull();
+    const blocks = answerBlocks(answer);
+    // The ordinary block is read, exactly as its pre, and it is the only code read.
+    const code = blocks.filter((b) => b.type === 'code');
+    expect(code).toHaveLength(1);
+    expect(code[0]!.text).toBe(ordinary!.querySelector('pre')!.textContent!.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, ''));
+    // Everything in the ran block is left out by that exclusion: the code, the labels and the output.
+    const output = ran!.querySelector('.code-result-container')!;
+    expect(output.closest('message-content')).not.toBeNull(); // the output is inside the answer's text area ...
+    expect(output.textContent!.trim().length).toBeGreaterThan(20);
+    const account = accountAnswer(answer);
+    const inOutput = account.filter((a) => output.contains(a.node));
+    const inRan = account.filter((a) => ran!.contains(a.node));
+    expect(inOutput.length).toBeGreaterThan(0);
+    expect(new Set(inRan.map((a) => a.mark))).toEqual(new Set(['excluded code the model ran'])); // ... and still not read
+    expect(account.filter((a) => ordinary!.contains(a.node) && a.mark === 'read').length).toBeGreaterThan(0);
+    const text = joined(blocks);
+    for (const line of output.textContent!.split('\n').map((l) => l.trim()).filter((l) => l.length > 8)) expect(text).not.toContain(line);
+    // The ordinary block in this capture repeats much of the code that ran (both define the same
+    // function), so only the ran block's lines that the ordinary block does NOT also have can be
+    // checked by text. The accounting above is the full check.
+    const ordinaryText = ordinary!.textContent!;
+    const ranOnly = [...ran!.querySelectorAll('pre')]
+      .flatMap((pre) => pre.textContent!.split('\n').map((l) => l.trim()))
+      .filter((l) => l.length > 8 && !ordinaryText.includes(l));
+    expect(ranOnly.length).toBeGreaterThan(0);
+    for (const line of ranOnly) expect(text).not.toContain(line);
   });
+
+  it.each(['gemini-app-math.html', 'gemini-app-ran-code.html'])(
+    'the rule for code the model ran does not depend on whether "Show code" is open (%s)',
+    (name) => {
+      const answer = answerOf(turnsOf(fixtureDoc(name))[0]!);
+      const ran = [...answer.querySelectorAll('code-block')].find((cb) => cb.querySelector('.code-result-divider'))!;
+      const panel = ran.querySelector('div.code-block')!;
+      expect(panel.getAttribute('style')).toMatch(/display:\s*none/); // saved with "Show code" closed
+      const closed = joined(answerBlocks(answer));
+      panel.setAttribute('style', 'display: block;'); // as after a click
+      expect(joined(answerBlocks(answer))).toBe(closed);
+    },
+  );
 
   it('the rich card is left out whole; the prose around it is read', () => {
     const answer = answerOf(turnsOf(fixtureDoc('gemini-app-sources.html'))[0]!);

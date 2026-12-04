@@ -41,6 +41,7 @@ const FIXTURE_CHAT: Record<string, string> = {
   streaming: '71dda3e6f06ae638',
   math: '969d0dd5cf08db09',
   prose: 'f4c5c9a26a0dfa86',
+  'ran-code': 'e825bbef27c49add',
   code: '7a6fef3f59a9e585',
   table: '8f586997a59a651d',
   attachment: 'f40e0806e85c8fac',
@@ -358,6 +359,16 @@ describe('a highlight inside an excluded part gets a reason, never an explanatio
   it('code the model ran', () => {
     showFixture('math');
     expect(blocked(docOf().querySelector('code-block pre')!)).toMatch(/code the model ran/);
+  });
+
+  it('code the model ran next to ordinary code: the ran block gets the reason, the ordinary one is explainable (capture 6a)', () => {
+    const doc = showFixture('ran-code');
+    const [ran, ordinary] = [...doc.querySelectorAll('code-block')];
+    expect(blocked(ran!.querySelector('.code-result-container')!)).toMatch(/code the model ran/);
+    expect(blocked(ran!.querySelector('pre')!)).toMatch(/code the model ran/);
+    const pre = ordinary!.querySelector('pre')!;
+    expect(adapter.getMessageForNode(pre)).not.toBeNull();
+    expect(adapter.explainBlockedReason(pre)).toBeNull();
   });
 
   it('the thinking panel (synthetic text in a real turn\'s empty panel)', () => {

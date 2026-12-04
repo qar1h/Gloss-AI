@@ -341,7 +341,7 @@ Matching: by **tag name** for the custom elements, by **class** for the rest, ex
 - **7. Inserted search images:** `single-image`, with its caption, is left out. A highlight inside one gets the image reason (decision 4).
 - **8. Code the model ran: Option A.** It is left out of the index and the prompt, the same as thinking, and a highlight in it, once shown, gets a reason.
   - **The deciding point (the user's):** the rule must never depend on `display: none` or any other view state. "Show code" flips it, so the answer would be re-indexed, and its content would change, on every click.
-  - **Still needed before writing:** the rule is written only from the capture in "Still needed", item 6a.
+  - **The rule (confirmed 2026-12-04 by capture 6a):** a `code-block` that contains `.code-result-divider`. Decided per code block, never per answer (see "Still needed", item 6a).
 
 The three questions, as they were put (kept for the reasoning):
 
@@ -611,6 +611,12 @@ The user named this the risk to watch hardest. The widest answer element will co
 6. **DONE (2026-11-19):** seven throwaway recaptures, renamed and with the signed URL replaced (Phase 0 results, second round). Still untracked.
 6a. **Decisions 6–8 are made (2026-11-19).** One capture is still needed for decision 8, an answer that both runs code and shows an ordinary code block, saved with "Show code" closed and then open. The capture must show **which block is the ran one by something other than view state**. If nothing does, the fallback is decided then, not now.
    - **First attempt (2026-11-19), `gemini-app-two-code-blocks.html`:** "compute 2^64 in Python, then show JavaScript" ran **nothing**. It gave two ordinary blocks (Python, JavaScript), both `display: block`, no `toggle-code`, no "Code output". It is a useful fixture for two ordinary code blocks in one answer, but the rule for ran code stays open.
+   - **DONE (2026-12-04), `gemini-app-ran-code.html`:** the model really ran code. One answer holds both kinds:
+     - **block 0, the code that ran:** two `pre`s with `mat-divider.code-result-divider` between them, then `code.code-result-container` holding the output. The divider and the output are inside the `code-block`, and so inside `message-content`.
+     - **block 1, an ordinary block the model wrote:** one `pre`, no divider, no output. It repeats much of block 0's code (both define the same function).
+     - **What this confirms:** the rule tells them apart by structure, per block. Block 1 is read exactly as its `pre`; every text node of block 0, the output included, is accounted as `excluded code the model ran`. Two tests pin this (reader and adapter), and a mutation that decides per answer fails both.
+     - **View state:** in the saved DOM, block 0's inner `div.code-block` (both `pre`s and the output) is `height: 0; display: none`, i.e. "Show code" closed, although the block's header showed on the page. The rule ignores it; a test flips it to `display: block` and the read output does not change.
+     - The rule is no longer provisional (two captures: `math`, `ran-code`). Still unseen: the same answer saved with "Show code" open, which the flip test stands in for.
    - **Only known example:** `math` (a question that needed a calculation). A prompt that more reliably makes it run code is something like "Use code execution to compute the 30th Fibonacci number, then separately write a JavaScript function that does the same". If it still won't, the rule falls back on what `math` shows, decided at that point.
 
 **Blocking only the reader's exclusion tests** (the adapter core can start without them, but the reader is not finished until they exist)
@@ -765,10 +771,10 @@ Phase 0 is complete, apart from three non-blocking items (ran code, a thinking p
 - **`.response-footer` holds text** in `stopped` ("You stopped this response", inside `response-info-line`).
 - **`model-response-disclaimers` holds text** in `three-turns` and `two-code-blocks` ("…can make mistakes."). It sits in the turn, beside `model-response`, not inside it. The reader never reads outside `model-response`, and a test now requires that any turn text outside the question and answer is inside a named exclusion.
 - **Source chips** are also in `three-turns`. The entry matches `sources-carousel-inline` as well as the chip.
-- **Code the model ran: PROVISIONAL rule.** It is a `code-block` containing `.code-result-divider`. In `math` the ran block has a `mat-divider.code-result-divider` and then the output `pre`; the ordinary blocks in `code` and `two-code-blocks` have neither. The rule is structural, so it does not depend on "Show code" (a test sets the block's `display` and checks nothing changes). **One sighting only.** Capture 6a still has to confirm it: ran code next to ordinary code, "Show code" closed and open. Note: `two-code-blocks` was that request, but the model did not run code there (both blocks are ordinary), so it does not count.
+- **Code the model ran: PROVISIONAL rule (confirmed 2026-12-04 by capture 6a, `ran-code`; see "Still needed", item 6a).** It is a `code-block` containing `.code-result-divider`. In `math` the ran block has a `mat-divider.code-result-divider` and then the output `pre`; the ordinary blocks in `code` and `two-code-blocks` have neither. The rule is structural, so it does not depend on "Show code" (a test sets the block's `display` and checks nothing changes). **One sighting only.** Capture 6a still has to confirm it: ran code next to ordinary code, "Show code" closed and open. Note: `two-code-blocks` was that request, but the model did not run code there (both blocks are ordinary), so it does not count.
 - **Read output checked by eye, every block of every fixture, beyond what the tests assert:** questions once, no "You said" label, no chip titles, follow-ups, code labels, card text, image captions or info line; formulas once; table rows intact; the ran code and its output absent.
 
-**Decided by the user (2026-12-04):** the weather fixture stays as it is (a city in a weather query is not sensitive). The ran-code rule stays PROVISIONAL (one example) unless one more direct 6a attempt makes the model actually run code.
+**Decided by the user (2026-12-04):** the weather fixture stays as it is (a city in a weather query is not sensitive). The ran-code rule stays PROVISIONAL (one example) unless one more direct 6a attempt makes the model actually run code. **It did (2026-12-04): the rule is confirmed, per code block, and is no longer provisional.**
 
 ### T3b as built (2026-12-04)
 

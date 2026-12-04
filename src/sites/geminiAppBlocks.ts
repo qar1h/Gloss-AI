@@ -122,13 +122,15 @@ export const EXCLUSIONS: readonly Exclusion[] = [
   },
   {
     name: 'code the model ran',
-    // PROVISIONAL (2026-12-04): a code block with a result divider, which only code the model ran
-    // has (its output follows the divider). Structural, so it does not depend on "Show code", which
-    // only flips `display` (decision 8: never key off view state). Seen in one answer; capture 6a
-    // (ran code next to ordinary code, "Show code" closed and open) is what confirms it.
+    // A code block with a result divider, which only code the model ran has: its code, the divider,
+    // then its output (`code-result-container`), all inside this one `code-block`, so excluding the
+    // block covers the output too. Decided PER CODE BLOCK, never per answer: capture 6a
+    // (`ran-code`, 2026-12-04) has ran code and an ordinary code block in the same answer, and the
+    // ordinary one must still be read. Structural, so it does not depend on "Show code", which only
+    // flips `display` (decision 8: never key off view state). Confirmed in two captures.
     matches: (el) => el.tagName.toLowerCase() === 'code-block' && el.querySelector('.code-result-divider') !== null,
     why: "the model's own working, like thinking, plus its output; hidden until asked for (decision 8)",
-    seenIn: f('math'),
+    seenIn: f('math', 'ran-code'),
     holdsText: true,
     reason: 'ran-code',
   },
@@ -461,6 +463,8 @@ export interface TextAccount {
   length: number;
   /** Where it is, by structure only (tags and first class), never text. */
   path: string;
+  /** The text node itself, so a test can ask exactly which element it is in. Never logged. */
+  node: Node;
 }
 
 function pathOf(node: Node, root: Element): string {
@@ -493,7 +497,7 @@ function account(root: Element, read: (root: Element, trace: Trace) => void): Te
           const unfamiliar = unfamiliarAncestor(child, root);
           if (unfamiliar) mark = `unfamiliar ${unfamiliar}`;
         }
-        result.push({ mark, length: (child.textContent ?? '').trim().length, path: pathOf(child, root) });
+        result.push({ mark, length: (child.textContent ?? '').trim().length, path: pathOf(child, root), node: child });
       }
     }
   };

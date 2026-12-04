@@ -329,7 +329,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
     **T2 done:** the reader, `src/sites/geminiAppBlocks.ts`.
     - Exclusions are data (`EXCLUSIONS`), each checked against the fixtures.
     - An accounting test covers every text node of all 11 fixtures.
-    - The rule for code the model ran (a `code-block` with `.code-result-divider`) is **provisional**: one sighting; capture 6a confirms it.
+    - The rule for code the model ran (a `code-block` with `.code-result-divider`) is **confirmed** by capture 6a (below).
 
     **T3b done:** the adapter, `src/sites/geminiApp.ts`, registered.
     - **The extension is now active on gemini.google.com.**
@@ -345,7 +345,10 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
     - Mutation-checked: removing the chip exclusion, or `keepsEverything`, each fails its test.
 
     601 tests pass. **Next: T5** (independent review), then T6 (live checklist).
-  - **Capture 6a: no result recorded.** The user's reply had an unfilled placeholder, so the ran-code rule stays provisional (one example), as they decided for that case.
+  - **Capture 6a done (2026-12-04), `gemini-app-ran-code.html`:** the model really ran code, and one answer holds a ran block next to an ordinary one.
+    - **The ran-code rule holds and is no longer provisional.** It is decided **per code block**: the ordinary block is read, the ran block is left out. Tested in the reader and the adapter; a per-answer rule fails both tests.
+    - **The output is covered too.** `code-result-container` sits inside the ran `code-block` (and so inside `message-content`), and every text node in it is accounted as excluded.
+    - In the saved DOM the ran block's code and output panel is `display: none` ("Show code" closed). The rule ignores view state, and a test flips it to prove that.
 
   v10 is complete.
 - **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10 (v6 is deferred, not done)
