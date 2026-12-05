@@ -87,10 +87,10 @@ exports[`claude adapter on captured fixtures (golden) > claude-code-message.html
       "blockTypes": [
         "code",
       ],
-      "blocksSha": "a042356c518a",
-      "contentSha": "1893d4c35df7",
+      "blocksSha": "635dbe8ba4bb",
+      "contentSha": "30574fbac246",
       "id": "1",
-      "paragraphSha": "1893d4c35df7",
+      "paragraphSha": "30574fbac246",
       "question": {
         "id": null,
         "status": "not-loaded",
