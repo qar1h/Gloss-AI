@@ -80,6 +80,12 @@ describe('chatgptAdapter.getConversationId', () => {
     loadDom('', '/c/abc-123');
     expect(adapter.getConversationId()).toBe(first);
   });
+
+  it('names its page-load token, the one its rows are filed under (the lock protects exactly them)', () => {
+    loadDom('', '/c/abc-123');
+    expect(adapter.pageLoadToken).toBeTruthy();
+    expect(adapter.getConversationId()).toBe(`abc-123~${adapter.pageLoadToken}`);
+  });
 });
 
 describe('chatgptAdapter on the real conversation fixture (3 turns)', () => {

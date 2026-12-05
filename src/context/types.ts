@@ -119,9 +119,24 @@ export interface Section {
   text: string;
 }
 
+/** What the search actually did, when it ran. Read from the ranking itself, never inferred from a note. */
+export interface SearchSummary {
+  /** False when the query embedding was unavailable: only keyword search ran. */
+  queryEmbedded: boolean;
+  /** The words keyword search looked for (empty = the highlight had none it can use). */
+  keywordTerms: string[];
+  chunkCount: number;
+  embeddedCount: number;
+  /** Candidates from each half of the search, before fusion. */
+  embeddingHits: number;
+  keywordHits: number;
+}
+
 export interface PromptReport {
   mode: Mode;
   modeReason: string;
+  /** What the search did, when it ran (retrieval mode); absent or null when it did not. */
+  search?: SearchSummary | null;
   budgetTokens: number;
   thresholdTokens: number;
   maxChunks: number;

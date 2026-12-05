@@ -1,7 +1,7 @@
 // Turns a PromptReport into the lines and tables the console and popup show. Pure.
 
 import { MAX_SIMPLICITY_LEVEL, SIMPLICITY_LEVELS } from './levels';
-import type { Coverage, PromptReport, ThreadReport } from './types';
+import type { Coverage, PromptReport, SearchSummary, ThreadReport } from './types';
 
 function levelLine(report: PromptReport): string {
   const level = report.simplicityLevel;
@@ -58,8 +58,21 @@ export function summaryLines(report: PromptReport): string[] {
     lines.push(`recent messages too big to always include, left to retrieval instead: ${list}`);
   }
   if (report.retrievalNote) lines.push(`retrieval note: ${report.retrievalNote}`);
+  if (report.search) lines.push(searchLine(report.search));
   for (const warning of report.warnings) lines.push(`WARNING: ${warning}`);
   return lines;
+}
+
+/** What each half of the search did, from the ranking itself. */
+function searchLine(s: SearchSummary): string {
+  const meaning = s.queryEmbedded
+    ? `${s.embeddingHits} match${s.embeddingHits === 1 ? '' : 'es'}`
+    : 'not run (no query embedding)';
+  const keyword =
+    s.keywordTerms.length === 0
+      ? 'by keyword: not run (the highlight has no searchable words)'
+      : `by keyword (${s.keywordTerms.join(', ')}): ${s.keywordHits} match${s.keywordHits === 1 ? '' : 'es'}`;
+  return `search: ${s.chunkCount} chunks searched (${s.embeddedCount} embedded); by meaning: ${meaning}; ${keyword}`;
 }
 
 export function candidateTable(report: PromptReport): Record<string, string | number>[] {
@@ -87,9 +100,19 @@ export function sectionTable(report: PromptReport): Record<string, string | numb
 export function describeCoveragePopup(report: PromptReport, coverage: Coverage): string {
   const parts: string[] = [];
 
+  // When the search ran, say what it did (from the ranking itself, never from the note alone).
+  const keywordOnly = report.search != null && !report.search.queryEmbedded;
   // A failure is named first, in either mode: an unreadable index leaves nothing to retrieve,
   // which would otherwise look like a healthy "whole chat included".
-  if (report.retrievalNote && report.excerptCount === 0) {
+  if (keywordOnly && report.excerptCount === 0) {
+    parts.push(
+      report.search!.keywordTerms.length === 0
+        ? 'search by meaning unavailable; the highlight has no words keyword search can use'
+        : report.search!.keywordHits === 0
+          ? 'search by meaning unavailable; keyword search found no matches elsewhere in the chat'
+          : 'search by meaning unavailable; no keyword matches fit',
+    );
+  } else if (report.retrievalNote && report.excerptCount === 0) {
     parts.push('retrieval unavailable, nearby messages only');
   } else if (report.mode === 'full') {
     parts.push('whole indexed chat included');
@@ -99,7 +122,8 @@ export function describeCoveragePopup(report: PromptReport, coverage: Coverage):
     // The <excerpt> blocks the model sees (adjacent chunks of one message are merged into one).
     const blocks = report.excerptBlockCount;
     const noun = blocks === 1 ? 'excerpt' : 'excerpts';
-    parts.push(`${blocks} ${noun} from elsewhere in the chat${report.retrievalNote ? ' (limited search)' : ''}`);
+    const qualifier = keywordOnly ? ' (keyword search only)' : report.retrievalNote ? ' (limited search)' : '';
+    parts.push(`${blocks} ${noun} from elsewhere in the chat${qualifier}`);
   }
 
   // Two different reasons a question can be missing, worded differently on purpose.

@@ -52,6 +52,42 @@ function makeReport(overrides: Partial<PromptReport> = {}): PromptReport {
   };
 }
 
+// Live re-test of B8 (2026-12-05): the query embedding timed out, keyword search ran and found
+// nothing outside the messages already sent, and the popup said "Retrieval unavailable, nearby
+// messages only": a description of something that did not happen.
+describe('what the search did, in the console and the popup', () => {
+  const keywordOnly = { queryEmbedded: false, keywordTerms: ['ratio'], chunkCount: 40, embeddedCount: 10, embeddingHits: 0, keywordHits: 0 };
+
+  it('the console says what each half of the search did', () => {
+    const lines = summaryLines(makeReport({ search: keywordOnly, excerptCount: 0, retrievalNote: 'query embedding unavailable (timed out after 8 s) — keyword search only' })).join('\n');
+    expect(lines).toContain('search: 40 chunks searched (10 embedded); by meaning: not run (no query embedding); by keyword (ratio): 0 matches');
+  });
+
+  it('the popup says keyword search found nothing, not that retrieval was unavailable', () => {
+    const text = describeCoveragePopup(
+      makeReport({ search: keywordOnly, excerptCount: 0, excerptBlockCount: 0, retrievalNote: 'query embedding unavailable (timed out after 8 s) — keyword search only' }),
+      { indexedMessages: 20, totalMessages: null },
+    );
+    expect(text).toBe('Search by meaning unavailable; keyword search found no matches elsewhere in the chat · 20 messages indexed');
+  });
+
+  it('the popup says when the highlight has no word keyword search can use', () => {
+    const text = describeCoveragePopup(
+      makeReport({ search: { ...keywordOnly, keywordTerms: [] }, excerptCount: 0, excerptBlockCount: 0, retrievalNote: 'x' }),
+      { indexedMessages: 20, totalMessages: null },
+    );
+    expect(text).toMatch(/^Search by meaning unavailable; the highlight has no words keyword search can use/);
+  });
+
+  it('keyword-only excerpts are labelled as such', () => {
+    const text = describeCoveragePopup(
+      makeReport({ search: { ...keywordOnly, keywordHits: 5 }, excerptCount: 3, excerptBlockCount: 3, retrievalNote: 'x' }),
+      { indexedMessages: 20, totalMessages: null },
+    );
+    expect(text).toMatch(/^3 excerpts from elsewhere in the chat \(keyword search only\)/);
+  });
+});
+
 describe('summaryLines', () => {
   it('says when adjacent chunks were merged, so the count matches the <excerpt> blocks sent', () => {
     const lines = summaryLines(makeReport({ excerptCount: 8, excerptBlockCount: 7, maxChunks: 8 })).join('\n');

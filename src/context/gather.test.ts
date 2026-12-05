@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
   records: null as null | { messageId: string; position: number; chunkIds: string[]; textHash?: string }[],
   /** The page's messages: what the user sees. `text` defaults to `text-<id>`. */
   page: [] as { id: string; streaming?: boolean; text?: string }[],
-  searched: { chunkCount: 0, embeddedCount: 0 },
+  searched: { chunkCount: 0, embeddedCount: 0, queryTerms: [] as string[], embeddingList: [] as unknown[], bm25List: [] as unknown[] },
   passRequests: 0,
 }));
 
@@ -101,7 +101,7 @@ beforeEach(() => {
   state.onSearch = null;
   state.records = null;
   state.page = [];
-  state.searched = { chunkCount: 1, embeddedCount: 1 };
+  state.searched = { chunkCount: 1, embeddedCount: 1, queryTerms: [], embeddingList: [{}], bm25List: [{}] };
   state.passRequests = 0;
   indexOneChunk();
 });
@@ -152,7 +152,7 @@ describe('prepareExplainPrompt: the footer and the search agree, and a gap is vi
   });
 
   it('warns when searched chunks have no embedding yet (keyword search only for them)', async () => {
-    state.searched = { chunkCount: 10, embeddedCount: 4 };
+    state.searched = { ...state.searched, chunkCount: 10, embeddedCount: 4 };
     const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
     expect(prepared.assembled.report.warnings.join('\n')).toContain(
       '6 of 10 searchable chunks have no embedding yet, so they could only be found by keyword',
@@ -163,7 +163,7 @@ describe('prepareExplainPrompt: the footer and the search agree, and a gap is vi
   // seconds of a new tab (every record written, most chunks not embedded yet) said "8 excerpts from
   // elsewhere in the chat" with nothing to qualify it. The popup must say it too.
   it('says in the popup when searched chunks have no embedding yet', async () => {
-    state.searched = { chunkCount: 10, embeddedCount: 4 };
+    state.searched = { ...state.searched, chunkCount: 10, embeddedCount: 4 };
     const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
     expect(prepared.assembled.report.orderNote).toMatch(/6 of 10 chunks in the index are not embedded yet \(matched by keyword only\)/);
   });
@@ -186,6 +186,27 @@ describe('prepareExplainPrompt: the footer and the search agree, and a gap is vi
       /catching up \(1 message on the page is not searchable yet; 1 is indexed in an older version\)/,
     );
     expect(state.passRequests).toBe(1);
+  });
+});
+
+describe('prepareExplainPrompt: no query embedding (live re-test of B8)', () => {
+  it('still runs the keyword search, sends what it found, and reports it as keyword-only', async () => {
+    state.onEmbed = () => {
+      throw new Error('timed out after 8 s');
+    };
+    state.fused = [{ chunk: state.chunks[0], embeddingRank: null, bm25Rank: 1 }];
+    state.searched = { chunkCount: 5, embeddedCount: 2, queryTerms: ['ratio'], embeddingList: [], bm25List: [{}] } as never;
+    const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
+    expect(prepared.assembled.prompt).toContain(EXCERPT);
+    expect(prepared.assembled.report.retrievalNote).toMatch(/keyword search only/);
+    expect(prepared.assembled.report.search).toEqual({
+      queryEmbedded: false,
+      keywordTerms: ['ratio'],
+      chunkCount: 5,
+      embeddedCount: 2,
+      embeddingHits: 0,
+      keywordHits: 1,
+    });
   });
 });
 

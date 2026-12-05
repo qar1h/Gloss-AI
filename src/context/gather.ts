@@ -19,7 +19,7 @@ import type { Chunk } from '@/rag/types';
 import type { Settings } from '@/options/storage';
 import { assemblePrompt, chooseMode } from './assemble';
 import { EMBED_QUERY_TIMEOUT_MS, resolveAssemblyOptions } from './limits';
-import type { AssembledPrompt, Candidate, Coverage, FocalInput, Mode } from './types';
+import type { AssembledPrompt, Candidate, Coverage, FocalInput, Mode, SearchSummary } from './types';
 
 export interface DebugOverride {
   mode?: Mode;
@@ -177,6 +177,7 @@ export async function prepareExplainPrompt(
   const decision = chooseMode(focal, others, opts, override.mode);
 
   let ranked: Candidate[] | null = null;
+  let search: SearchSummary | null = null;
   if (decision.mode === 'retrieval' && conversationId && !retrievalDisabled && !numberingChanged) {
     try {
       let queryVector: number[] | null = null;
@@ -196,6 +197,16 @@ export async function prepareExplainPrompt(
         embeddingRank: f.embeddingRank,
         bm25Rank: f.bm25Rank,
       }));
+      // What the search did, read from the ranking (the live re-test of B8 showed a note saying
+      // "keyword search only" next to a popup saying retrieval was unavailable).
+      search = {
+        queryEmbedded: queryVector !== null,
+        keywordTerms: ranking.queryTerms,
+        chunkCount: ranking.chunkCount,
+        embeddedCount: ranking.embeddedCount,
+        embeddingHits: ranking.embeddingList.length,
+        keywordHits: ranking.bm25List.length,
+      };
       if (queryVector && ranking.embeddedCount < ranking.chunkCount) {
         const unembedded = ranking.chunkCount - ranking.embeddedCount;
         indexWarnings.push(
@@ -221,6 +232,7 @@ export async function prepareExplainPrompt(
     // Nothing from the index is used; the always-include part (read in one go at click time, so
     // consistent with itself) is still sent. The user is told, in the popup.
     ranked = null;
+    search = null;
     others = [];
     excludedChunkCount = 0;
     retrievalNote = CHANGED_WHILE_PREPARING;
@@ -244,6 +256,7 @@ export async function prepareExplainPrompt(
       excludedMessageIds: [...excluded],
       excludedChunkCount,
       indexWarnings: numberingChanged ? [] : indexWarnings,
+      search,
     },
     opts,
   );

@@ -404,6 +404,8 @@ export const geminiAppAdapter: SiteAdapter = {
     return () => observer.disconnect();
   },
 
+  pageLoadToken: LOADED,
+
   getConversationId(): string | null {
     // Namespaced by page load, as on ChatGPT: positions are valid for one load, and IndexedDB is shared
     // by every tab of the site. (Durable turn ids would allow persisting across reloads: a later version.)

@@ -26,6 +26,7 @@ import type {
   Mode,
   PromptReport,
   QuestionState,
+  SearchSummary,
 } from './types';
 
 /**
@@ -138,6 +139,8 @@ export interface AssemblyInput {
   excludedChunkCount: number;
   /** Where the index and the page or the search disagree (gather.ts); each becomes a WARNING. */
   indexWarnings?: string[];
+  /** What the search did, when it ran; reported as is. */
+  search?: SearchSummary | null;
 }
 
 function rowFor(
@@ -259,6 +262,7 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
   const report: PromptReport = {
     mode: input.mode,
     modeReason: input.modeReason,
+    search: input.search ?? null,
     budgetTokens: opts.budgetTokens,
     thresholdTokens: opts.thresholdTokens,
     maxChunks: opts.maxChunks,

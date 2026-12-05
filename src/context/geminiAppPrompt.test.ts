@@ -56,9 +56,13 @@ vi.mock('@/rag/store', () => {
     },
   };
 });
+const embedState = vi.hoisted(() => ({ fail: null as null | Error }));
 vi.mock('@/rag/embedder', () => ({
   EMBEDDING_VERSION: 1,
-  embedTexts: async (texts: string[]) => texts.map(() => [1, 0]),
+  embedTexts: async (texts: string[]) => {
+    if (embedState.fail) throw embedState.fail;
+    return texts.map(() => [1, 0]);
+  },
 }));
 const SETTINGS = {
   debugEnabled: false,
@@ -204,6 +208,30 @@ describe('a longer Gemini app chat: retrieval reaches past the nearby messages',
       }
       expect(prepared.assembled.report.orderNote).toBeNull();
     } finally {
+      SETTINGS.fullChatThresholdTokens = 6000;
+    }
+  });
+
+  // Live re-test of B8 (2026-12-05): the query embedding timed out and the report said "keyword
+  // search only", but 0 excerpts were sent and the popup said "Retrieval unavailable". With no query
+  // embedding, keyword search must still find the answer where the term is defined.
+  it('without a query embedding, keyword search still finds the defining answer, and says so', async () => {
+    SETTINGS.fullChatThresholdTokens = 50;
+    try {
+      const doc = loadPage(page(), `/app/${chat}`);
+      await runIndexPass();
+      embedState.fail = new Error('timed out after 8 s');
+      const source = doc.getElementById('ab00000000000005')!.querySelector('message-content p')!;
+      const prepared = await explain(selection(textNodeContaining(source, TERM), TERM), TERM);
+      const report = prepared.assembled.report;
+      expect(report.retrievalNote).toMatch(/keyword search only/);
+      expect(numbered(prepared.assembled.prompt).filter((x) => x.tag === 'excerpt').map((x) => x.number)).toContain('10003');
+      expect(report.excerptCount).toBeGreaterThan(0);
+      expect(report.search).toMatchObject({ queryEmbedded: false, embeddingHits: 0, keywordTerms: [TERM] });
+      expect(report.search!.keywordHits).toBeGreaterThan(0);
+      for (const row of report.candidates.filter((r) => r.decision === 'included')) expect(row.embeddingRank).toBeNull();
+    } finally {
+      embedState.fail = null;
       SETTINGS.fullChatThresholdTokens = 6000;
     }
   });

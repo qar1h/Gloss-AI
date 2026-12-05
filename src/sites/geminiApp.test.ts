@@ -116,6 +116,12 @@ describe('getConversationId: /app/<hex> anywhere in the path', () => {
     loadDom('', '/app/71dda3e6f06ae638');
     expect(adapter.getConversationId()).toBe(first);
   });
+
+  it('names its page-load token, the one its rows are filed under (the lock protects exactly them)', () => {
+    loadDom('', '/app/71dda3e6f06ae638');
+    expect(adapter.pageLoadToken).toBeTruthy();
+    expect(adapter.getConversationId()).toBe(`71dda3e6f06ae638~${adapter.pageLoadToken}`);
+  });
 });
 
 describe('the real three-turn fixture', () => {

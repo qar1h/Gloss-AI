@@ -344,10 +344,13 @@ export const chatgptAdapter: SiteAdapter = {
     return () => observer.disconnect();
   },
 
+  pageLoadToken: LOADED,
+
   getConversationId(): string | null {
     // Namespaced by page load: positions are only valid for one load, and IndexedDB is shared by
     // every tab of the site, so two tabs of the same chat must not write the same rows (see
-    // rag/namespace.ts). Earlier loads' rows are purged when this load first uses the index.
+    // rag/namespace.ts). Earlier loads' rows of CLOSED tabs are purged when this load first uses
+    // the index (open tabs hold a page-load lock, rag/pageLoadLock.ts).
     const chat = conversationIdFromUrl();
     return chat ? `${chat}${NAMESPACE_SEPARATOR}${LOADED}` : null;
   },

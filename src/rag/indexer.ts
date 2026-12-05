@@ -6,6 +6,9 @@ import { hashText } from './hash';
 import { positionFromId } from './positionId';
 import { ensureIndexGeneration, onIndexWiped } from './generation';
 import { onIndexPassRequested } from './indexRequests';
+import { holdPageLoadLock, openPageLoads } from './pageLoadLock';
+import { describeLoads } from './loads';
+import { namespacePrefix } from './namespace';
 import { embedTexts, EMBEDDING_VERSION } from './embedder';
 import { buildEmbedInputForChunk, buildSearchQueryText } from './query';
 import { searchChunks } from './search';
@@ -20,6 +23,7 @@ import {
   getAllEmbeddings,
   getAllMessageRecords,
   getMessageRecord,
+  getMessageRecordsByPrefix,
   putEmbedding as putEmbeddingRecord,
   replaceMessage,
 } from './store';
@@ -482,6 +486,12 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
 }
 
 export function initIndexer(): () => void {
+  // Taken at once, so other tabs see this load as open from the start (live re-test of B8: it used
+  // to appear at the first index pass, about 2 s after the chat rendered). The wipe in generation.ts
+  // still awaits the same lock before anything is written or purged.
+  const pageLoadToken = requireAdapter().pageLoadToken;
+  if (pageLoadToken) void holdPageLoadLock(pageLoadToken);
+
   // A requested pass starts now (or right after the one in flight), not after the debounce: a
   // streaming answer resets the debounce on every mutation (review M3).
   onIndexPassRequested(startIndexPass);
@@ -552,6 +562,23 @@ export function initIndexer(): () => void {
       if (!id) return;
       await dumpHybrid(id, text, k, depth);
     };
+
+  // Read-only on purpose: no generation gate, so looking never purges anything (B8c checks the purge).
+  (window as unknown as { __glossLoads?: () => Promise<void> }).__glossLoads = async () => {
+    const adapter = requireAdapter();
+    const id = adapter.getConversationId();
+    const prefix = id ? namespacePrefix(id) : null;
+    if (!id || !prefix || !adapter.pageLoadToken) {
+      console.log('[highlight-explainer] this site keeps one index per chat, not one per page load (or there is no chat yet).');
+      return;
+    }
+    const records = await getMessageRecordsByPrefix(prefix);
+    const loads = [...new Set(records.map((r) => r.conversationId))];
+    const embeddings = (await Promise.all(loads.map((c) => getAllEmbeddings(c)))).flat();
+    const open = await openPageLoads(); // note: asking evicts this site's pages from the back/forward cache
+    console.log(`[highlight-explainer] index rows of this chat, per page load (this tab is ${adapter.pageLoadToken}):`);
+    console.table(describeLoads(prefix, records, embeddings, open, adapter.pageLoadToken));
+  };
 
   (window as unknown as { __glossResetFailedEmbeddings?: () => Promise<void> }).__glossResetFailedEmbeddings =
     async () => {

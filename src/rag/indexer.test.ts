@@ -29,6 +29,7 @@ const h = vi.hoisted(() => {
     messages: [] as unknown[],
     generation: null as string | null,
     isMessageCurrent: undefined as undefined | ((m: unknown) => boolean),
+    pageLoadToken: undefined as string | undefined,
   };
   const embedCalls: string[][] = [];
   return { db, hooks, adapterState, embedCalls };
@@ -48,6 +49,7 @@ vi.mock('@/sites', () => ({
     getTranscriptRoot: () => null,
     observedAttributes: [],
     ...(h.adapterState.isMessageCurrent ? { isMessageCurrent: h.adapterState.isMessageCurrent } : {}),
+    ...(h.adapterState.pageLoadToken ? { pageLoadToken: h.adapterState.pageLoadToken } : {}),
   }),
 }));
 vi.mock('@/options/storage', () => ({
@@ -102,6 +104,7 @@ vi.mock('./store', () => {
 import { initIndexer, runIndexPass } from './indexer';
 import { hybridRank } from './hybrid';
 import { requestIndexPass } from './indexRequests';
+import { PAGE_LOAD_LOCK_PREFIX } from './pageLoadLock';
 
 const msg = (id: string, text: string, role: 'user' | 'assistant' = 'assistant'): FakeMessage => ({ id, role, element: { text } });
 const records = (conversationId: string) =>
@@ -122,6 +125,7 @@ beforeEach(() => {
   h.adapterState.messages = [];
   h.adapterState.generation = null;
   h.adapterState.isMessageCurrent = undefined;
+  h.adapterState.pageLoadToken = undefined;
 });
 
 describe('runIndexPass: the normal case', () => {
@@ -259,6 +263,40 @@ describe('the console helpers (F6)', () => {
       stop();
     }
     expect(records('debug~1')).toEqual([]);
+  });
+});
+
+// Live re-test of B8: the lock appeared about 2 s after the chat rendered, at the first index pass.
+// Nothing was written before it, but other tabs could not see this load as open until then.
+describe('initIndexer: the page-load lock', () => {
+  it('asks for the lock at once, before any pass has run', () => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.window = globalThis;
+    g.MutationObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+    const requested: string[] = [];
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: (name: string) => {
+          requested.push(name);
+          return new Promise(() => undefined);
+        },
+        query: async () => ({ held: [], pending: [] }),
+      },
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    h.adapterState.conversationId = null; // a brand-new chat: no id yet, so no pass can take it
+    h.adapterState.pageLoadToken = 'tok123';
+    const stop = initIndexer();
+    try {
+      expect(requested).toEqual([`${PAGE_LOAD_LOCK_PREFIX}tok123`]);
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

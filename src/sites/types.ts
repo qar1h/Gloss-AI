@@ -121,6 +121,14 @@ export interface SiteAdapter {
   getIndexGeneration?(): string | null;
 
   /**
+   * Only for sites whose index rows belong to one page load (ChatGPT, the Gemini app): this load's
+   * token, the part after `~` in getConversationId(). The page-load lock (src/rag/pageLoadLock.ts)
+   * is taken under it as soon as the indexer starts, so other tabs see this load as open from the
+   * start, before it has a chat id or has written anything.
+   */
+  readonly pageLoadToken?: string;
+
+  /**
    * Only for sites whose message order is partly unknown. Says whether the index may be searched
    * for this message, and what the popup should tell the user. Omit it and the order is trusted.
    */
