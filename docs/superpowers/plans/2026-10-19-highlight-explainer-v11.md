@@ -545,7 +545,12 @@ The check is the v8 one: for every candidate anchor, read every answer of every 
 - [ ] A9 the Explain button appears for a highlight in prose, in code, in a table, in a formula (one line each when run).
 
 **B. Behaviour**
-- [ ] B1 claude.ai: Explain, `__glossSearch`, `__glossHybrid`, `__glossPrompt` as before.
+- [ ] B1 claude.ai: Explain, `__glossSearch`, `__glossHybrid`, `__glossPrompt` as before. **First run FAILED (2026-12-05): claude.ai changed its markup, not v11.** Fixed in v11 (see "claude.ai layout change" below); re-run B1 and B1a–B1e.
+  - [ ] B1a with debug on, no "rows with no recognized role/id" line on an ordinary chat; `__glossDumpChunks()` lists chunks for both questions and answers.
+  - [ ] B1b the watched root: in the claude.ai console, `document.querySelector('div[role="feed"][data-perf-region="transcript"]')`. Record null or not. Either way, send a new message and check it is indexed without reloading (if the feed is gone, the rows' parent is watched instead).
+  - [ ] B1c streaming: while an answer is being written, the row's `article[data-transcript-row]` has `data-perf-row-streaming="true"`, and it turns `"false"` at the end; debug shows "skipping message N — still streaming" during, and the message indexed after.
+  - [ ] B1d an answer with **extended thinking**, and one with **web search or a tool call**: does it Explain, or say "more than one text body"? If the latter, capture that row as a fixture (throwaway chat). Check that no thinking text appears in `__glossDumpChunks()`.
+  - [ ] B1e a long chat scrolled far: `data-index` still absolute (the island case), and an attachment-only question still counts as a question row (the v5 "empty question" warning, not a skipped row).
 - [ ] B2 chatgpt.com: the same four, as before.
 - [ ] B3 extraction (`__glossDumpChunks`): code indentation (live only, never from fixtures), formulas once, tables as rows, no "Copy code" / "Show thinking" / source-chip text.
 - [ ] B4 a real `__glossPrompt()` report, **message numbers read**: question = same turn, recent messages = the ones just above, excerpts in chat order.
@@ -826,3 +831,24 @@ A fresh-context reviewer read `3cca4d4..5bd16a9`, aimed at the three places the 
 - If the last turn has two answers, there is never a tail clean-up. Rare; not seen.
 
 **Set aside by the reviewer, with reasons:** the same text hash in a different turn (identical content, harmless); two turns mapped to one slot (distinct within a window, rewritten by hash over time, stale elements skipped by `isMessageCurrent`); a quiet renumber after a forget (heals); the sidebar switch in its variants (nothing leaks, nothing real is deleted); editing the top turn while older history is not loaded (a gated restart, content right); clean-up during a partial top-down render (accepted above); the `range.toString()` paragraph fallback (same on every site); edit mode briefly showing an empty question (transient, unverified).
+
+### claude.ai layout change (2026-12-05), found by live check B1
+
+**Seen live:** on claude.ai every row was unrecognised (`rows with no recognized role/id: ['0','1','2','3']`), `__glossDumpChunks()` was empty, and an Explain click did nothing. Not caused by v11: claude.ai changed its markup. The golden test still passed because it reads the old fixtures. New fixture: `fixtures/claude-conversation-2026-12.html` (a throwaway 8-row chat; privacy scan clean).
+
+**Cause, confirmed from the code and the fixture.** The proposed hypothesis was half right:
+- **Roles: not the value.** `roleFromRow` already expected `"human"`. What changed is *where* the attribute sits: `data-perf-row` (and `data-perf-row-streaming`) moved from the `[data-testid="transcript-row"]` row onto the row's own `<article data-transcript-row>`. `row.dataset.perfRow` was `undefined` on every row, so every row, user rows included, failed role detection. That alone explains "all rows unrecognised".
+- **Answers: yes.** `[data-perf-reply-text]` is gone, so even with roles fixed, every answer would have read as empty. The text is now in `[data-cds="AssistantMessage"] [data-cds="Prose"]`.
+- **Also found:** `isStreaming` read the streaming flag from the row, so in the new layout it always said "finished" and an answer would have been indexed mid-stream. And the watched feed (`div[role="feed"][data-perf-region="transcript"]`) is not in the capture (B1b checks it live).
+
+**What was built (`claude.ts`, tests in `claudeNewLayout.test.ts`):**
+- **Both layouts are read.** The old fixtures and the golden test pass unchanged (no snapshot update).
+- **The role** comes from the named component (`UserMessage` / `AssistantMessage`) when there is one, otherwise from `data-perf-row` read from the row or its one article. `data-perf-row` stays as a source because it is on every row whatever its content (an attachment-only question may have no text element, and skipping it would hand the question lookup an earlier, wrong question). If the two disagree, the row is not read.
+- **The answer text** is the answer's one `Prose`. The "Claude responded: …" screen-reader heading, the code block's language label and the action bar are outside it (tested).
+- **An answer with more than one `Prose`** has not been seen. Reading the first would drop the rest; reading all might take in text that is not the answer (thinking, tool output). So it is refused visibly, as an unrecognised row, with a reason in the popup, until it is captured (B1d).
+- **The streaming flag** is read from the same element as the role.
+- **The watched root** is the feed if present, otherwise the rows' parent (seen in the fixture).
+- **`explainBlockedReason`** for claude.ai: no chat yet; not part of a message; a layout that may have changed; more than one text body. It logs structure only (attribute names, component names, the selection's path), never text.
+- **A one-time `console.warn` per chat** when rows exist and not one is recognised: "the site's layout may have changed".
+
+**Lesson (also in CLAUDE.md):** the golden test protects against OUR changes, not the site's. Only a live check catches a site redesign, so B1/B2 (and the Gemini app's equivalent) are re-run in every version.
