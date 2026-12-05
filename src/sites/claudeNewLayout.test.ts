@@ -33,7 +33,9 @@ function loadDom(bodyHtml: string, pathname = '/chat/new-layout'): Document {
   return document as unknown as Document;
 }
 
-const FIXTURE = readFileSync(resolve(__dirname, '../../fixtures/claude-conversation-2026-12.html'), 'utf8');
+// CRLF -> LF as a browser's HTML parser does (linkedom does not), so a checkout with CRLF line
+// endings (core.autocrlf) reads the code block's lines the way the live page does.
+const FIXTURE = readFileSync(resolve(__dirname, '../../fixtures/claude-conversation-2026-12.html'), 'utf8').replace(/\r\n/g, '\n');
 
 function row(doc: Document, index: number): HTMLElement {
   return doc.querySelector<HTMLElement>(`[data-testid="transcript-row"][data-index="${index}"]`)!;
