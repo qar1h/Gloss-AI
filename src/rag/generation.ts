@@ -16,27 +16,38 @@ const gate = createGenerationGate(async (conversationId) => {
   // Those of a CLOSED tab are stale and removed; those of a tab that is still open are its live index
   // and are never touched (live check B8: removing them left that tab explaining from an index rebuilt
   // behind its back). Which loads are open comes from their Web Locks (pageLoadLock.ts). This is done
-  // ONCE per load, when it first uses the index, never on a later wipe: a reset in this tab must not
-  // delete the rows another tab has written since (the first version of this did exactly that).
+  // once per load, when it first uses the index (again at a later wipe only if the locks could not be
+  // read). Rows written since by an open tab are safe either way: they are protected by its lock.
   const prefix = namespacePrefix(conversationId);
   if (prefix) {
     // Held before this load writes anything, so a tab that starts later sees it as open.
     await holdPageLoadLock(conversationId.slice(prefix.length));
   }
   if (prefix && !purgedEarlierLoads.has(prefix)) {
-    purgedEarlierLoads.add(prefix);
+    // The rows FIRST, then the locks (review M1). A load takes its lock before it writes, so any row
+    // found here belongs to a load whose lock was already taken: the query that follows either still
+    // lists it (open) or not (closed). Read the other way round, a tab starting in between had rows
+    // that were found and a lock that was not, and they were deleted.
+    const others = (await getMessageRecordsByPrefix(prefix)).filter((r) => r.conversationId !== conversationId);
+    if (others.length === 0) {
+      // Nothing to purge, so no lock query: a query evicts the site's pages from the back/forward
+      // cache in other tabs (seen in a probe, review M8).
+      purgedEarlierLoads.add(prefix);
+      return;
+    }
     const open = await openPageLoads();
     if (open === null) {
-      // Can't tell open tabs from closed ones: keep everything. Closed tabs' rows are left behind
-      // (never read: every read is by this load's own conversation id), never a live tab's rows lost.
+      // Can't tell open tabs from closed ones: keep everything, and try again at the next wipe. Closed
+      // tabs' rows are left behind (never read: every read is by this load's own conversation id),
+      // never a live tab's rows lost.
       if (!warnedNoLocks) {
         warnedNoLocks = true;
         console.info('[highlight-explainer] Web Locks are not available here, so earlier page loads\' index rows are kept (unused) rather than risk deleting an open tab\'s.');
       }
       return;
     }
-    for (const record of await getMessageRecordsByPrefix(prefix)) {
-      if (record.conversationId === conversationId) continue;
+    purgedEarlierLoads.add(prefix);
+    for (const record of others) {
       if (open.has(record.conversationId.slice(prefix.length))) continue; // another open tab's index
       await deleteMessage(record);
     }

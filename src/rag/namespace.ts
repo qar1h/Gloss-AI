@@ -4,8 +4,9 @@
 // one page load (ChatGPT, see sites/turnSequence.ts) must not let two tabs of the same chat write
 // the same rows, each in its own numbering: that would give chunks in the wrong order and no
 // error. So its conversation id is `<chat id>~<page load token>`, each load gets rows of its own,
-// and when a load starts it removes the rows of earlier loads of the same chat (they can only be
-// stale, or belong to a tab that will simply re-index what it still shows).
+// and when a load starts it removes the rows of earlier loads of the same chat whose tab is closed.
+// A tab that is still open keeps its rows: it holds a Web Lock for its load (rag/pageLoadLock.ts,
+// rag/generation.ts). Removing them was the v11 B8 bug, not a harmless clean-up.
 
 export const NAMESPACE_SEPARATOR = '~';
 

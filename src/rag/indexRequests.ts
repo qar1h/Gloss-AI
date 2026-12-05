@@ -7,7 +7,7 @@ export function onIndexPassRequested(callback: () => void): void {
   listener = callback;
 }
 
-/** Ask for a (debounced) index pass. A no-op until the indexer has started. */
+/** Start an index pass now (queued behind one in flight). A no-op until the indexer has started. */
 export function requestIndexPass(): void {
   listener?.();
 }

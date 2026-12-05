@@ -9,7 +9,18 @@ const rows = vi.hoisted(() => ({ records: [] as { key: string; conversationId: s
 
 // navigator.locks, as the browser gives it: a lock is held while its callback's promise is pending,
 // and query() lists the locks held by every tab of the origin. `otherTabs` are locks held elsewhere.
-const locks = vi.hoisted(() => ({ available: true, otherTabs: [] as string[], mine: [] as string[] }));
+const locks = vi.hoisted(() => ({
+  available: true,
+  otherTabs: [] as string[],
+  /** Locks other tabs have asked for and not been granted yet. */
+  otherPending: [] as string[],
+  mine: [] as string[],
+  queries: 0,
+  /** Runs right after query() has taken its snapshot (another tab acting in between). */
+  afterQuery: null as null | (() => void),
+  /** query() rejects this many times before it works again. */
+  failQueries: 0,
+}));
 vi.stubGlobal('navigator', {
   get locks() {
     if (!locks.available) return undefined;
@@ -18,13 +29,29 @@ vi.stubGlobal('navigator', {
         locks.mine.push(name);
         return callback();
       },
-      query: async () => ({ held: [...locks.otherTabs, ...locks.mine].map((name) => ({ name })) }),
+      query: async () => {
+        locks.queries++;
+        if (locks.failQueries > 0) {
+          locks.failQueries--;
+          throw new Error('query failed');
+        }
+        const result = {
+          held: [...locks.otherTabs, ...locks.mine].map((name) => ({ name })),
+          pending: locks.otherPending.map((name) => ({ name })),
+        };
+        locks.afterQuery?.();
+        return result;
+      },
     };
   },
 });
 beforeEach(() => {
   locks.available = true;
   locks.otherTabs = [];
+  locks.otherPending = [];
+  locks.queries = 0;
+  locks.afterQuery = null;
+  locks.failQueries = 0;
 });
 
 vi.mock('./store', () => ({
@@ -99,6 +126,50 @@ describe('ensureIndexGeneration (the real wipe)', () => {
     await ensureIndexGeneration('chat7~new', 'g1');
     expect(left('chat7~unknown')).toBe(2);
     expect(info).toHaveBeenCalled();
+    info.mockRestore();
+  });
+
+  // Review M1: the open loads were read BEFORE the rows. A tab granted its lock in between, which then
+  // wrote its first rows, had rows that were found but a lock that was not, and they were deleted.
+  it('never deletes the rows of a tab that started between reading the locks and reading the rows', async () => {
+    rows.records = [];
+    add('chat8~closed', 1);
+    locks.afterQuery = () => {
+      locks.afterQuery = null;
+      locks.otherTabs.push(`${PAGE_LOAD_LOCK_PREFIX}late`); // tab C is granted its lock...
+      add('chat8~late', 2); // ...and writes its first rows
+    };
+    await ensureIndexGeneration('chat8~new', 'g1');
+    expect(left('chat8~late')).toBe(2);
+    expect(left('chat8~closed')).toBe(0);
+  });
+
+  it('does not ask which loads are open when no other load of the chat has rows', async () => {
+    // query() is not free: Chrome evicts the site's pages from the back/forward cache when another
+    // tab queries locks they hold (review M8, seen in a probe).
+    rows.records = [];
+    add('chat9~new', 1);
+    await ensureIndexGeneration('chat9~new', 'g1');
+    expect(locks.queries).toBe(0);
+  });
+
+  it('counts a load still waiting for its lock as open (review M2)', async () => {
+    rows.records = [];
+    add('chat10~waiting', 2);
+    locks.otherPending = [`${PAGE_LOAD_LOCK_PREFIX}waiting`];
+    await ensureIndexGeneration('chat10~new', 'g1');
+    expect(left('chat10~waiting')).toBe(2);
+  });
+
+  it('tries again at the next wipe when the locks could not be read the first time (review M6)', async () => {
+    rows.records = [];
+    add('chat11~closed', 2);
+    locks.failQueries = 1;
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    await ensureIndexGeneration('chat11~new', 'g1');
+    expect(left('chat11~closed')).toBe(2); // could not tell: kept
+    await ensureIndexGeneration('chat11~new', 'g2');
+    expect(left('chat11~closed')).toBe(0);
     info.mockRestore();
   });
 

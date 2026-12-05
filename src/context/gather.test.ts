@@ -16,9 +16,9 @@ const state = vi.hoisted(() => ({
   onRead: null as null | (() => void),
   onSearch: null as null | (() => void),
   /** Message records; null = one per message that has chunks (the index agrees with itself). */
-  records: null as null | { messageId: string; position: number; chunkIds: string[] }[],
-  /** The page's messages: what the user sees. */
-  page: [] as { id: string; streaming?: boolean }[],
+  records: null as null | { messageId: string; position: number; chunkIds: string[]; textHash?: string }[],
+  /** The page's messages: what the user sees. `text` defaults to `text-<id>`. */
+  page: [] as { id: string; streaming?: boolean; text?: string }[],
   searched: { chunkCount: 0, embeddedCount: 0 },
   passRequests: 0,
 }));
@@ -26,7 +26,12 @@ const state = vi.hoisted(() => ({
 function recordsOf(chunks: { messageId: string; id: string }[]) {
   const byMessage = new Map<string, string[]>();
   for (const c of chunks) byMessage.set(c.messageId, [...(byMessage.get(c.messageId) ?? []), c.id]);
-  return [...byMessage].map(([messageId, chunkIds]) => ({ messageId, position: Number(messageId), chunkIds }));
+  return [...byMessage].map(([messageId, chunkIds]) => ({
+    messageId,
+    position: Number(messageId),
+    chunkIds,
+    textHash: `hash:text-${messageId}`, // indexed from the text the page still shows
+  }));
 }
 
 vi.mock('@/sites', () => ({
@@ -34,9 +39,11 @@ vi.mock('@/sites', () => ({
     getIndexGeneration: () => state.currentGeneration,
     getAllMessages: () => state.page.map((m) => ({ id: m.id, role: 'assistant', element: m })),
     isStreaming: (el: { streaming?: boolean }) => el.streaming === true,
+    getMessageText: (el: { id: string; text?: string }) => el.text ?? `text-${el.id}`,
     getChatLength: () => null,
   }),
 }));
+vi.mock('@/rag/hash', () => ({ hashText: async (text: string) => `hash:${text}` }));
 vi.mock('@/rag/store', () => ({
   getIndexSnapshot: async () => {
     state.readCalls++;
@@ -103,7 +110,7 @@ beforeEach(() => {
 // footer said "62 messages indexed" (read at the END of the click, after the rebuild caught up) while
 // the search had run on far fewer chunks, and nothing said so. A mismatch must be visible.
 describe('prepareExplainPrompt: the footer and the search agree, and a gap is visible', () => {
-  it('counts the footer from the same read as the chunks searched', async () => {
+  it('counts the footer from the snapshot read at the start, not a later read', async () => {
     state.onSearch = () => {
       state.records = [...recordsOf(state.chunks as never), { messageId: '9', position: 9, chunkIds: ['x'] }];
     };
@@ -150,6 +157,35 @@ describe('prepareExplainPrompt: the footer and the search agree, and a gap is vi
     expect(prepared.assembled.report.warnings.join('\n')).toContain(
       '6 of 10 searchable chunks have no embedding yet, so they could only be found by keyword',
     );
+  });
+
+  // Review I1: the WARNING above prints only with the debug toggle on, so a click during the first
+  // seconds of a new tab (every record written, most chunks not embedded yet) said "8 excerpts from
+  // elsewhere in the chat" with nothing to qualify it. The popup must say it too.
+  it('says in the popup when searched chunks have no embedding yet', async () => {
+    state.searched = { chunkCount: 10, embeddedCount: 4 };
+    const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
+    expect(prepared.assembled.report.orderNote).toMatch(/6 of 10 chunks in the index are not embedded yet \(matched by keyword only\)/);
+  });
+
+  // Review M4: the check asked only whether a record EXISTS. After an edit on claude.ai (same
+  // position, new text) the record holds the old text until the next pass, and search could return it.
+  it('treats a message whose text changed since it was indexed as behind', async () => {
+    state.page = [{ id: '3', text: 'the edited text' }];
+    const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
+    const report = prepared.assembled.report;
+    expect(report.warnings.join('\n')).toContain('1 of 1 messages on the page changed since they were indexed (3)');
+    expect(report.orderNote).toMatch(/the chat index is still catching up \(1 message on the page is indexed in an older version\)/);
+    expect(state.passRequests).toBe(1);
+  });
+
+  it('names both kinds in one note when messages are missing and changed', async () => {
+    state.page = [{ id: '3', text: 'the edited text' }, { id: '5' }];
+    const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
+    expect(prepared.assembled.report.orderNote).toMatch(
+      /catching up \(1 message on the page is not searchable yet; 1 is indexed in an older version\)/,
+    );
+    expect(state.passRequests).toBe(1);
   });
 });
 

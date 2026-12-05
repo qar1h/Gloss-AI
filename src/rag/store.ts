@@ -123,8 +123,9 @@ export async function getAllChunks(conversationId: string): Promise<Chunk[]> {
 /**
  * A chat's message records and chunks from ONE read-only transaction, so they describe the same
  * moment: a write by the indexer (or a wipe) can't land between the two reads. The Explain path
- * counts its footer and searches from this (live check B8: the footer was read seconds after the
- * chunks, after a rebuild had caught up, and claimed more than had been searched).
+ * counts its footer from this, compares it with the page, and sends it whole in full-chat mode (live
+ * check B8: the footer was read seconds after the chunks, after a rebuild had caught up, and claimed
+ * more than had been searched). Retrieval mode's search reads the index again, later.
  */
 export async function getIndexSnapshot(conversationId: string): Promise<{ records: MessageRecord[]; chunks: Chunk[] }> {
   const db = await openDb();

@@ -482,7 +482,9 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
 }
 
 export function initIndexer(): () => void {
-  onIndexPassRequested(scheduleIndexPass);
+  // A requested pass starts now (or right after the one in flight), not after the debounce: a
+  // streaming answer resets the debounce on every mutation (review M3).
+  onIndexPassRequested(startIndexPass);
   let observedFeed: HTMLElement | null = null;
   const feedObserver = new MutationObserver(() => scheduleIndexPass());
 

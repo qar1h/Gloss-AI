@@ -559,11 +559,13 @@ The check is the v8 one: for every candidate anchor, read every answer of every 
 - [ ] B6 scrolling to the top loads older history: it is indexed, with no conflict warning.
 - [ ] B7 edit vs regenerate: behaves as C11 predicts.
 - [ ] B8 two tabs of one chat: both keep embedding ranks (the v8 F2 check). **First run FAILED (2026-12-05): tab 2 deleted tab 1's index** (see "B8 findings" at the end). Re-run after the fix:
-  - [ ] B8a in each tab's console, switch DevTools' context to **"Highlight Explainer"** and run `(await navigator.locks.query()).held.map(l => l.name)`: both tabs' `highlight-explainer:page-load:<token>` locks are listed (proves Web Locks work in our isolated world, on this site).
+  - [ ] B8a in each tab's console, run `(await navigator.locks.query()).held.map(l => l.name)` twice: once with DevTools' context on **"Highlight Explainer"**, once on **"top"**. Both tabs' `highlight-explainer:page-load:<token>` locks are listed in BOTH contexts (proves our isolated world uses the page's lock manager, the one gemini.google.com's tabs share; the review's probe could show this only for a plain isolated world, not a real extension).
   - [ ] B8b tab 1 with the whole chat loaded and indexed; open tab 2 on the same chat and let it index; back in tab 1 (no in-app switch), Explain: the same excerpts and token count as before tab 2 opened, no "catching up" note.
   - [ ] B8c close tab 1, reload tab 2: tab 1's rows are removed (debug: `__glossDumpChunks()` in tab 2 shows only its own; IndexedDB in DevTools shows no `<chat>~<tab 1 token>` rows).
   - [ ] B8d the "behind the page" path: right after a reload of a long chat, Explain at once: the popup says "the chat index is still catching up (N messages … not searchable yet)", the console has the WARNING with the ids, and a second Explain a few seconds later has neither.
   - [ ] B8e the same three checks once on ChatGPT (shared code).
+  - [ ] B8f the embedding note (review I1): open a long chat in a NEW tab and Explain within the first few seconds. The POPUP line says "N of M chunks in the index are not embedded yet (matched by keyword only)" (no debug toggle needed). A second Explain once embedding has finished has no such note.
+  - [ ] B8g the changed-message note (review M4), on claude.ai: edit an earlier message of yours and, while the new answer is still being written, Explain in a message below it. The popup says "the chat index is still catching up (1 message on the page is indexed in an older version)", or nothing if the index pass already caught up (it now starts at once). The next Explain after the answer finishes has no note.
 - [ ] B9 the Gemini app's own selection UI (if any) doesn't hide or fight the Explain button.
 - [x] B10 keys typed in the follow-up box don't trigger the site's shortcuts (v10 T4); Escape behaves as in v10. **Passed 2026-12-05, except:** Escape did not hide the floating Explain button (no popup) on the Gemini app. Fixed (see "B8 findings", item 2).
   - [ ] B10a Escape hides the floating Explain button, with no popup open, on the Gemini app, claude.ai and ChatGPT; the selection stays; the site's own Escape behaviour (closing its "Ask Gemini" chip, cancelling an edit) is unchanged.
@@ -887,3 +889,29 @@ A fresh-context reviewer read `3cca4d4..5bd16a9`, aimed at the three places the 
 **4. Only 10017 sent as recent before 10019.** Not a demotion (that has its own report line). The nearby-message count (2) includes the question, which has its own section; on the Gemini app the question of 10019 is 10018, so one slot was left, for 10017. The report now says `nearby messages: 2 asked for; the question (10018) is one of them and has its own section, so 1 sent as recent (10017)`. **Decided 2026-12-05:** the v5 rule stays (the question counts as one of the nearby messages); no code change. The count joins v6's untuned values (compare 2, 3, maybe 4 on answer highlights: quality against excerpts lost to the budget; 3 = one whole earlier turn). The `nearby messages:` report line stays, since it explains why only one earlier message appears.
 
 **5. For v12 (no change now):** a popup stays open with the old chat's thread after an in-app chat switch. Recorded in CLAUDE.md under v12.
+
+### Independent review of the B8 fix (2026-12-05), and what was done
+
+A fresh reviewer (did not write the fix) checked `4d30350` and `4d2a674`, with a probe in headless Chrome 158 (a localhost page and `Page.createIsolatedWorld`: the same kind of isolated world as a content script, but not a real extension). No Critical issue.
+
+**The six questions:**
+1. **Origin.** IndexedDB and Web Locks are both per page origin, so each site's tabs see only that site's rows and locks: a gemini.google.com tab can never delete claude.ai or ChatGPT rows, or the reverse. claude.ai ids have no `~`, so no lock and no purge there. Probe: a lock taken in an isolated world shows in the page's own `query()` and in another tab of the same origin, and not on another origin. Not proven for a real extension: B8a now checks both console contexts.
+2. **Back/forward cache, discarded, frozen tabs.** Probe: a page holding our lock goes into the back/forward cache, keeps the lock, and comes back with it, so its rows stay protected. When another tab queries the locks, Chrome evicts the cached page; either way round is safe (a page whose rows were removed never comes back with its old token). Discarded tabs: the lock is released and the tab reloads with a new token (consistent). Frozen tabs keep their lock. Side effect recorded in CLAUDE.md, Known limitations.
+3. **Timing.** No load writes before its lock (every reader and writer awaits the gate, which takes the lock first). One narrow race: the purge read the open locks BEFORE the rows (M1, fixed).
+4. **No Web Locks.** Rows of closed tabs would pile up, but the API exists in Chromium isolated worlds on HTTPS, so the path is dead in practice. A failed lock query no longer gives up for the whole load (M6, fixed).
+5. **The "catching up" note can't loop** (an index pass never triggers an Explain) and **does not fire in a normal chat** (every case that gets no record is never compared; checked case by case). "An index pass was requested" could be untrue while an answer streams (M3, fixed).
+6. **An incomplete index with no warning:** missing embeddings were a debug-only WARNING (I1, fixed: popup note); a record holding a changed message's old text was not noticed (M4, existed before, fixed); messages never mounted stay as before (coverage line only).
+
+**Findings and what was done (each fix test-first, the test failing before it):**
+- **I1 (Important), fixed:** chunks searched without an embedding now also give a popup note, `N of M chunks in the index are not embedded yet (matched by keyword only)`, through the same note as "catching up". Before, a click in the first seconds of a new tab said "8 excerpts from elsewhere in the chat" with nothing to qualify it unless debug was on: the half of B8 that is harder to see.
+- **M1, fixed (`generation.ts`):** the purge reads the rows first, then the locks. A load takes its lock before it writes, so any row found belongs to a lock already taken. It also skips the lock query when no other load of the chat has rows (fewer back/forward-cache evictions).
+- **M2, fixed (`pageLoadLock.ts`):** a load still waiting for its lock (`pending`) counts as open; a grant that times out or is refused logs a `console.warn`.
+- **M3, fixed (`indexer.ts`):** a requested index pass starts at once (or right after the one running), instead of restarting the 800 ms debounce that a streaming answer keeps resetting. The WARNING now says "an index pass was started".
+- **M4, fixed (`gather.ts`):** the page check compares each indexed message's text hash (the indexer's own change key, `getMessageText`) with the record's. A mismatch is a WARNING `N of M messages on the page changed since they were indexed (ids)`, the popup note `… indexed in an older version`, and a pass. Mutation-checked through the real Gemini app adapter and indexer: making every message count as changed fails 4 end-to-end cases, so the hashes really agree on a normal chat and the check is silent there.
+- **M5, comments corrected:** the footer and the full-chat prompt come from the snapshot; retrieval's search reads the index again after the query embedding, so it sees at least what the footer counts (the safe direction). Not restructured.
+- **M6, fixed:** a chat is marked as purged only after a successful lock query.
+- **M7, comment fixed (`namespace.ts`):** it still said other loads' rows "can only be stale".
+- **M8, recorded:** Known limitations in CLAUDE.md.
+- **Nit (`explainButton.ts`), comment fixed:** capture on `window` runs before every page listener except a window-capture one the page registered first.
+
+New live lines: B8a (both contexts), B8f, B8g.

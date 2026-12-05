@@ -101,6 +101,7 @@ vi.mock('./store', () => {
 
 import { initIndexer, runIndexPass } from './indexer';
 import { hybridRank } from './hybrid';
+import { requestIndexPass } from './indexRequests';
 
 const msg = (id: string, text: string, role: 'user' | 'assistant' = 'assistant'): FakeMessage => ({ id, role, element: { text } });
 const records = (conversationId: string) =>
@@ -258,6 +259,31 @@ describe('the console helpers (F6)', () => {
       stop();
     }
     expect(records('debug~1')).toEqual([]);
+  });
+});
+
+// Review M3: the Explain path asks for a pass when the index is behind the page. It used to only
+// (re)start the 800 ms debounce, which a streaming answer resets on every mutation, so "an index pass
+// was requested" could mean nothing happened until the answer finished.
+describe('requestIndexPass', () => {
+  it('starts a pass now, without waiting for the page to go quiet', async () => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.window = globalThis;
+    g.MutationObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    h.adapterState.conversationId = 'requested~1';
+    const stop = initIndexer();
+    try {
+      h.adapterState.messages = [msg('10', 'A message the Explain path found unindexed.')];
+      requestIndexPass(); // the debounce timer is frozen: only a direct start can index this
+      await vi.waitFor(() => expect(records('requested~1')).toHaveLength(1), { timeout: 1000, interval: 10 });
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 });
 
