@@ -2,7 +2,16 @@
 // document lazily on first use and leaving it open afterward (reloading the model on every
 // batch would be far slower than just keeping the document alive).
 
-import type { EmbedRequest, EmbedResult, OffscreenEmbedRequest, OffscreenReadyAnnouncement } from '@/messaging/types';
+import type {
+  EmbedRequest,
+  EmbedResult,
+  EmbedStatsRequest,
+  EmbedStatsResult,
+  OffscreenEmbedRequest,
+  OffscreenEmbedStatsRequest,
+  OffscreenReadyAnnouncement,
+} from '@/messaging/types';
+import type { EmbedPriority } from '@/rag/embedQueue';
 
 const OFFSCREEN_DOCUMENT_PATH = '/offscreen.html';
 // Generous on purpose: the first-ever creation can overlap with the ~23MB model download if
@@ -87,10 +96,26 @@ function isContentEmbedRequest(message: unknown): message is EmbedRequest {
   return m.type === 'gloss-embed-request' && Array.isArray(m.texts) && m.target === undefined;
 }
 
-export async function handleEmbedRequest(texts: string[]): Promise<EmbedResult> {
+function isContentEmbedStatsRequest(message: unknown): message is EmbedStatsRequest {
+  const m = message as Partial<EmbedStatsRequest> & { target?: unknown };
+  return m.type === 'gloss-embed-stats' && m.target === undefined;
+}
+
+/** The offscreen queue's counters. Never creates the document just to ask. */
+async function handleEmbedStatsRequest(): Promise<EmbedStatsResult> {
+  try {
+    if (!(await hasOffscreenDocument())) return { ok: false, error: 'the offscreen document is not running (nothing has been embedded since the browser or extension started)' };
+    const request: OffscreenEmbedStatsRequest = { target: 'gloss-offscreen', type: 'gloss-embed-stats' };
+    return (await browser.runtime.sendMessage(request)) as EmbedStatsResult;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function handleEmbedRequest(texts: string[], priority: EmbedPriority = 'index'): Promise<EmbedResult> {
   try {
     await ensureOffscreenDocument();
-    const request: OffscreenEmbedRequest = { target: 'gloss-offscreen', type: 'gloss-embed-request', texts };
+    const request: OffscreenEmbedRequest = { target: 'gloss-offscreen', type: 'gloss-embed-request', texts, priority };
     return (await browser.runtime.sendMessage(request)) as EmbedResult;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error relaying the embed request.';
@@ -109,9 +134,13 @@ export function registerEmbedListener(): void {
   // `globalThis.chrome`). The documented Chrome pattern is to call sendResponse when the
   // async work finishes and synchronously return true so the channel stays open until then.
   browser.runtime.onMessage.addListener(
-    (raw: unknown, _sender: unknown, sendResponse: (response?: EmbedResult) => void) => {
+    (raw: unknown, _sender: unknown, sendResponse: (response?: EmbedResult | EmbedStatsResult) => void) => {
+      if (isContentEmbedStatsRequest(raw)) {
+        void handleEmbedStatsRequest().then(sendResponse);
+        return true;
+      }
       if (!isContentEmbedRequest(raw)) return undefined;
-      void handleEmbedRequest(raw.texts).then(sendResponse);
+      void handleEmbedRequest(raw.texts, raw.priority === 'query' ? 'query' : 'index').then(sendResponse);
       return true; // keep the message channel open for the async sendResponse above
     },
   );

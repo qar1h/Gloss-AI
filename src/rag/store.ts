@@ -1,5 +1,6 @@
 // A minimal, hand-rolled promise wrapper around the native IndexedDB API — no
-// dependency added. Three object stores: "messages" (one bookkeeping row per
+// dependency added. A fourth store (v11), "vectorCache", holds vectors by the text sent to the
+// model, shared across conversations, page loads and tabs. The first three object stores: "messages" (one bookkeeping row per
 // indexed message, keyed by "<conversationId>:<messageId>"), "chunks" (the
 // chunk records, keyed by "<conversationId>:<messageId>:<chunkIndex>"), and
 // "embeddings" (one vector per chunk, keyed by that same chunk id). All three
@@ -12,10 +13,13 @@ import type { Chunk, EmbeddingRecord, MessageRecord } from './types';
 import { prefixRangeEnd } from './namespace';
 
 const DB_NAME = 'highlight-explainer';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const MESSAGES_STORE = 'messages';
 const CHUNKS_STORE = 'chunks';
 const EMBEDDINGS_STORE = 'embeddings';
+// v11: vectors by the exact text sent to the model, shared by every page load and tab of the site,
+// so a reload or a second tab never embeds a text twice (see vectorCache.ts).
+const VECTOR_CACHE_STORE = 'vectorCache';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -43,6 +47,10 @@ function openDb(): Promise<IDBDatabase> {
             'by_conversation',
             'conversationId',
           );
+        }
+
+        if (oldVersion < 3) {
+          db.createObjectStore(VECTOR_CACHE_STORE, { keyPath: 'key' }).createIndex('by_usedAt', 'usedAt');
         }
       };
       // Another tab holding an open connection at the old version blocks this upgrade.
@@ -135,6 +143,67 @@ export async function getIndexSnapshot(conversationId: string): Promise<{ record
     promisifyRequest<Chunk[]>(tx.objectStore(CHUNKS_STORE).index('by_conversation').getAll(conversationId)),
   ]);
   return { records, chunks: chunks.sort((a, b) => a.order - b.order) };
+}
+
+interface CachedVector {
+  key: string;
+  vector: number[];
+  usedAt: number;
+}
+
+/** A day: a cache hit refreshes its entry's usedAt at most this often (it re-writes the vector). */
+const TOUCH_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/** The cached vectors for these keys (see vectorCache.ts), from one read; entries used again are kept fresh. */
+export async function getCachedVectors(keys: string[]): Promise<Map<string, number[]>> {
+  const db = await openDb();
+  const tx = db.transaction(VECTOR_CACHE_STORE, 'readonly');
+  const store = tx.objectStore(VECTOR_CACHE_STORE);
+  const found = await Promise.all(keys.map((key) => promisifyRequest<CachedVector | undefined>(store.get(key))));
+  const hits = new Map<string, number[]>();
+  const stale: CachedVector[] = [];
+  const now = Date.now();
+  for (const entry of found) {
+    if (!entry) continue;
+    hits.set(entry.key, entry.vector);
+    if (now - entry.usedAt > TOUCH_AFTER_MS) stale.push({ ...entry, usedAt: now });
+  }
+  if (stale.length > 0) {
+    const write = db.transaction(VECTOR_CACHE_STORE, 'readwrite');
+    for (const entry of stale) write.objectStore(VECTOR_CACHE_STORE).put(entry);
+    await promisifyTx(write);
+  }
+  return hits;
+}
+
+export async function putCachedVectors(entries: { key: string; vector: number[] }[]): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openDb();
+  const tx = db.transaction(VECTOR_CACHE_STORE, 'readwrite');
+  const usedAt = Date.now();
+  for (const { key, vector } of entries) tx.objectStore(VECTOR_CACHE_STORE).put({ key, vector, usedAt });
+  await promisifyTx(tx);
+}
+
+/** Deletes cache entries not used since `before` (ms since epoch); returns how many. */
+export async function pruneVectorCache(before: number): Promise<number> {
+  const db = await openDb();
+  const tx = db.transaction(VECTOR_CACHE_STORE, 'readwrite');
+  const range = IDBKeyRange.upperBound(before, true);
+  let removed = 0;
+  await new Promise<void>((resolve, reject) => {
+    const request = tx.objectStore(VECTOR_CACHE_STORE).index('by_usedAt').openCursor(range);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return resolve();
+      cursor.delete();
+      removed++;
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error);
+  });
+  await promisifyTx(tx);
+  return removed;
 }
 
 export async function getEmbeddingRecord(chunkId: string): Promise<EmbeddingRecord | undefined> {

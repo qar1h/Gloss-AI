@@ -18,6 +18,7 @@ const h = vi.hoisted(() => {
     records: new Map<string, unknown>(),
     chunks: new Map<string, unknown>(),
     embeddings: new Map<string, unknown>(),
+    vectorCache: new Map<string, number[]>(),
   };
   const hooks = {
     onSettings: null as null | (() => void),
@@ -60,6 +61,7 @@ vi.mock('@/options/storage', () => ({
 }));
 vi.mock('./embedder', () => ({
   EMBEDDING_VERSION: 1,
+  EMBEDDING_MODEL_ID: 'test-model',
   embedTexts: async (texts: string[]) => {
     h.hooks.onEmbed?.(texts);
     h.embedCalls.push(texts);
@@ -98,6 +100,12 @@ vi.mock('./store', () => {
       }
       db.records.delete(record.key);
     },
+    getCachedVectors: async (keys: string[]) =>
+      new Map(keys.filter((k) => db.vectorCache.has(k)).map((k) => [k, db.vectorCache.get(k)!] as const)),
+    putCachedVectors: async (entries: { key: string; vector: number[] }[]) => {
+      for (const e of entries) db.vectorCache.set(e.key, e.vector);
+    },
+    pruneVectorCache: async () => 0,
   };
 });
 
@@ -117,6 +125,7 @@ beforeEach(() => {
   h.db.records.clear();
   h.db.chunks.clear();
   h.db.embeddings.clear();
+  h.db.vectorCache.clear();
   h.embedCalls.length = 0;
   h.hooks.onSettings = null;
   h.hooks.onGetRecord = null;
@@ -126,6 +135,66 @@ beforeEach(() => {
   h.adapterState.generation = null;
   h.adapterState.isMessageCurrent = undefined;
   h.adapterState.pageLoadToken = undefined;
+});
+
+// Live re-test of B8: two tabs of one chat each embedded their own copy, and a reload re-embedded
+// everything. A vector depends only on the exact text sent to the model, so it is reused, across page
+// loads and tabs, by a hash of that text. Each load still writes its OWN rows (per-load namespaces),
+// each carrying its own chunk's text hash (the F4 check in rankChunks).
+describe('runIndexPass: embeddings are reused across page loads and tabs', () => {
+  const longText = 'This answer explains connection pooling in enough words to be embedded on its own without neighbours. '.repeat(2);
+
+  it('a second load of the same chat embeds nothing already embedded, and writes rows of its own', async () => {
+    h.adapterState.conversationId = 'reuse~load1';
+    h.adapterState.messages = [msg('10', longText), msg('11', 'A second message, also long enough to stand alone as its own input text here.')];
+    await runIndexPass();
+    const firstCalls = h.embedCalls.flat().length;
+    expect(firstCalls).toBe(2);
+
+    h.adapterState.conversationId = 'reuse~load2'; // another tab, or a reload
+    await runIndexPass();
+    expect(h.embedCalls.flat().length).toBe(firstCalls); // nothing new sent to the model
+    const rows = embeddings('reuse~load2');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.status).toBe('done');
+      const chunk = h.db.chunks.get(row.chunkId) as Chunk;
+      expect(row.chunkTextHash).toBe(chunk.textHash); // F4: the vector belongs to this chunk's text
+      expect(row.conversationId).toBe('reuse~load2');
+    }
+    // The same vectors as load 1's.
+    const byText = (id: string) => [...embeddings(id)].map((e) => JSON.stringify(e.vector)).sort();
+    expect(byText('reuse~load2')).toEqual(byText('reuse~load1'));
+  });
+
+  it('a different input text is embedded, even when the chunk text is the same (tiny chunks embed with neighbours)', async () => {
+    h.adapterState.conversationId = 'reuse2~load1';
+    h.adapterState.messages = [msg('10', 'Short.\n\nNeighbour one, long enough to matter for the tiny chunk before it here.')];
+    await runIndexPass();
+    const before = h.embedCalls.flat().length;
+    h.adapterState.conversationId = 'reuse2~load2';
+    h.adapterState.messages = [msg('10', 'Short.\n\nA different neighbour, so the tiny chunk is embedded with other words.')];
+    await runIndexPass();
+    const sent = h.embedCalls.flat().slice(before);
+    expect(sent.some((t) => t.includes('Short.') && t.includes('different neighbour'))).toBe(true);
+  });
+
+  it('a cache hit is written even when the model fails for the rest of the batch', async () => {
+    h.adapterState.conversationId = 'reuse3~load1';
+    h.adapterState.messages = [msg('10', longText)];
+    await runIndexPass();
+    h.adapterState.conversationId = 'reuse3~load2';
+    h.adapterState.messages = [msg('10', longText), msg('11', 'A new message the model will fail on, long enough to be its own input.')];
+    h.hooks.onEmbed = () => {
+      throw new Error('model down');
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await runIndexPass();
+    warn.mockRestore();
+    const rows = embeddings('reuse3~load2');
+    expect(rows.find((r) => r.chunkId.includes(':10:'))?.status).toBe('done');
+    expect(rows.find((r) => r.chunkId.includes(':11:'))?.status).toBe('failed');
+  });
 });
 
 describe('runIndexPass: the normal case', () => {
@@ -172,6 +241,9 @@ describe('runIndexPass: F2 - rows purged by another tab', () => {
     h.db.records.clear();
     h.db.chunks.clear();
     h.db.embeddings.clear();
+    // The shared vector cache would supply the vector without a model call; empty it so the model
+    // call count proves this tab's in-memory status cache did not skip the chunk as "already done".
+    h.db.vectorCache.clear();
 
     await runIndexPass(); // the page still shows the message: it is chunked again
     expect(records('purged~1')).toHaveLength(1);

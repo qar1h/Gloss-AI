@@ -38,6 +38,9 @@ vi.mock('@/rag/store', () => {
     getAllEmbeddings: async (id: string) => byConversation(db.embeddings, id),
     putEmbedding: async (e: { chunkId: string }) => void db.embeddings.set(e.chunkId, e),
     deleteEmbedding: async (id: string) => void db.embeddings.delete(id),
+    getCachedVectors: async () => new Map<string, number[]>(),
+    putCachedVectors: async () => {},
+    pruneVectorCache: async () => 0,
     replaceMessage: async (record: { key: string }, chunks: { id: string }[], previous: string[]) => {
       const keep = new Set(chunks.map((c) => c.id));
       for (const id of previous) {
@@ -59,6 +62,7 @@ vi.mock('@/rag/store', () => {
 const embedState = vi.hoisted(() => ({ fail: null as null | Error }));
 vi.mock('@/rag/embedder', () => ({
   EMBEDDING_VERSION: 1,
+  EMBEDDING_MODEL_ID: 'test-model',
   embedTexts: async (texts: string[]) => {
     if (embedState.fail) throw embedState.fail;
     return texts.map(() => [1, 0]);

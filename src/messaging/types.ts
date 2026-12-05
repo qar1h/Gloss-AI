@@ -3,6 +3,8 @@
 // ExplainToBackground message carrying a finished prompt, and receives zero or more
 // ExplainToContent messages back.
 
+import type { EmbedPriority, EmbedStats } from '@/rag/embedQueue';
+
 export type ExplainToBackground = {
   type: 'explain-request';
   requestId: string;
@@ -26,6 +28,8 @@ export const EXPLAIN_PORT_NAME = 'explain';
 export interface EmbedRequest {
   type: 'gloss-embed-request';
   texts: string[];
+  /** 'query' (an Explain's search) goes ahead of 'index' work in the offscreen queue. Default 'index'. */
+  priority?: EmbedPriority;
 }
 
 export type EmbedResult = { ok: true; vectors: number[][] } | { ok: false; error: string };
@@ -34,7 +38,18 @@ export interface OffscreenEmbedRequest {
   target: 'gloss-offscreen';
   type: 'gloss-embed-request';
   texts: string[];
+  priority: EmbedPriority;
 }
+
+/** `__glossEmbedStats()`: the offscreen queue's counters (content -> background -> offscreen). */
+export interface EmbedStatsRequest {
+  type: 'gloss-embed-stats';
+}
+export interface OffscreenEmbedStatsRequest {
+  target: 'gloss-offscreen';
+  type: 'gloss-embed-stats';
+}
+export type EmbedStatsResult = { ok: true; stats: EmbedStats; startedAt: number } | { ok: false; error: string };
 
 // Sent once by the offscreen document, the instant its message listener registers —
 // *before* it attempts to load transformers.js. createDocument() resolving only means

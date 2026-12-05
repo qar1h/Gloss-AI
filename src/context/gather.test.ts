@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   page: [] as { id: string; streaming?: boolean; text?: string }[],
   searched: { chunkCount: 0, embeddedCount: 0, queryTerms: [] as string[], embeddingList: [] as unknown[], bm25List: [] as unknown[] },
   passRequests: 0,
+  embedPriorities: [] as (string | undefined)[],
 }));
 
 function recordsOf(chunks: { messageId: string; id: string }[]) {
@@ -59,7 +60,8 @@ vi.mock('@/rag/generation', () => ({
   },
 }));
 vi.mock('@/rag/embedder', () => ({
-  embedTexts: async () => {
+  embedTexts: async (_texts: string[], priority?: string) => {
+    state.embedPriorities.push(priority);
     state.onEmbed?.();
     return [[1, 0]];
   },
@@ -103,6 +105,7 @@ beforeEach(() => {
   state.page = [];
   state.searched = { chunkCount: 1, embeddedCount: 1, queryTerms: [], embeddingList: [{}], bm25List: [{}] };
   state.passRequests = 0;
+  state.embedPriorities = [];
   indexOneChunk();
 });
 
@@ -165,7 +168,18 @@ describe('prepareExplainPrompt: the footer and the search agree, and a gap is vi
   it('says in the popup when searched chunks have no embedding yet', async () => {
     state.searched = { ...state.searched, chunkCount: 10, embeddedCount: 4 };
     const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
-    expect(prepared.assembled.report.orderNote).toMatch(/6 of 10 chunks in the index are not embedded yet \(matched by keyword only\)/);
+    expect(prepared.assembled.report.orderNote).toMatch(
+      /search is still warming up \(6 of 10 chunks not embedded yet\), some matches may be missed/,
+    );
+  });
+
+  // Live re-test of B8: the popup note is for a large gap (a new tab, a reload). One fresh answer not
+  // embedded yet is normal after every message, and stays a console WARNING only.
+  it('keeps a small embedding gap out of the popup (console only)', async () => {
+    state.searched = { ...state.searched, chunkCount: 10, embeddedCount: 8 };
+    const prepared = await prepareExplainPrompt('chat', makeFocal({ orderStatus: ordered('g1') }), settings, { mode: 'retrieval' });
+    expect(prepared.assembled.report.warnings.join(' | ')).toContain('2 of 10 searchable chunks have no embedding yet');
+    expect(prepared.assembled.report.orderNote ?? '').not.toMatch(/warming up|not embedded/);
   });
 
   // Review M4: the check asked only whether a record EXISTS. After an edit on claude.ai (same
@@ -216,6 +230,7 @@ describe('prepareExplainPrompt: the normal case', () => {
     expect(prepared.assembled.prompt).toContain(EXCERPT);
     expect(prepared.assembled.report.orderNote).toBeNull();
     expect(state.ensureCalls).toEqual(['g1']);
+    expect(state.embedPriorities).toEqual(['query']); // ahead of every tab's indexing work
   });
 
   it('is unchanged for a site with no generations (claude.ai): the index is used and never wiped', async () => {

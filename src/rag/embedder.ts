@@ -17,14 +17,22 @@ export const EMBEDDING_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 // every chunk even when its content hasn't changed — same pattern as CHUNKER_VERSION.
 export const EMBEDDING_VERSION = 1;
 
-import type { EmbedRequest, EmbedResult } from '@/messaging/types';
+import type { EmbedRequest, EmbedResult, EmbedStatsRequest, EmbedStatsResult } from '@/messaging/types';
+import type { EmbedPriority } from './embedQueue';
 
 /** Runs in the content script: asks the background worker (which relays to the offscreen
- * document, wired up in Task 4) to embed a batch of texts. Never called with an empty array. */
-export async function embedTexts(texts: string[]): Promise<number[][]> {
+ * document) to embed a batch of texts. 'query' (an Explain's search) goes ahead of every tab's
+ * indexing work in the offscreen queue (see embedQueue.ts). */
+export async function embedTexts(texts: string[], priority: EmbedPriority = 'index'): Promise<number[][]> {
   if (texts.length === 0) return [];
-  const request: EmbedRequest = { type: 'gloss-embed-request', texts };
+  const request: EmbedRequest = { type: 'gloss-embed-request', texts, priority };
   const result = (await browser.runtime.sendMessage(request)) as EmbedResult;
   if (!result.ok) throw new Error(result.error);
   return result.vectors;
+}
+
+/** The offscreen queue's counters since it started (`__glossEmbedStats()`). */
+export async function getEmbedStats(): Promise<EmbedStatsResult> {
+  const request: EmbedStatsRequest = { type: 'gloss-embed-stats' };
+  return (await browser.runtime.sendMessage(request)) as EmbedStatsResult;
 }

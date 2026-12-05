@@ -56,6 +56,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 const CHANGED_WHILE_PREPARING =
   'the chat changed while this explanation was being prepared, so only nearby messages were used';
 
+/**
+ * Above this share of searched chunks without an embedding, the popup says search is still warming
+ * up (live re-test of B8). A guess, not measured: below it the gap is usually just the newest answer.
+ */
+const WARMING_UP_SHARE = 0.3;
+
 export async function prepareExplainPrompt(
   conversationId: string | null,
   focal: FocalInput,
@@ -183,7 +189,7 @@ export async function prepareExplainPrompt(
       let queryVector: number[] | null = null;
       try {
         const [vector] = await withTimeout(
-          embedTexts([buildSearchQueryText(focal.highlight, focal.paragraph)]),
+          embedTexts([buildSearchQueryText(focal.highlight, focal.paragraph)], 'query'),
           EMBED_QUERY_TIMEOUT_MS,
         );
         queryVector = vector ?? null;
@@ -212,8 +218,13 @@ export async function prepareExplainPrompt(
         indexWarnings.push(
           `${unembedded} of ${ranking.chunkCount} searchable chunks have no embedding yet, so they could only be found by keyword`,
         );
-        // In the popup too: the WARNING prints only with debug on (review I1).
-        notes.push(`${unembedded} of ${ranking.chunkCount} chunks in the index are not embedded yet (matched by keyword only)`);
+        // In the popup too when the gap is large (a new tab, a reload): the WARNING prints only with
+        // debug on (review I1). A small gap (the newest answer) is normal and stays in the console.
+        if (unembedded / ranking.chunkCount > WARMING_UP_SHARE) {
+          notes.push(
+            `search is still warming up (${unembedded} of ${ranking.chunkCount} chunks not embedded yet), some matches may be missed`,
+          );
+        }
       }
       if (!numberingIsCurrent()) numberingChanged = true; // the query embedding can take seconds
     } catch (error) {
