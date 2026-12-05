@@ -121,7 +121,7 @@ eval/             # v6 only: dataset + evaluation scripts
 - **Done when:** long chats produce compact prompts (visible in debug logs) and explanations are still good.
 
 ### v6: Evaluation — DEFERRED (not cancelled; built after v13, but before applying anywhere)
-Postponed so features can come first (see "Plan change" below). It must still happen **before I apply for jobs**, because "did the RAG help?" needs a real answer, and it is the main AI/ML evidence on the resume. **Untuned guesses awaiting this version:** `retrievalK` = 8, the 6000-token prompt budget, the 180-word chunk ceiling, and (from v10) the 3000-token thread budget `THREAD_BUDGET_TOKENS`. None of them has been measured. Also awaiting it: BM25 part-splitting (the 243:2 win against the 230:0 loss) and the budget-crowding finding from v5. By the time v6 runs, the prompt may have been touched by v9 and v10 (a "simpler" instruction, follow-up history) and the adapters by v8 and v11, so check that the eval scripts still reuse the real `src/rag` and `src/context` code.
+Postponed so features can come first (see "Plan change" below). It must still happen **before I apply for jobs**, because "did the RAG help?" needs a real answer, and it is the main AI/ML evidence on the resume. **Untuned guesses awaiting this version:** `retrievalK` = 8, the 6000-token prompt budget, the 180-word chunk ceiling, (from v10) the 3000-token thread budget `THREAD_BUDGET_TOKENS`, and (noted in v11) the nearby-messages count (`recentCount`, default 2). None of them has been measured. Also awaiting it: BM25 part-splitting (the 243:2 win against the 230:0 loss) and the budget-crowding finding from v5. By the time v6 runs, the prompt may have been touched by v9 and v10 (a "simpler" instruction, follow-up history) and the adapters by v8 and v11, so check that the eval scripts still reuse the real `src/rag` and `src/context` code.
 - Add a debug button that exports the current chat as JSON.
 - **Dataset:** about 40 real highlights from the user's chats, stored in `eval/dataset.jsonl`. Each entry holds the chat ID, the highlight, its message index, and the chunk IDs the user marked by hand as relevant.
 - **Retrieval metrics:** recall@k and MRR for embedding-only, BM25-only, and hybrid search.
@@ -132,6 +132,7 @@ Postponed so features can come first (see "Plan change" below). It must still ha
   - hybrid with budget.
 
   Score each answer with Gemini as a blind judge, shuffling the order so the judge can't tell which setup produced which answer. Allow manual scoring too.
+- **Nearby-messages count (added in v11, decided 2026-12-05):** compare 2 against 3 (and maybe 4) on **answer** highlights, weighing explanation quality against the excerpts lost to the budget. The current default is 2, and the question that produced the answer counts as one of them (the v5 rule, kept on purpose), so on an answer highlight 2 sends just one earlier message whole, and 3 sends one whole earlier turn (the previous question and answer). Highlights in a question are unaffected by the question rule. The console report's `nearby messages:` line shows this per click.
 - **Also log:** tokens sent (taken from the API's usage metadata) and response time, for each setup.
 - Run eval scripts in Node (tsx), reusing the same `src/rag` code. Space out API calls to stay within free-tier limits.
 - **Output:** a results table in `eval/RESULTS.md`. Report the honest numbers, even if full context wins on short chats.
@@ -217,7 +218,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 - **Routing requests through my claude.ai session is NOT being built.** It is fragile, against the terms of service, and worse on a resume.
 - **The API key stays.** The Gemini free tier costs nothing, so a key is friction, not cost. Do not propose removing it or adding a backend to hide it.
 - **Multi-site support is a goal.** It is what makes the `SiteAdapter` abstraction worth having, and it is the strongest item on the resume. But **each site is its own version, not a batch.**
-- **v6 is deferred, not cancelled.** It must happen before I apply anywhere. The k=8, 6000-token budget, 180-word chunk ceiling and 3000-token thread budget stay untuned guesses until then; do not "tune" them by feel in the meantime.
+- **v6 is deferred, not cancelled.** It must happen before I apply anywhere. The k=8, 6000-token budget, 180-word chunk ceiling, 3000-token thread budget and the nearby-messages count of 2 stay untuned guesses until then; do not "tune" them by feel in the meantime.
 
 ## Later ideas (not scheduled; do not build unless asked)
 
