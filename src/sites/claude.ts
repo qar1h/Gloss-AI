@@ -348,6 +348,12 @@ export const claudeAdapter: SiteAdapter = {
     return Number.isNaN(n) ? null : n;
   },
 
+  getChatLength(): number | null {
+    // data-index counts every message from 0, so the last one's index + 1 is the chat's length.
+    const last = claudeAdapter.getLastMessagePosition();
+    return last === null ? null : last + 1;
+  },
+
   getMessageBlocks(el: HTMLElement): Block[] {
     const role = roleFromRow(el);
     if (!role) return [];

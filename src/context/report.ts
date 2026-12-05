@@ -93,7 +93,8 @@ export function describeCoveragePopup(report: PromptReport, coverage: Coverage):
   if (report.questionState === 'not-loaded') parts.push("the question that produced this message isn't loaded");
   else if (report.questionState === 'empty') parts.push('the question message has no readable text');
   if (report.recentShortfall) {
-    parts.push(`only ${report.recentShortfall.found} of ${report.recentShortfall.wanted} nearby messages loaded`);
+    // "may": on the Gemini app and ChatGPT the start of the chat looks the same as older messages not loaded.
+    parts.push(`only ${report.recentShortfall.found} of ${report.recentShortfall.wanted} nearby messages found, earlier ones may not be loaded`);
   }
 
   if (coverage.totalMessages !== null) {
@@ -126,10 +127,10 @@ export function describeThreadPopup(clickNote: string, thread: ThreadReport | nu
   return clickNote ? `${clickNote} · ${part}` : part.charAt(0).toUpperCase() + part.slice(1);
 }
 
-/** The v3/v4 console wording, unchanged. */
+/** The v3/v4 console wording; the unknown-length reason is general, since it differs by site. */
 export function describeCoverageForConsole(coverage: Coverage): string {
   if (coverage.totalMessages !== null) {
     return `indexed ${coverage.indexedMessages} of ~${coverage.totalMessages} messages in this chat — scroll through more of it to include it in search.`;
   }
-  return `indexed ${coverage.indexedMessages} messages in this chat (true chat length unknown — the last message isn't currently rendered).`;
+  return `indexed ${coverage.indexedMessages} messages in this chat (true chat length unknown: the end of the chat isn't on the page, or this site doesn't show it).`;
 }

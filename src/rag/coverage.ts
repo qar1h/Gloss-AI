@@ -7,10 +7,11 @@ import type { Coverage } from '@/context/types';
 import { getAllMessageRecords } from './store';
 
 export async function getCoverage(conversationId: string): Promise<Coverage> {
-  const lastPosition = requireAdapter().getLastMessagePosition();
+  // The site's own count, never "last position + 1": positions start at 0 only on claude.ai.
+  const totalMessages = requireAdapter().getChatLength();
   const records = await getAllMessageRecords(conversationId);
   return {
     indexedMessages: new Set(records.map((r) => r.position)).size,
-    totalMessages: lastPosition === null ? null : lastPosition + 1,
+    totalMessages,
   };
 }

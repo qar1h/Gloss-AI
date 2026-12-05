@@ -154,6 +154,7 @@ describe('chatgptAdapter on the real conversation fixture (3 turns)', () => {
     expect(adapter.getTranscriptRoot()).toBe(doc.querySelector('[data-thread-find-target="conversation"]'));
     expect(adapter.observedAttributes).toContain('data-talvt-turn-state');
     expect(adapter.getLastMessagePosition()).toBeNull();
+    expect(adapter.getChatLength()).toBeNull();
   });
 
   it('refuses to read while the URL and the page disagree about which chat this is (mid-navigation)', () => {

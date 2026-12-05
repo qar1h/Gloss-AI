@@ -150,6 +150,12 @@ describe('the real three-turn fixture', () => {
     expect(adapter.getLastMessagePosition()).toBe(10005);
   });
 
+  it('does not know the chat length: positions start at 10000, and nothing marks the top of the chat', () => {
+    showFixture('three-turns');
+    expect(adapter.getLastMessagePosition()).toBe(10005); // a position, never a count
+    expect(adapter.getChatLength()).toBeNull();
+  });
+
   it('picks the scroller with the turns, not the empty one before it', () => {
     const doc = showFixture('three-turns');
     const root = adapter.getTranscriptRoot()!;

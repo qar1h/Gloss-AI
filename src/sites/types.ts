@@ -93,6 +93,14 @@ export interface SiteAdapter {
   /** The position of the conversation's true last message, if that row is currently rendered. */
   getLastMessagePosition(): number | null;
 
+  /**
+   * How many messages the whole chat has, or null when the page doesn't say. Not derivable from
+   * getLastMessagePosition: positions count from 0 only where the site numbers messages (claude.ai);
+   * elsewhere they start at an arbitrary base (10000 on the Gemini app and ChatGPT). Feeds the
+   * coverage line ("N of ~M messages indexed") in the console and the popup.
+   */
+  getChatLength(): number | null;
+
   /** A message's content broken into ordered, typed blocks (paragraphs, headings, code, ...). */
   getMessageBlocks(el: HTMLElement): Block[];
 

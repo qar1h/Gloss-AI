@@ -95,6 +95,7 @@ describe('claude adapter, 2026-12 layout', () => {
   it('finds the last message and a root to watch', () => {
     const doc = loadDom(FIXTURE);
     expect(adapter.getLastMessagePosition()).toBe(7);
+    expect(adapter.getChatLength()).toBe(8); // data-index is absolute from 0
     const root = adapter.getTranscriptRoot();
     expect(root).not.toBeNull();
     expect(root!.contains(row(doc, 0))).toBe(true);

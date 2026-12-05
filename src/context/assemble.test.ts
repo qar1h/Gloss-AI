@@ -214,6 +214,23 @@ describe('paragraph ceiling', () => {
     expect(paragraphText).toContain('quick brown fox');
   });
 
+  it('centres the source-message window on the highlight, not the middle of a long code block', () => {
+    // Seen live (Gemini app): a highlight near the top of a code block longer than the message
+    // ceiling, and the message window, centred on the block, started below the highlighted line.
+    const paragraph = Array.from({ length: 1500 }, (_, i) => `    value_${i} = compute(${i})`).join('\n');
+    const highlight = 'value_400 = compute(400)'; // about a quarter of the way into the block
+    const text = `Intro.\n${paragraph}\nOutro.`;
+    const focal = makeFocal({ highlight, paragraph, source: { id: '12', role: 'assistant', text } });
+    const r = retrieve([], OPTS, focal);
+    expect(r.report.trimmed).toContain('message_being_explained');
+    const messageText = r.prompt.slice(r.prompt.indexOf('<message_being_explained'), r.prompt.indexOf('</message_being_explained>'));
+    expect(messageText).toContain(`    ${highlight}\n`);
+    const at = messageText.indexOf(highlight);
+    const before = messageText.slice(0, at).length;
+    const after = messageText.slice(at).length;
+    expect(Math.abs(before - after)).toBeLessThan(messageText.length / 10); // centred on the highlight
+  });
+
   it('still anchors the source-message window on the ORIGINAL paragraph, not the trimmed one', () => {
     const paragraph = Array.from({ length: 400 }, (_, i) => `    value_${i} = compute(${i})`).join('\n');
     const text = 'start. ' + 'w'.repeat(30000) + `\n${paragraph}\n` + 'w'.repeat(30000);
@@ -253,6 +270,13 @@ describe('demoted recent messages and empty questions', () => {
     const r = retrieve([], OPTS, makeFocal({ recentShortfall: { wanted: 2, found: 0 } }));
     expect(r.report.recentShortfall).toEqual({ wanted: 2, found: 0 });
     expect(r.report.warnings.join(' ')).toContain('wanted 2, found 0');
+  });
+
+  it('does not claim a gap: the start of the chat looks the same on some sites', () => {
+    const r = retrieve([], OPTS, makeFocal({ recentShortfall: { wanted: 2, found: 1 } }));
+    const text = r.report.warnings.join(' ');
+    expect(text).not.toContain('gap');
+    expect(text).toContain('earlier messages may not be loaded');
   });
 
   it('warns when the question message has no readable text', () => {

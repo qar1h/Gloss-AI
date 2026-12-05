@@ -387,6 +387,10 @@ export const chatgptAdapter: SiteAdapter = {
     return null; // ChatGPT's page has no marker for the last message (accepted, see CLAUDE.md)
   },
 
+  getChatLength(): number | null {
+    return null; // positions start at 10000, and neither end of the chat is marked
+  },
+
   getMessageBlocks(el: HTMLElement): Block[] {
     return blocksOf(el);
   },

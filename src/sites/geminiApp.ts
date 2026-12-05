@@ -392,8 +392,9 @@ export const geminiAppAdapter: SiteAdapter = {
     const messages: SiteTextMessage[] = nearestFirst
       .map((m) => ({ id: m.id, role: m.entry.role, text: contentOf(m.entry.element) }))
       .reverse();
-    // Older history may simply not be loaded yet (a reload shows the newest turns), so a short list
-    // is reported as "the page has a gap" (the safe direction), as on ChatGPT.
+    // Older history may simply not be loaded yet (a reload shows the newest turns), and nothing marks
+    // the top of the chat, so a short list is reported as possibly cut (the safe direction), as on
+    // ChatGPT. The report and popup word it "earlier messages may not be loaded", never "a gap".
     return { messages, endsAtGap: nearestFirst.length < count };
   },
 
@@ -449,6 +450,12 @@ export const geminiAppAdapter: SiteAdapter = {
     if (!last || !last.recognized) return null;
     if (last.assistant) return positionOf(last.slot, 'assistant');
     return last.user ? positionOf(last.slot, 'user') : null;
+  },
+
+  getChatLength(): number | null {
+    // Positions start at 10000 (TurnSequence's base) and nothing seen so far marks the top of the
+    // chat (history loads above as you scroll), so the length is not known.
+    return null;
   },
 
   getMessageBlocks(el: HTMLElement): Block[] {

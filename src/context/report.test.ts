@@ -202,12 +202,15 @@ describe('describeCoveragePopup', () => {
     }
   });
 
-  it('says how many nearby messages were actually loaded when the page has a gap', () => {
+  it('says how many nearby messages were found, without claiming the rest exist', () => {
+    // On the Gemini app and ChatGPT the start of the chat looks the same as older messages not loaded.
     const text = describeCoveragePopup(
       makeReport({ recentShortfall: { wanted: 2, found: 1 } }),
       { indexedMessages: 20, totalMessages: 20 },
     );
-    expect(text).toBe('3 excerpts from elsewhere in the chat · only 1 of 2 nearby messages loaded · 20 of ~20 messages indexed');
+    expect(text).toBe(
+      '3 excerpts from elsewhere in the chat · only 1 of 2 nearby messages found, earlier ones may not be loaded · 20 of ~20 messages indexed',
+    );
   });
 
   it('says so when the whole indexed chat was sent', () => {
@@ -262,12 +265,15 @@ describe('describeCoveragePopup', () => {
 });
 
 describe('describeCoverageForConsole', () => {
-  it('matches the v3/v4 console wording exactly', () => {
+  it('matches the v3/v4 console wording when the length is known', () => {
     expect(describeCoverageForConsole({ indexedMessages: 50, totalMessages: 406 })).toBe(
       'indexed 50 of ~406 messages in this chat — scroll through more of it to include it in search.',
     );
+  });
+
+  it('gives no reason it cannot know when the length is unknown (it differs by site)', () => {
     expect(describeCoverageForConsole({ indexedMessages: 3, totalMessages: null })).toBe(
-      "indexed 3 messages in this chat (true chat length unknown — the last message isn't currently rendered).",
+      "indexed 3 messages in this chat (true chat length unknown: the end of the chat isn't on the page, or this site doesn't show it).",
     );
   });
 });
