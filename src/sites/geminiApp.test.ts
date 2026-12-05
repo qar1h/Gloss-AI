@@ -193,6 +193,41 @@ describe('which chat the page shows (the jslog guard, per scroller)', () => {
     expect(adapter.getLastMessagePosition()).toBeNull();
   });
 
+  // Live check B8 separated two causes; this is the second one, alone: an in-app switch away and back
+  // in ONE tab must keep the numbering (same generation, so no wipe) and the ids, however the turns
+  // come back.
+  describe('an in-app chat switch away and back keeps the numbering (B8, one tab)', () => {
+    const turns = (chat: string, from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => turn(`ab${(from + i).toString().padStart(2, '0')}`, chat));
+
+    it('when every turn comes back at once', () => {
+      const chat = nextChat();
+      const other = nextChat();
+      show(chat, turns(chat, 1, 6));
+      const before = { ids: ids(adapter.getAllMessages()), generation: adapter.getIndexGeneration() };
+      show(other, turns(other, 1, 2));
+      loadDom(page(''), `/app/${chat}`); // the moment of the switch: nothing mounted
+      adapter.getAllMessages();
+      show(chat, turns(chat, 1, 6));
+      expect(ids(adapter.getAllMessages())).toEqual(before.ids);
+      expect(adapter.getIndexGeneration()).toBe(before.generation);
+    });
+
+    it('when only the newest turns come back first and the history loads above later', () => {
+      const chat = nextChat();
+      const other = nextChat();
+      show(chat, turns(chat, 1, 6));
+      const before = { ids: ids(adapter.getAllMessages()), generation: adapter.getIndexGeneration() };
+      show(other, turns(other, 1, 2));
+      show(chat, turns(chat, 4, 6));
+      expect(ids(adapter.getAllMessages())).toEqual(before.ids.slice(6));
+      expect(adapter.getIndexGeneration()).toBe(before.generation);
+      show(chat, turns(chat, 1, 6));
+      expect(ids(adapter.getAllMessages())).toEqual(before.ids);
+      expect(adapter.getIndexGeneration()).toBe(before.generation);
+    });
+  });
+
   it('refuses a scroller with one turn of another chat, and recovers the moment it is gone', () => {
     const chat = nextChat();
     const doc = show(chat, [turn('aa01', chat), turn('aa02', chat, { chatInJslog: 'ffffffffffffffff' })]);

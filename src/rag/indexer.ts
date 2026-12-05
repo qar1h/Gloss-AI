@@ -5,6 +5,7 @@ import { chunkMessage, CHUNKER_VERSION } from './chunker';
 import { hashText } from './hash';
 import { positionFromId } from './positionId';
 import { ensureIndexGeneration, onIndexWiped } from './generation';
+import { onIndexPassRequested } from './indexRequests';
 import { embedTexts, EMBEDDING_VERSION } from './embedder';
 import { buildEmbedInputForChunk, buildSearchQueryText } from './query';
 import { searchChunks } from './search';
@@ -481,6 +482,7 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
 }
 
 export function initIndexer(): () => void {
+  onIndexPassRequested(scheduleIndexPass);
   let observedFeed: HTMLElement | null = null;
   const feedObserver = new MutationObserver(() => scheduleIndexPass());
 

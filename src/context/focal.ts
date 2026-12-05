@@ -22,8 +22,12 @@ export function finalizeFocal(raw: RawFocal, recentCount: number): FocalInput {
 
   const recent: PromptMessage[] = [];
   const demotedRecent: { id: string; estTokens: number }[] = [];
+  let questionTookSlot = false;
   for (const message of nearest) {
-    if (message.id === raw.question?.id) continue;
+    if (message.id === raw.question?.id) {
+      questionTookSlot = true; // it counts as one of the nearby messages (said in the report)
+      continue;
+    }
     const estTokens = estimateTokens(message.text);
     if (estTokens > RECENT_ALWAYS_MAX_TOKENS) demotedRecent.push({ id: message.id, estTokens });
     else recent.push(message);
@@ -44,5 +48,6 @@ export function finalizeFocal(raw: RawFocal, recentCount: number): FocalInput {
     demotedRecent,
     recentShortfall,
     orderStatus: raw.orderStatus ?? ORDER_OK,
+    nearby: { asked: count, questionTookSlot },
   };
 }

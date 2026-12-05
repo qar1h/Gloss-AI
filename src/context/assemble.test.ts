@@ -272,6 +272,18 @@ describe('demoted recent messages and empty questions', () => {
     expect(r.report.warnings.join(' ')).toContain('wanted 2, found 0');
   });
 
+  it('passes on which nearby messages were sent and whether the question used a slot', () => {
+    const r = retrieve([], OPTS, makeFocal({ nearby: { asked: 2, questionTookSlot: true } }));
+    expect(r.report.nearby).toEqual({ asked: 2, questionTookSlot: true });
+    expect(r.report.questionId).toBe('11');
+    expect(r.report.recentIds).toEqual(['10']);
+  });
+
+  it('adds the index warnings it is given (gather.ts: the index behind the page)', () => {
+    const r = retrieve([], OPTS, makeFocal(), { indexWarnings: ['the index is behind the page'] });
+    expect(r.report.warnings).toContain('the index is behind the page');
+  });
+
   it('does not claim a gap: the start of the chat looks the same on some sites', () => {
     const r = retrieve([], OPTS, makeFocal({ recentShortfall: { wanted: 2, found: 1 } }));
     const text = r.report.warnings.join(' ');
@@ -282,6 +294,16 @@ describe('demoted recent messages and empty questions', () => {
   it('warns when the question message has no readable text', () => {
     const r = retrieve([], OPTS, makeFocal({ question: { id: '11', role: 'user', text: '' } }));
     expect(r.report.warnings.join(' ')).toContain('(message 11) has no readable text');
+  });
+});
+
+describe('excerpt blocks (live check: "8 of max 8" but 7 <excerpt> blocks in the prompt)', () => {
+  it('counts both the chunks included and the <excerpt> blocks they become', () => {
+    const chunks = [makeChunk('3', 0, 'first part'), makeChunk('3', 1, 'second part'), makeChunk('5', 0, 'elsewhere')];
+    const r = retrieve(chunks.map((c, i) => cand(c, i + 1)), OPTS, makeFocal());
+    expect(r.report.excerptCount).toBe(3);
+    expect(r.report.excerptBlockCount).toBe(2);
+    expect(r.prompt.match(/<excerpt /g)?.length).toBe(2);
   });
 });
 

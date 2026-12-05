@@ -19,6 +19,7 @@ function makeReport(overrides: Partial<PromptReport> = {}): PromptReport {
     totalEstTokens: 4200,
     fixedEstTokens: 1500,
     excerptCount: 3,
+    excerptBlockCount: 3,
     includedChunkIds: ['a', 'b', 'c'],
     candidates: [
       {
@@ -52,6 +53,21 @@ function makeReport(overrides: Partial<PromptReport> = {}): PromptReport {
 }
 
 describe('summaryLines', () => {
+  it('says when adjacent chunks were merged, so the count matches the <excerpt> blocks sent', () => {
+    const lines = summaryLines(makeReport({ excerptCount: 8, excerptBlockCount: 7, maxChunks: 8 })).join('\n');
+    expect(lines).toContain('excerpts 8 of max 8 (sent as 7 <excerpt> blocks: chunks next to each other in one message are merged)');
+    expect(summaryLines(makeReport({ excerptCount: 3, excerptBlockCount: 3 })).join('\n')).not.toContain('sent as');
+  });
+
+  it('says when the question used one of the nearby-message slots', () => {
+    const lines = summaryLines(
+      makeReport({ nearby: { asked: 2, questionTookSlot: true }, questionId: '10018', recentIds: ['10017'] }),
+    ).join('\n');
+    expect(lines).toContain(
+      'nearby messages: 2 asked for; the question (10018) is one of them and has its own section, so 1 sent as recent (10017)',
+    );
+  });
+
   it('states the mode and why, the size against the budget, and the exclusions', () => {
     const lines = summaryLines(makeReport()).join('\n');
     expect(lines).toContain('retrieval');
@@ -183,7 +199,7 @@ describe('describeCoveragePopup', () => {
   });
 
   it('does not flag a complete index', () => {
-    expect(describeCoveragePopup(makeReport({ excerptCount: 1 }), { indexedMessages: 20, totalMessages: 20 })).toBe(
+    expect(describeCoveragePopup(makeReport({ excerptCount: 1, excerptBlockCount: 1 }), { indexedMessages: 20, totalMessages: 20 })).toBe(
       '1 excerpt from elsewhere in the chat · 20 of ~20 messages indexed',
     );
   });
@@ -200,6 +216,12 @@ describe('describeCoveragePopup', () => {
     for (const state of ['found', 'none', 'not-applicable'] as const) {
       expect(describeCoveragePopup(makeReport({ questionState: state }), coverage)).not.toContain('question');
     }
+  });
+
+  it('counts the <excerpt> blocks the model sees, not the chunks', () => {
+    expect(describeCoveragePopup(makeReport({ excerptCount: 2, excerptBlockCount: 1 }), { indexedMessages: 20, totalMessages: null })).toBe(
+      '1 excerpt from elsewhere in the chat · 20 messages indexed',
+    );
   });
 
   it('says how many nearby messages were found, without claiming the rest exist', () => {

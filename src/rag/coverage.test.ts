@@ -13,7 +13,7 @@ vi.mock('./store', () => ({
   getAllMessageRecords: async () => site.positions.map((position) => ({ position })),
 }));
 
-import { getCoverage } from './coverage';
+import { coverageOf, getCoverage } from './coverage';
 
 describe('getCoverage', () => {
   it('a site that does not know its length (the Gemini app) gives no total, whatever its last position', async () => {
@@ -24,5 +24,9 @@ describe('getCoverage', () => {
   it('a site that knows its length (claude.ai) gives it', async () => {
     Object.assign(site, { chatLength: 8, lastPosition: 7, positions: [0, 1, 2, 2] });
     expect(await getCoverage('c')).toEqual({ indexedMessages: 3, totalMessages: 8 });
+  });
+
+  it('coverageOf counts distinct positions of records already read', () => {
+    expect(coverageOf([{ position: 4 }, { position: 4 }, { position: 5 }], null)).toEqual({ indexedMessages: 2, totalMessages: null });
   });
 });

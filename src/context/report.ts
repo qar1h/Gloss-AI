@@ -33,6 +33,10 @@ export function summaryLines(report: PromptReport): string[] {
       report.mode === 'full'
         ? `excerpts ${report.excerptCount} (full-chat mode sends all of them; the max of ${report.maxChunks} applies to retrieval only)`
         : `excerpts ${report.excerptCount} of max ${report.maxChunks}`
+    }${
+      report.excerptBlockCount !== report.excerptCount
+        ? ` (sent as ${report.excerptBlockCount} <excerpt> block${report.excerptBlockCount === 1 ? '' : 's'}: chunks next to each other in one message are merged)`
+        : ''
     }${report.thread ? `; the thread is on top of this budget (it has its own: ${report.thread.budgetTokens})` : ''}`,
     levelLine(report),
     ...threadLines(report),
@@ -40,6 +44,13 @@ export function summaryLines(report: PromptReport): string[] {
   if (report.excludedMessageIds.length > 0) {
     lines.push(
       `excluded before ranking (already sent in full): ${report.excludedChunkCount} chunks from messages ${report.excludedMessageIds.join(', ')}`,
+    );
+  }
+  if (report.nearby?.questionTookSlot && report.questionId) {
+    // Live check: "why was only one recent message sent?" The question is one of the nearby messages.
+    const recent = report.recentIds ?? [];
+    lines.push(
+      `nearby messages: ${report.nearby.asked} asked for; the question (${report.questionId}) is one of them and has its own section, so ${recent.length} sent as recent${recent.length > 0 ? ` (${recent.join(', ')})` : ''}`,
     );
   }
   if (report.demotedRecent.length > 0) {
@@ -85,8 +96,10 @@ export function describeCoveragePopup(report: PromptReport, coverage: Coverage):
   } else if (report.excerptCount === 0) {
     parts.push('no extra excerpts');
   } else {
-    const noun = report.excerptCount === 1 ? 'excerpt' : 'excerpts';
-    parts.push(`${report.excerptCount} ${noun} from elsewhere in the chat${report.retrievalNote ? ' (limited search)' : ''}`);
+    // The <excerpt> blocks the model sees (adjacent chunks of one message are merged into one).
+    const blocks = report.excerptBlockCount;
+    const noun = blocks === 1 ? 'excerpt' : 'excerpts';
+    parts.push(`${blocks} ${noun} from elsewhere in the chat${report.retrievalNote ? ' (limited search)' : ''}`);
   }
 
   // Two different reasons a question can be missing, worded differently on purpose.

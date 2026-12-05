@@ -71,6 +71,13 @@ export interface FocalInput {
   /** Set only when the page has a gap and fewer nearby messages were found than asked for. */
   recentShortfall: { wanted: number; found: number } | null;
   orderStatus: OrderStatus;
+  /** How many nearby messages were asked for, and whether the question was one of them (it then has its own section). */
+  nearby?: NearbyInfo;
+}
+
+export interface NearbyInfo {
+  asked: number;
+  questionTookSlot: boolean;
 }
 
 /** One entry of the fused retrieval ranking. */
@@ -121,7 +128,10 @@ export interface PromptReport {
   totalEstTokens: number;
   /** Instructions + always-include sections, before any excerpt. */
   fixedEstTokens: number;
+  /** Chunks included as excerpts. */
   excerptCount: number;
+  /** `<excerpt>` blocks in the prompt: chunks next to each other in one message are merged into one. */
+  excerptBlockCount: number;
   includedChunkIds: string[];
   candidates: CandidateRow[];
   sections: SectionSize[];
@@ -136,6 +146,10 @@ export interface PromptReport {
   demotedRecent: { id: string; estTokens: number }[];
   questionState: QuestionState;
   recentShortfall: { wanted: number; found: number } | null;
+  nearby?: NearbyInfo;
+  /** The question's message id, if one was sent; the recent messages sent whole. */
+  questionId?: string | null;
+  recentIds?: string[];
   /** A site-supplied caveat (see OrderStatus: message order, or content only partly on the page), shown first in the popup. */
   orderNote: string | null;
   /** Which "Simpler" level this prompt is for; 0 = the original instruction (see levels.ts). */

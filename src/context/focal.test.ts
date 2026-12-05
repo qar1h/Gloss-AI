@@ -44,6 +44,12 @@ describe('finalizeFocal', () => {
     expect(finalizeFocal(raw, 2).question?.id).toBe('11');
   });
 
+  it('records that the question took one of the nearby slots (live check: "why only one recent message?")', () => {
+    expect(finalizeFocal(raw, 2).nearby).toEqual({ asked: 2, questionTookSlot: true });
+    const userRaw: RawFocal = { ...raw, source: msg('12', 'user'), question: null };
+    expect(finalizeFocal(userRaw, 2).nearby).toEqual({ asked: 2, questionTookSlot: false });
+  });
+
   it('count 0 means no recent messages (and must not mean "all of them")', () => {
     const focal = finalizeFocal(raw, 0);
     expect(focal.recent).toEqual([]);

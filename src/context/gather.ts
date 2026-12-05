@@ -7,8 +7,10 @@ import { embedTexts } from '@/rag/embedder';
 import { RRF_DEPTH } from '@/rag/fusion';
 import { excludeMessages, hybridSearch } from '@/rag/hybrid';
 import { buildSearchQueryText } from '@/rag/query';
-import { getAllChunks } from '@/rag/store';
-import { getCoverage } from '@/rag/coverage';
+import { getIndexSnapshot } from '@/rag/store';
+import { coverageOf } from '@/rag/coverage';
+import { requestIndexPass } from '@/rag/indexRequests';
+import type { MessageRecord } from '@/rag/types';
 import { ensureIndexGeneration } from '@/rag/generation';
 import { generationIsCurrent } from '@/rag/generationGate';
 import { getAdapter } from '@/sites';
@@ -87,6 +89,10 @@ export async function prepareExplainPrompt(
 
   let retrievalNote: string | undefined;
   let allChunks: Chunk[] = [];
+  // The footer is counted from the SAME read as the chunks that are searched (live check B8: read
+  // at the end of the click instead, after a rebuild had caught up, it claimed more than was searched).
+  let records: Pick<MessageRecord, 'messageId' | 'position'>[] = [];
+  let indexRead = false;
   if (retrievalDisabled) {
     retrievalNote = focal.orderStatus.note ?? 'message order is not trusted here, so the chat index was not searched';
   } else if (conversationId) {
@@ -97,10 +103,14 @@ export async function prepareExplainPrompt(
       } else {
         // Rows written under another numbering are wiped first (see rag/generationGate.ts).
         await ensureIndexGeneration(conversationId, focal.orderStatus.indexGeneration);
-        allChunks = await getAllChunks(conversationId);
+        const snapshot = await getIndexSnapshot(conversationId);
+        allChunks = snapshot.chunks;
+        records = snapshot.records;
+        indexRead = true;
         if (!numberingIsCurrent()) {
           numberingChanged = true;
           allChunks = [];
+          records = [];
         }
       }
     } catch (error) {
@@ -108,6 +118,31 @@ export async function prepareExplainPrompt(
     }
   } else {
     retrievalNote = 'no conversation id on this page';
+  }
+
+  // The index against the page: a message on the page (finished, not sent in full) with no record
+  // can't be found by search. Normal for a second after a message lands; after another tab or a wipe
+  // emptied the index, it is the whole chat. Never silent: a WARNING, a popup note, and an index pass
+  // so the tab catches up without waiting for the page to change.
+  const indexWarnings: string[] = [];
+  let behindNote: string | null = null;
+  if (indexRead && !numberingChanged) {
+    const adapter = getAdapter();
+    const indexed = new Set(records.map((r) => r.messageId));
+    const onPage = (adapter?.getAllMessages() ?? []).filter((m) => !adapter!.isStreaming(m.element) && !excluded.has(m.id));
+    const missing = onPage.filter((m) => !indexed.has(m.id)).map((m) => m.id);
+    // Reading the page places its turns (ChatGPT, the Gemini app), which can renumber the chat; ids
+    // from a new numbering can't be compared with the records read under the old one.
+    if (!numberingIsCurrent()) {
+      numberingChanged = true;
+    } else if (missing.length > 0) {
+      const shown = missing.length > 12 ? `${missing.slice(0, 12).join(', ')}, …` : missing.join(', ');
+      indexWarnings.push(
+        `the index is behind the page: ${missing.length} of ${onPage.length} messages on the page are not indexed yet (${shown}), so search could not find them; an index pass was requested`,
+      );
+      behindNote = `the chat index is still catching up (${missing.length} message${missing.length === 1 ? ' on the page is' : 's on the page are'} not searchable yet)`;
+      requestIndexPass();
+    }
   }
 
   let others = excludeMessages(allChunks, excluded).sort((a, b) => a.order - b.order);
@@ -134,6 +169,12 @@ export async function prepareExplainPrompt(
         embeddingRank: f.embeddingRank,
         bm25Rank: f.bm25Rank,
       }));
+      if (queryVector && ranking.embeddedCount < ranking.chunkCount) {
+        const unembedded = ranking.chunkCount - ranking.embeddedCount;
+        indexWarnings.push(
+          `${unembedded} of ${ranking.chunkCount} searchable chunks have no embedding yet, so they could only be found by keyword`,
+        );
+      }
       if (!numberingIsCurrent()) numberingChanged = true; // the query embedding can take seconds
     } catch (error) {
       retrievalNote = `retrieval failed (${describeError(error)})`;
@@ -141,6 +182,12 @@ export async function prepareExplainPrompt(
   }
 
   let reported = focal;
+  if (behindNote && !numberingChanged) {
+    reported = {
+      ...focal,
+      orderStatus: { ...focal.orderStatus, note: [focal.orderStatus.note, behindNote].filter(Boolean).join('; ') },
+    };
+  }
   if (numberingChanged) {
     // Nothing from the index is used; the always-include part (read in one go at click time, so
     // consistent with itself) is still sent. The user is told, in the popup.
@@ -167,13 +214,11 @@ export async function prepareExplainPrompt(
       retrievalNote,
       excludedMessageIds: [...excluded],
       excludedChunkCount,
+      indexWarnings: numberingChanged ? [] : indexWarnings,
     },
     opts,
   );
 
-  const coverage: Coverage = conversationId
-    ? await getCoverage(conversationId).catch(() => ({ indexedMessages: 0, totalMessages: null }))
-    : { indexedMessages: 0, totalMessages: null };
-
+  const coverage: Coverage = coverageOf(records, getAdapter()?.getChatLength() ?? null);
   return { assembled, coverage };
 }

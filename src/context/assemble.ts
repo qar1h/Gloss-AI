@@ -136,6 +136,8 @@ export interface AssemblyInput {
   retrievalNote?: string;
   excludedMessageIds: string[];
   excludedChunkCount: number;
+  /** Where the index and the page or the search disagree (gather.ts); each becomes a WARNING. */
+  indexWarnings?: string[];
 }
 
 function rowFor(
@@ -221,7 +223,8 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
   }
 
   included.sort((a, b) => a.order - b.order);
-  const sections = buildSections(focal, groupExcerpts(included));
+  const groups = groupExcerpts(included);
+  const sections = buildSections(focal, groups);
   const prompt = joinSections(sections);
   const totalEstTokens = estimateTokens(prompt);
 
@@ -244,6 +247,7 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
     );
   }
   if (focal.orderStatus.note) warnings.push(`page note: ${focal.orderStatus.note}`);
+  warnings.push(...(input.indexWarnings ?? []));
   if (focal.recentShortfall) {
     warnings.push(
       // Not "a gap": on the Gemini app and ChatGPT the start of the chat looks the same as older
@@ -261,6 +265,7 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
     totalEstTokens,
     fixedEstTokens: fixedTokens,
     excerptCount: included.length,
+    excerptBlockCount: groups.length,
     includedChunkIds: included.map((c) => c.id),
     candidates: rows,
     sections: sections.map((s) => ({ name: s.name, estTokens: estimateTokens(s.text) })),
@@ -272,6 +277,9 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
     demotedRecent: focal.demotedRecent,
     questionState,
     recentShortfall: focal.recentShortfall,
+    ...(focal.nearby ? { nearby: focal.nearby } : {}),
+    questionId: focal.question?.id ?? null,
+    recentIds: focal.recent.map((m) => m.id),
     orderNote: focal.orderStatus.note,
     simplicityLevel: 0,
     levelExtraTokens: 0,

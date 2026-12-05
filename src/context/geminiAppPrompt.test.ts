@@ -31,6 +31,10 @@ vi.mock('@/rag/store', () => {
     getMessageRecordsByPrefix: async (prefix: string) =>
       [...db.records.values()].filter((v) => (v as { conversationId: string }).conversationId.startsWith(prefix)),
     getAllChunks: async (id: string) => byConversation(db.chunks, id),
+    getIndexSnapshot: async (id: string) => ({
+      records: byConversation(db.records, id),
+      chunks: byConversation<{ conversationId: string; order: number }>(db.chunks, id).sort((a, b) => a.order - b.order),
+    }),
     getAllEmbeddings: async (id: string) => byConversation(db.embeddings, id),
     putEmbedding: async (e: { chunkId: string }) => void db.embeddings.set(e.chunkId, e),
     deleteEmbedding: async (id: string) => void db.embeddings.delete(id),
