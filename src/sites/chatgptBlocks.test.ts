@@ -307,3 +307,61 @@ describe('blockElementText', () => {
     expect(blockElementText(root.querySelector('#l')!)).toBe('own'); // not the nested item's text
   });
 });
+
+// Web citations (seen live 2026-12-05, chat with one source pill): the source-link pill's text
+// ("TVS Motor Company+1") leaked into the prompt as part of the sentence. The DOM below copies the
+// live probe's path from the pill's text node up to the list item, tags and attribute names exactly
+// (values only where the probe gave them). The captured fixture test is added when it arrives.
+describe('web citation pills', () => {
+  const pill = (label: string) =>
+    `<span data-d-component="popover-trigger" role="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">` +
+    `<span data-d-component="box"><div data-pill="" data-d-component="badge" data-variant="soft" data-d-hoverable="">` +
+    `<span><span data-d-component="text">${label}</span></span></div></span></span>`;
+  const answer = (inner: string) =>
+    frag(
+      `<div data-dil-source-message-id="m" data-markdown-copy="contents"><div><div data-theme="light">` +
+        `<div data-dil-response="" data-dil-message-id="m"><ul data-d-component="list"><li data-d-component="list-item">` +
+        `<div><div data-d-component="label"><p data-d-component="text"><span data-d-component="text">${inner}</span></p></div></div>` +
+        `</li></ul></div></div></div></div>`,
+    );
+
+  it('drops the pill and keeps the sentence around it', () => {
+    const root = answer(`The meter starts counting from 0 km when this warning appears. ${pill('Example Source+1')}`);
+    const text = joined(assistantBlocks(root));
+    expect(text).toBe('The meter starts counting from 0 km when this warning appears.');
+  });
+
+  it('keeps the words on both sides when the pill sits mid-sentence', () => {
+    const root = answer(`Water boils at about 93 °C ${pill('Example Source')} at that altitude.`);
+    expect(joined(assistantBlocks(root))).toBe('Water boils at about 93 °C at that altitude.');
+  });
+
+  it('drops it from the paragraph around a highlight too', () => {
+    const root = answer(`Before the pill. ${pill('Example Source+1')}`);
+    expect(blockElementText(root.querySelector('p')!)).toBe('Before the pill.');
+  });
+
+  // The rule needs BOTH: the popover trigger (a control) and a pill inside it. A pill alone is answer
+  // content in the old conversation fixture ("Step 1 … Digit = 1" cards).
+  it('keeps a pill that is not inside a popover trigger (answer content)', () => {
+    const root = frag(
+      `<p data-d-component="text"><span data-d-component="text">Digit = <span data-pill="" data-d-component="badge">1</span></span></p>`,
+    );
+    expect(joined(assistantBlocks(root))).toBe('Digit = 1');
+  });
+
+  it('keeps a popover trigger with no pill (a hover card on a word of the sentence; not seen live)', () => {
+    const root = frag(
+      `<p data-d-component="text">The <span data-d-component="popover-trigger" role="button">Andes</span> are high.</p>`,
+    );
+    expect(joined(assistantBlocks(root))).toBe('The Andes are high.');
+  });
+
+  it('still reads the old fixture\'s pill badges, which are answer content', () => {
+    const doc = fixtureDoc('chatgpt-conversation.html');
+    const all = Array.from(doc.querySelectorAll('[data-dil-message-id]')).map((r) => joined(assistantBlocks(r))).join('\n');
+    const pills = Array.from(doc.querySelectorAll('[data-pill]'));
+    expect(pills).toHaveLength(3);
+    for (const p of pills) expect(all).toContain(p.textContent!.replace(/\s+/g, ' ').trim());
+  });
+});

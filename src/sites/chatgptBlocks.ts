@@ -7,6 +7,7 @@
 //  - Code is `[data-code-block]`, in four shapes: CodeMirror lines (.cm-line), <pre>, a bare
 //    <code> in [data-code-block-source], and a header (`[data-markdown-copy="exclude"]`: language
 //    label, Run, Copy) that must never reach the text.
+//  - A web citation is a pill inside a popover trigger, mid-sentence; it is dropped (see POPOVER_TRIGGER).
 //  - KaTeX puts every formula in the DOM three times (MathML text, a TeX annotation, a visual
 //    copy). Plain textContent would triple every formula, so a formula is read once, as TeX.
 //  - A table's cells are <p>s; read one by one they lose their rows. Each row becomes one block.
@@ -30,6 +31,17 @@ const STRUCTURAL = `p, h1, h2, h3, h4, h5, h6, ul, ol, table, pre, blockquote, $
 const NESTED = `ul, ol, table, pre, ${CODE_BLOCK}`;
 const BLOCK_ANCESTORS = `${CODE_BLOCK}, pre, p, li, h1, h2, h3, h4, h5, h6, blockquote`;
 const BLOCKISH = 'p, div, section, article, li, ul, ol, table, thead, tbody, tr, td, th, h1, h2, h3, h4, h5, h6, blockquote, pre, br';
+// A web citation: a source-link pill ("Example Source+1") inside a popover trigger, in the middle of
+// a sentence. Seen live 2026-12-05 (probe path: text < span < div[data-pill][data-d-component=badge]
+// < span[data-d-component=box] < span[data-d-component=popover-trigger][role=button]); ChatGPT does
+// NOT mark it [data-markdown-copy="exclude"]. It is a control, not answer text, so the whole trigger
+// goes. Both parts are required: a pill alone is answer content in chatgpt-conversation.html ("Step
+// 1 … Digit = 1" cards), and a popover trigger alone could be a hover card on a word of the sentence.
+const POPOVER_TRIGGER = '[data-d-component="popover-trigger"]';
+const PILL = '[data-pill]';
+function isCitation(el: Element): boolean {
+  return el.matches(POPOVER_TRIGGER) && el.querySelector(PILL) !== null;
+}
 const INLINE_TAGS = /^(span|a|strong|b|em|i|u|s|code|sub|sup|mark|small|abbr|kbd|del|ins|time|label|font)$/i;
 
 // A code block is a CodeMirror editor, and CodeMirror only renders the lines near the viewport. The
@@ -98,6 +110,9 @@ function textOf(el: Element, removeSelector = ''): string {
     block.parentNode?.insertBefore(doc.createTextNode(' '), block.nextSibling);
   }
   clone.querySelectorAll(EXCLUDE).forEach((n) => n.remove());
+  clone.querySelectorAll(POPOVER_TRIGGER).forEach((n) => {
+    if (isCitation(n)) n.remove();
+  });
   if (removeSelector) clone.querySelectorAll(removeSelector).forEach((n) => n.remove());
   clone.querySelectorAll('.katex').forEach((k) => k.replaceWith(doc.createTextNode(` $${formulaOf(k)}$ `)));
 
@@ -218,7 +233,7 @@ function visitList(list: Element, out: Block[]): void {
 function visitNested(el: Element, out: Block[]): void {
   for (const child of Array.from(el.children)) {
     const tag = child.tagName.toLowerCase();
-    if (child.matches(EXCLUDE)) continue;
+    if (child.matches(EXCLUDE) || isCitation(child)) continue;
     if (tag === 'ul' || tag === 'ol') visitList(child, out);
     else if (child.matches(CODE_BLOCK)) pushCode(child, out);
     else if (tag === 'table') visitTable(child, out);
@@ -258,7 +273,7 @@ function visitChildren(el: Element, out: Block[]): void {
       run += node.textContent ?? '';
     } else if (node.nodeType === 1) {
       const child = node as Element;
-      if (child.matches(EXCLUDE)) continue;
+      if (child.matches(EXCLUDE) || isCitation(child)) continue;
       if (isInline(child)) {
         run += ` ${textOf(child)} `;
       } else {
@@ -271,7 +286,7 @@ function visitChildren(el: Element, out: Block[]): void {
 }
 
 function visit(el: Element, out: Block[]): void {
-  if (el.matches(EXCLUDE)) return;
+  if (el.matches(EXCLUDE) || isCitation(el)) return;
   const tag = el.tagName.toLowerCase();
 
   if (el.matches(CODE_BLOCK)) return pushCode(el, out);
