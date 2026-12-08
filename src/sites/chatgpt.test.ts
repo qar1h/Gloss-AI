@@ -578,3 +578,68 @@ describe('chatgptAdapter: ids always satisfy the position contract', () => {
     expect(hit!.id).toMatch(/^\d{1,9}$/);
   });
 });
+
+// Captured 2026-12-08 from a throwaway chat ("What's the boiling point of water at 2000 m altitude?
+// Cite a source."), the layout ChatGPT served after its December change: the answer sits inside
+// [data-chatgpt-assistant-response] > [data-response-body]. One web citation pill (a popover trigger
+// holding a [data-pill]) and one plain link, which is ALSO a popover trigger, without a pill.
+describe('chatgptAdapter on the citations fixture (2026-12 layout)', () => {
+  const html = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-citations.html'), 'utf8');
+  const chat = '6b144b75-c254-83ec-b650-d8e87847e6da'; // the id the fixture itself carries
+  const ANSWER = '[data-markdown-text-style="assistant-message"]';
+
+  function read() {
+    const doc = loadDom(html, `/c/${chat}`);
+    const messages = adapter.getAllMessages();
+    return { doc, messages, question: messages[0]!, answer: messages[1]! };
+  }
+
+  it('finds one question and one answer, through the existing anchors, inside the new wrappers', () => {
+    const { messages, answer } = read();
+    expect(ids(messages)).toEqual(['10000', '10001']);
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(answer.element.matches(ANSWER)).toBe(true);
+    expect(answer.element.closest('[data-response-body]')).not.toBeNull();
+    expect(answer.element.closest('[data-chatgpt-assistant-response]')).not.toBeNull();
+  });
+
+  it('reads the question without the "You said:" label', () => {
+    const { question } = read();
+    expect(adapter.getMessageContent(question.element)).toBe("What's the boiling point of water at 2000 m altitude? Cite a source.");
+  });
+
+  it('drops the citation pill and keeps the sentence before it and the plain link', () => {
+    const { answer } = read();
+    for (const text of [adapter.getMessageContent(answer.element), adapter.getMessageText(answer.element)]) {
+      expect(text).toContain("atmospheric pressure is 79.50 kPa and water's boiling temperature is 93.3°C.");
+      expect(text).not.toContain('ceng.tu.edu.iq');
+      expect(text).toContain('You can also refer to this independent source: Boiling point of water by altitude – Reference table');
+      expect(text).not.toMatch(/ChatGPT said|You said/);
+    }
+  });
+
+  it('drops the pill from the paragraph around a highlight in that sentence too', async () => {
+    const { doc } = read();
+    const { blockElementText } = await import('./chatgptBlocks');
+    const pill = doc.querySelector('[data-pill]')!;
+    const paragraph = pill.closest('p')!;
+    const text = blockElementText(paragraph);
+    expect(text.endsWith("water's boiling temperature is 93.3°C.")).toBe(true);
+    expect(text).not.toContain('ceng.tu.edu.iq');
+  });
+
+  // Accounting: the only words of the answer the reader leaves out are the pill's (and ChatGPT's own
+  // copy-exclusions). New chrome in this layout would show up here as a missing word, or as an extra one.
+  it('leaves out exactly the pill text, nothing else', () => {
+    const { answer } = read();
+    const words = (s: string) => s.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0);
+    const clone = answer.element.cloneNode(true) as Element;
+    clone.querySelectorAll('[data-markdown-copy="exclude"], svg, button').forEach((n) => n.remove());
+    // The capture has no whitespace between blocks ("level.Why"): a space at every element boundary.
+    clone.querySelectorAll('*').forEach((n) => n.after(' '));
+    const kept = new Set(words(adapter.getMessageContent(answer.element)));
+    const missing = words(clone.textContent ?? '').filter((w) => !kept.has(w));
+    expect(missing).toEqual(words(answer.element.querySelector('[data-pill]')!.textContent ?? ''));
+    expect(missing.length).toBeGreaterThan(0);
+  });
+});

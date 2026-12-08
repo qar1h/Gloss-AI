@@ -36,7 +36,8 @@ const BLOCKISH = 'p, div, section, article, li, ul, ol, table, thead, tbody, tr,
 // < span[data-d-component=box] < span[data-d-component=popover-trigger][role=button]); ChatGPT does
 // NOT mark it [data-markdown-copy="exclude"]. It is a control, not answer text, so the whole trigger
 // goes. Both parts are required: a pill alone is answer content in chatgpt-conversation.html ("Step
-// 1 … Digit = 1" cards), and a popover trigger alone could be a hover card on a word of the sentence.
+// 1 … Digit = 1" cards), and a popover trigger alone is also an ordinary link that is part of the
+// sentence (chatgpt-citations.html: "…this independent source: <link title>", role=presentation).
 const POPOVER_TRIGGER = '[data-d-component="popover-trigger"]';
 const PILL = '[data-pill]';
 function isCitation(el: Element): boolean {

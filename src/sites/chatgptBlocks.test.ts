@@ -350,7 +350,7 @@ describe('web citation pills', () => {
     expect(joined(assistantBlocks(root))).toBe('Digit = 1');
   });
 
-  it('keeps a popover trigger with no pill (a hover card on a word of the sentence; not seen live)', () => {
+  it('keeps a popover trigger with no pill (a link in the sentence, as in chatgpt-citations.html)', () => {
     const root = frag(
       `<p data-d-component="text">The <span data-d-component="popover-trigger" role="button">Andes</span> are high.</p>`,
     );
