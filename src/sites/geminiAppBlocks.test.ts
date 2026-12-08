@@ -475,3 +475,39 @@ describe('rules, on hand-built DOMs', () => {
     ]);
   });
 });
+
+// Reader-wide rule (2026-12-08): text inside <style>, <script>, <noscript> or <template> is never
+// read, on any site (seen live on ChatGPT: a widget's <style> sent ~900 characters of CSS). The
+// fixtures can't show it (the capture helper strips <style> and <script>), so it is put into a real
+// answer and question here, and the accounting must name it, not call it unread.
+describe('style, script, noscript and template are never read', () => {
+  const JUNK =
+    '<style>.junk-css { color: red }</style><script>junkScript()</script>' +
+    '<noscript>junk noscript</noscript><template><p>junk template</p></template>';
+  const firstTurn = (name: string) => turnsOf(fixtureDoc(name))[0]!;
+
+  it('in an answer: inline in a paragraph and as a block of its own; the accounting names it', async () => {
+    const { paragraphText } = await import('./geminiAppBlocks');
+    const answer = answerOf(firstTurn('gemini-app-table.html'));
+    const p = answer.querySelector('message-content p')!;
+    p.insertAdjacentHTML('afterbegin', `Kept before. ${JUNK} `);
+    p.parentElement!.insertAdjacentHTML('beforeend', JUNK);
+    const text = joined(answerBlocks(answer));
+    expect(text).not.toMatch(/junk/i);
+    expect(text).toContain('Kept before.');
+    expect(paragraphText(p)).not.toMatch(/junk/i);
+    expect(paragraphText(p).startsWith('Kept before. ')).toBe(true);
+    const account = accountAnswer(answer);
+    expect(problems(account)).toEqual([]);
+    const junk = account.filter((a) => /junk/i.test(a.node.textContent ?? ''));
+    expect(junk.length).toBeGreaterThan(0);
+    for (const a of junk) expect(a.mark).toBe('excluded non-text element');
+  });
+
+  it('in a question', () => {
+    const question = questionOf(firstTurn('gemini-app-table.html'));
+    question.querySelector('p.query-text-line')!.insertAdjacentHTML('beforeend', JUNK);
+    expect(joined(userBlocks(question))).not.toMatch(/junk/i);
+    expect(problems(accountUser(question))).toEqual([]);
+  });
+});

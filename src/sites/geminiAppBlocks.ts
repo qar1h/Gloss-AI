@@ -27,6 +27,7 @@
 // Nothing here changes the page.
 
 import type { Block } from '../rag/types';
+import { NON_TEXT_SELECTOR, isNonText, readableText } from './nonText';
 
 /** Why a highlight inside an excluded part gets a popup reason instead of an explanation (geminiApp.ts words it). */
 export type ExclusionReason = 'thinking' | 'card' | 'image' | 'ran-code';
@@ -184,8 +185,23 @@ export const KNOWN_COMPONENTS: ReadonlySet<string> = new Set([
   'table-block', // a table
 ]);
 
+/**
+ * Not a Gemini app exclusion but the reader-wide HTML rule (nonText.ts): <style>, <script>,
+ * <noscript> and <template> never hold readable text. Kept out of EXCLUSIONS because that list is of
+ * site parts seen in fixtures, and the capture helper strips <style> and <script>, so no fixture
+ * can show it. Named all the same, so the accounting reports it instead of calling it unread.
+ */
+export const NON_TEXT_EXCLUSION: Exclusion = {
+  name: 'non-text element',
+  matches: isNonText,
+  why: 'style sheets, scripts, templates and script-off fallbacks: never readable text, on any site',
+  seenIn: [],
+  holdsText: false,
+};
+
 /** The exclusion `el` is, if any. */
 export function exclusionOf(el: Element): Exclusion | null {
+  if (isNonText(el)) return NON_TEXT_EXCLUSION;
   return EXCLUSIONS.find((e) => e.matches(el)) ?? null;
 }
 
@@ -312,7 +328,8 @@ function readTable(table: Element, out: Block[], trace?: Trace): void {
 
 function readCode(pre: Element, out: Block[], trace?: Trace): void {
   markAll(pre, READ, trace);
-  push(out, 'code', normalizeCode(pre.textContent ?? ''));
+  pre.querySelectorAll(NON_TEXT_SELECTOR).forEach((n) => markAll(n, `excluded ${NON_TEXT_EXCLUSION.name}`, trace));
+  push(out, 'code', normalizeCode(readableText(pre)));
 }
 
 function isInline(el: Element): boolean {
@@ -442,7 +459,7 @@ export function paragraphElementFor(node: Node): Element | null {
 /** The text of an element from paragraphElementFor, exactly as the reader puts it in its block. */
 export function paragraphText(el: Element): string {
   const tag = el.tagName.toLowerCase();
-  if (tag === 'pre') return normalizeCode(el.textContent ?? '');
+  if (tag === 'pre') return normalizeCode(readableText(el));
   if (isFormula(el) && el.classList.contains('math-block')) return formulaText(el);
   if (tag === 'tr') {
     const cells = Array.from(el.children).filter((c) => /^(td|th)$/i.test(c.tagName));

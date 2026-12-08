@@ -27,6 +27,7 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
+import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
 import type { Block, BlockType } from '@/rag/types';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: keeps this file loadable under vitest, which has no `@/` alias
 
@@ -107,7 +108,8 @@ function normalizeWhitespace(text: string): string {
 }
 
 function textOf(row: HTMLElement, role: Role): string {
-  return normalizeWhitespace(contentElement(row, role)?.textContent ?? '');
+  const el = contentElement(row, role);
+  return normalizeWhitespace(el ? readableText(el) : '');
 }
 
 /**
@@ -121,7 +123,7 @@ function contentOf(row: HTMLElement, role: Role): string {
   const contentEl = contentElement(row, role);
   if (!contentEl) return '';
   const blocks = getBlocks(contentEl);
-  return blocks.length > 0 ? blocksToText(blocks) : normalizeWhitespace(contentEl.textContent ?? '');
+  return blocks.length > 0 ? blocksToText(blocks) : normalizeWhitespace(readableText(contentEl));
 }
 
 /** Attribute names and component names in a row: its structure, never its text. */
@@ -180,10 +182,11 @@ function blockType(el: Element): BlockType {
 
 function blockText(el: Element, type: BlockType): string {
   if (type === 'code') {
-    return (el.textContent ?? '').replace(/^\n+/, '').replace(/\s+$/, '');
+    return readableText(el).replace(/^\n+/, '').replace(/\s+$/, '');
   }
   const clone = el.cloneNode(true) as Element;
   clone.querySelectorAll('pre').forEach((pre) => pre.remove());
+  stripNonText(clone);
   return normalizeWhitespace(clone.textContent ?? '');
 }
 
@@ -198,6 +201,7 @@ function blockText(el: Element, type: BlockType): string {
 function getBlocks(messageRoot: HTMLElement): Block[] {
   const candidates = Array.from(messageRoot.querySelectorAll<HTMLElement>(BLOCK_SELECTOR));
   const kept = candidates.filter((el) => {
+    if (el.closest(NON_TEXT_SELECTOR)) return false; // e.g. a <p> inside a <template> or <noscript>
     if (el.tagName === 'PRE') return true;
     if (el.closest('pre')) return false;
     const ancestorBlock = el.parentElement?.closest(BLOCK_SELECTOR);

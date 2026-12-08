@@ -365,3 +365,32 @@ describe('web citation pills', () => {
     for (const p of pills) expect(all).toContain(p.textContent!.replace(/\s+/g, ' ').trim());
   });
 });
+
+// Reader-wide rule (2026-12-08), seen live here: a <style> inside the interactive graph widget put
+// ~900 characters of CSS into a prompt. The fixtures can't show it (the capture helper strips
+// <style> and <script>), so the DOMs are hand-built.
+describe('style, script, noscript and template are never read', () => {
+  const JUNK =
+    '<style>.graphable-junk { position: relative }</style><script>junkScript()</script>' +
+    '<noscript>junk noscript</noscript><template><p>junk template</p></template>';
+
+  it('in an answer: inline in a paragraph, as a block of its own, and in a list item', () => {
+    const root = frag(
+      `<p data-d-component="text">Kept before. ${JUNK} Kept after.</p>${JUNK}<ul><li>Item ${JUNK} kept.</li></ul>` +
+        `<div data-d-component="box"><div>Card ${JUNK}</div><div>text</div></div>`,
+    );
+    const text = joined(assistantBlocks(root));
+    expect(text).not.toMatch(/junk/i);
+    expect(text).toContain('Kept before. Kept after.');
+    expect(text).toContain('Item kept.');
+    expect(text).toContain('Card');
+    expect(blockElementText(root.querySelector('p')!)).toBe('Kept before. Kept after.');
+    expect(blockElementText(root.querySelector('li')!)).toBe('Item kept.');
+  });
+
+  it('in a question', () => {
+    const bubble = frag(`<div data-user-message-bubble=""><div class="whitespace-pre-wrap">Asked ${JUNK}here</div></div>`);
+    expect(joined(userBlocks(bubble))).not.toMatch(/junk/i);
+    expect(joined(userBlocks(bubble))).toContain('Asked');
+  });
+});

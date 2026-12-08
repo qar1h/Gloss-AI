@@ -22,6 +22,7 @@
 // Nothing here changes the page: text is read from clones.
 
 import type { Block } from '../rag/types';
+import { isNonText, readableText, stripNonText } from './nonText';
 
 const CODE_BLOCK = '[data-code-block]';
 const EXCLUDE = '[data-markdown-copy="exclude"]';
@@ -92,7 +93,7 @@ function formulaOf(el: Element): string {
   const tex = el.querySelector(TEX)?.textContent;
   if (tex && tex.trim()) return collapse(tex);
   const mathml = el.querySelector('.katex-mathml')?.textContent;
-  return collapse(mathml ?? el.textContent ?? '');
+  return collapse(mathml ?? readableText(el));
 }
 
 /**
@@ -111,6 +112,7 @@ function textOf(el: Element, removeSelector = ''): string {
     block.parentNode?.insertBefore(doc.createTextNode(' '), block.nextSibling);
   }
   clone.querySelectorAll(EXCLUDE).forEach((n) => n.remove());
+  stripNonText(clone);
   clone.querySelectorAll(POPOVER_TRIGGER).forEach((n) => {
     if (isCitation(n)) n.remove();
   });
@@ -143,9 +145,9 @@ function codeOf(block: Element): string {
   const lines = Array.from(block.querySelectorAll('.cm-content .cm-line'));
   if (lines.length > 0) return normalizeCode(lines.map(cmLineText).join('\n'));
   const pre = block.querySelector('pre');
-  if (pre) return normalizeCode(pre.textContent ?? '');
+  if (pre) return normalizeCode(readableText(pre));
   const code = block.querySelector('[data-code-block-source] code, code');
-  return normalizeCode(code?.textContent ?? '');
+  return normalizeCode(code ? readableText(code) : '');
 }
 
 function push(out: Block[], type: Block['type'], text: string): void {
@@ -234,11 +236,11 @@ function visitList(list: Element, out: Block[]): void {
 function visitNested(el: Element, out: Block[]): void {
   for (const child of Array.from(el.children)) {
     const tag = child.tagName.toLowerCase();
-    if (child.matches(EXCLUDE) || isCitation(child)) continue;
+    if (child.matches(EXCLUDE) || isCitation(child) || isNonText(child)) continue;
     if (tag === 'ul' || tag === 'ol') visitList(child, out);
     else if (child.matches(CODE_BLOCK)) pushCode(child, out);
     else if (tag === 'table') visitTable(child, out);
-    else if (tag === 'pre') push(out, 'code', normalizeCode(child.textContent ?? ''));
+    else if (tag === 'pre') push(out, 'code', normalizeCode(readableText(child)));
     else if (child.querySelector(NESTED)) visitNested(child, out);
   }
 }
@@ -274,7 +276,7 @@ function visitChildren(el: Element, out: Block[]): void {
       run += node.textContent ?? '';
     } else if (node.nodeType === 1) {
       const child = node as Element;
-      if (child.matches(EXCLUDE) || isCitation(child)) continue;
+      if (child.matches(EXCLUDE) || isCitation(child) || isNonText(child)) continue;
       if (isInline(child)) {
         run += ` ${textOf(child)} `;
       } else {
@@ -287,7 +289,7 @@ function visitChildren(el: Element, out: Block[]): void {
 }
 
 function visit(el: Element, out: Block[]): void {
-  if (el.matches(EXCLUDE) || isCitation(el)) return;
+  if (el.matches(EXCLUDE) || isCitation(el) || isNonText(el)) return;
   const tag = el.tagName.toLowerCase();
 
   if (el.matches(CODE_BLOCK)) return pushCode(el, out);
@@ -300,7 +302,7 @@ function visit(el: Element, out: Block[]): void {
   }
   if (tag === 'ul' || tag === 'ol') return visitList(el, out);
   if (tag === 'table') return visitTable(el, out);
-  if (tag === 'pre') return push(out, 'code', normalizeCode(el.textContent ?? ''));
+  if (tag === 'pre') return push(out, 'code', normalizeCode(readableText(el)));
 
   // A wrapper (a table component, a "box" card, ...). If anything inside is a block, read it child
   // by child. If it is only text and inline elements, its text is one paragraph.
@@ -327,7 +329,7 @@ export function userBlocks(bubble: Element): Block[] {
   );
   const out: Block[] = [];
   for (const wrap of wraps) {
-    const text = (wrap.textContent ?? '').replace(/\r\n?/g, '\n').trim();
+    const text = readableText(wrap).replace(/\r\n?/g, '\n').trim();
     for (const paragraph of text.split(/\n(?:[ \t]*\n)+/)) push(out, 'paragraph', paragraph.trim());
   }
   return out;
@@ -343,7 +345,7 @@ export function blockElementFor(node: Node): Element | null {
 export function blockElementText(el: Element, anchor?: Node): string {
   // `anchor` (where the selection starts) matters only for a windowed code block, to pick the run of lines around it.
   if (el.matches(CODE_BLOCK)) return isWindowedCode(el) ? windowedRunText(el, anchor) : codeOf(el);
-  if (el.tagName.toLowerCase() === 'pre') return normalizeCode(el.textContent ?? '');
+  if (el.tagName.toLowerCase() === 'pre') return normalizeCode(readableText(el));
   if (el.tagName.toLowerCase() === 'li') return textOf(el, NESTED);
   return textOf(el, NESTED);
 }

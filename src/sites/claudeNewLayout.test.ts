@@ -204,3 +204,40 @@ describe('every row unrecognised: one warning that the layout may have changed',
     expect(warn).not.toHaveBeenCalled();
   });
 });
+
+// Reader-wide rule (2026-12-08): text inside <style>, <script>, <noscript> or <template> is never
+// read, on any site. Seen live on ChatGPT (a widget's <style> put ~900 characters of CSS into a
+// prompt); the fixtures can't show it (the capture helper strips <style> and <script>), so the
+// junk is put into a real 2026-12 answer and question here.
+describe('claude adapter: style, script, noscript and template are never read', () => {
+  const JUNK =
+    '<style>.junk-css { color: red }</style><script>junkScript()</script>' +
+    '<noscript>junk noscript</noscript><template><p>junk template</p></template>';
+
+  it('leaves them out of the answer, its change key, its blocks and the paragraph around a highlight', () => {
+    const doc = loadDom(FIXTURE);
+    const answer = row(doc, 1);
+    const prose = answer.querySelector('[data-cds="Prose"]')!;
+    const p = doc.createElement('p');
+    p.innerHTML = `Kept before. ${JUNK} Kept after.`;
+    prose.appendChild(p);
+    prose.insertAdjacentHTML('beforeend', JUNK);
+    const texts = [adapter.getMessageContent(answer), adapter.getMessageText(answer), adapter.getMessageBlocks(answer).map((b) => b.text).join('\n')];
+    const range = { commonAncestorContainer: p.firstChild!, toString: () => 'Kept before.' } as unknown as Range;
+    texts.push(adapter.getParagraphAround(range));
+    for (const text of texts) {
+      expect(text).not.toMatch(/junk/i);
+      expect(text).toContain('Kept before.');
+      expect(text).toContain('Kept after.');
+    }
+  });
+
+  it('leaves them out of a question', () => {
+    const doc = loadDom(FIXTURE);
+    const question = row(doc, 0);
+    const own = question.querySelector('[data-testid="user-message"]') ?? question;
+    own.insertAdjacentHTML('beforeend', JUNK);
+    expect(adapter.getMessageContent(question)).not.toMatch(/junk/i);
+    expect(adapter.getMessageText(question)).not.toMatch(/junk/i);
+  });
+});
