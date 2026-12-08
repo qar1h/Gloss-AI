@@ -569,6 +569,12 @@ The check is the v8 one: for every candidate anchor, read every answer of every 
   - [ ] B8i a second tab embeds nothing already embedded (re-test item 2b): with tab 1's chat fully embedded, open tab 2 on it; once tab 2 has indexed, `__glossEmbedStats()` in tab 2 says `0 chunk(s) embedded by the model, N reused from the embedding cache` (N = its chunk count), and a reload of tab 2 says the same. Explain in tab 2 right away has no "warming up" note.
   - [ ] B8j a query never waits behind indexing (re-test item 2a): open a long chat never opened before and Explain while it is still embedding. No "query embedding unavailable (timed out after 8 s)". `__glossEmbedStats()`: the `query` row's `wait max (ms)` is about a second or less, while the `index` row shows the backlog.
   - [ ] B2a ChatGPT citation pills (2026-12-05): on the citations fixture's chat, `__glossPrompt()` on a sentence that ends in a source pill: the sentence is there, the pill's text ("Source+1") is not, in the message and in the paragraph. `__glossDumpChunks()` shows no pill text either.
+  - [ ] B2b ChatGPT interactive widget (2026-12-08): on the quadratic chat (the `chatgpt-code-math-table.html` chat), `__glossPrompt()` on "Where:": the message has "…using the quadratic formula:", then `$$x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$$`, then "[an interactive widget is here; its controls and live values were not read]", then "Where:". No "Positive discriminant", no `b^2-4ac=1>0`, no "Give feedback", and the three code blocks are there as code.
+  - [ ] B2c the widget's formula and live part: highlight the quadratic formula in the widget: it explains, and the report's paragraph is that formula. Highlight "Positive discriminant: 2 real roots": the popup says it is part of an interactive widget and isn't read.
+  - [ ] B2d moving the sliders changes nothing: drag a slider, wait 2 s, `__glossDumpChunks()`: the answer's chunks (and their hashes) are unchanged.
+  - [ ] B2e a brand-new ChatGPT chat, no reload (problem 2): start a throwaway chat, ask, and as soon as the answer has finished highlight in it and Explain: it explains (no "try again in a moment"). `__glossLoads()` lists a `local-…` chat for this load. Then ask a follow-up in the same chat WITHOUT reloading, and Explain in the second answer: it explains, or the popup says "Reload the page once to explain it". Report which (it says whether ChatGPT gives later turns the real id).
+  - [ ] B2f the switch race: in that new chat (still not reloaded), click an older chat in the sidebar and Explain in it as soon as it shows: the report's message numbers and text are all the older chat's. `__glossLoads()` shows the new chat's rows and the older chat's under separate ids.
+  - [ ] B2g reload the new chat: it explains as usual, under its real id. After a while, in a later load that explains in another brand-new chat, `__glossLoads()` no longer lists the first one's `local-…` rows.
   - [ ] B8k the IndexedDB upgrade (version 3, the embedding cache): after reloading the extension, reload EVERY open tab of each site. A tab left on the old build blocks the upgrade, and the new tab's console says "IndexedDB upgrade blocked by another open tab".
   - [ ] B8g the changed-message note (review M4), on claude.ai: edit an earlier message of yours and, while the new answer is still being written, Explain in a message below it. The popup says "the chat index is still catching up (1 message on the page is indexed in an older version)", or nothing if the index pass already caught up (it now starts at once). The next Explain after the answer finishes has no note.
 - [ ] B9 the Gemini app's own selection UI (if any) doesn't hide or fight the Explain button.
@@ -976,3 +982,77 @@ ChatGPT's answers now sit inside new wrappers (`[data-chatgpt-assistant-response
   - `chatgpt-message.html`, `chatgpt-code-message.html`, `chatgpt-long-code.html`, `chatgpt-user-message.html`: fragments, used for KaTeX, the code shapes, the `.cm-gap` windowing and user line breaks. The new capture has none of these, so nothing shows them obsolete. **Keep.**
   - **Not verified in the new layout:** code blocks, formulas and tables. A throwaway capture with all three would settle it, and is the only evidence on which an old fixture could be retired.
 - **Verified against the new DOM (live probe, then the fixture):** the turn, question, answer, turn-state, conversation-root and chat-id anchors match, and the question has no "You said:" label. **Not verified:** code blocks, formulas, tables and `[data-markdown-copy="exclude"]` parts in the new layout (the probed chat has none of them that were checked).
+
+### ChatGPT: the interactive widget and brand-new chats (2026-12-08), found in the B2 re-test
+
+B2 and B2a passed live: the citation pill is gone, the sentence and the plain link are kept, and code, formulas and tables read correctly in the new layout. New fixture `fixtures/chatgpt-code-math-table.html` (throwaway chat "Write Quadratic Roots Function"; privacy scan clean: only the SVG/MathML namespaces as links, three ids of the throwaway chat, no style tags). It now also covers code, formulas and tables in the new layout, which the citations section listed as not verified.
+
+**1a, reader-wide: text inside `style`, `script`, `noscript` and `template` is never read, on all three sites** (`src/sites/nonText.ts`, a test per site; committed 72a965c).
+
+**1b, the widget.** Probed in the fixture, not guessed:
+- The container is `[data-client-defined-widget="learning_block"]`, a direct child of the answer's renderer, between "The roots are calculated using the quadratic formula:" and "Where:". Inside: `[data-learning-block][data-conversation-learning-type=QUADRATIC_FORMULA]`.
+- **The anchor is the attribute's VALUE, not the attribute.** In the same answer every code block is wrapped in `[data-client-defined-widget="code_block"]`. A rule on the attribute alone turned all three code blocks into the widget marker; the accounting test caught it.
+- **The quadratic formula is not before the widget: it is the widget's first row.** Dropping the whole widget would have dropped it. So it is read, once, as display math. Not read: the caption lines (`[data-learning-block-caption-line]`: "Positive discriminant: 2 real roots", `b^2-4ac=1>0`, `x_1=1, x_2=2`, which are values for the current slider positions and would re-index the message on every drag), the sliders (`[data-input-selector-group]`, labels a, b, c), the chart (a canvas) and the Share and "Give feedback" buttons.
+- A highlight in the widget's formula is explained, with the formula as its paragraph. A highlight anywhere else in the widget is refused with a reason ("part of an interactive widget … isn't read").
+- Other widget kinds (none seen) are read as ordinary content, as before, rather than dropped unseen. Only one learning type has been captured. Another one whose live parts carry other attributes would have those formulas read: a re-index when they change, never another chat's text.
+- **Tests (`chatgpt.test.ts`, through the real adapter):**
+  - no live widget text;
+  - the code blocks still read;
+  - the order "sentence, formula, marker, Where:", with the formulas outside the widget untouched;
+  - accounting: no word outside the widget is lost;
+  - the formula highlight explains;
+  - the live part is refused.
+- **Mutation-checked:** the live-part filter removed (1 fails); the widget rule removed (3 fail); the refusal removed (1 fails).
+
+**1c, the marker.** Our convention is mixed. ChatGPT puts a constant paragraph where answer content was not read (`PARTIAL_CODE_PLACEHOLDER`); the Gemini app drops page chrome silently and explains a refusal in the popup. A widget is answer content, so it gets a constant marker, `WIDGET_PLACEHOLDER` = "[an interactive widget is here; its controls and live values were not read]". It is general, not "[interactive graph]": the attribute names a kind of widget, not a graph. It is constant, so the message's hash never depends on the widget's state.
+
+**2, a brand-new chat refused Explain until a reload.** The user's probe, then the fixture `fixtures/chatgpt-new-chat.html` (saved before any reload):
+- every id in the conversation tree, the composer and its wrapper is `local-chatgpt:<uuid>`;
+- only the sidebar has the real id;
+- nothing ties the two together until a reload.
+
+So the guard (every marker in the tree must equal the URL's id) refused, and "try again in a moment" could never succeed.
+
+- **The proposed binding rule (temporary to real, gated on the sidebar) was evaluated and not built.** Its conditions:
+  - (a) the temporary id first appeared while the URL had no chat id;
+  - (b) the temporary id is unchanged since;
+  - (c) the URL then changed directly to `/c/<id>`;
+  - (d) a sidebar entry for `<id>` appeared only after (a).
+
+  Cases it cannot rule out:
+  1. **A lazily loaded sidebar.** The history list loads in pages as it is scrolled. An older chat Y scrolled into the list after (a) "appears after (a)", so a click on it during the race satisfies (c) and (d), and the new chat would be filed under Y. If this page load already holds rows for Y, those would then be retrieved for the new chat's highlights.
+  2. **A sidebar that is not rendered.** When it is collapsed, or on a narrow window (where it becomes a drawer, likely unmounted when closed; not probed), (d) cannot be evaluated at all.
+  3. **A sidebar still loading at (a)**, after a fresh page load, so every entry "appears after (a)".
+  4. **Entries that appear for other reasons:** a chat created in another tab or device, a rename or move that re-mounts an entry, a project's section expanding.
+  5. **Chats inside a project, or opened from search,** whose entries may sit in a different list, or none.
+  6. **Timing:** (a) and (d) compare when things were first seen, so they depend on our observer having been running and on the order React mounts things. Neither is under our control.
+
+  The sidebar is not a reliable enough signal for a rule whose failure is one chat's text in another chat's index.
+- **Built instead: the tree names itself.** When no tree on the page is the URL's chat, a tree whose markers are all one and the same `local-chatgpt:<uuid>` is read as the chat `local-<uuid>`, whatever the URL says. Its rows (`local-<uuid>~<load>`) and its numbering are its own. No link to the real id is needed, because ChatGPT's index lasts one page load anyway, and a reload shows the real id.
+- **Why this cannot put one chat's text into another's prompt:**
+  - its rows are filed under its own temporary id, never under the URL's, so the race (a sidebar click to Y while the new chat is still on screen) reads the new chat as itself, and Y's tree as Y once it arrives: two namespaces;
+  - a temporary id is made by the page for one new chat and names no other;
+  - a tree mixing a temporary id with any other is never read (it is what a tree being replaced looks like), and neither are two trees with temporary ids;
+  - a prompt is built from the one chosen tree and the rows filed under that tree's id; the generation string carries that id, so a switch mid-click is caught by the existing `generationIsCurrent` check.
+- **Order of choice:**
+  1. a tree that is the URL's chat;
+  2. else the single tree with no markers, read as the URL's chat (as before);
+  3. else the single self-named tree.
+
+  It works before the URL has an id too.
+- **When it refuses** (a mixed tree, or two temporary trees), the popup says "This is a brand-new chat that ChatGPT hasn't finished setting up on this page. Reload the page once to explain it.", not "try again in a moment".
+- **Clean-up:** no later load ever opens a temporary id again, so the usual purge (earlier loads of the same chat) would never remove its rows. `purgePrefix` (`rag/namespace.ts`) widens the purge scope to every `local-` chat for a load that uses one. Only rows of closed loads are removed (their Web Lock is gone), as before. Rows of a brand-new chat stay until a later load explains in another brand-new chat: unused, only space.
+- **Tests:**
+  - the fixture is read under its temporary id with the real id in the URL, and with no id in the URL;
+  - the race: the URL is another chat, the new chat is never filed under it, and that chat's tree is read as itself once it arrives;
+  - two temporary ids keep separate numberings;
+  - a mixed tree and two temporary trees are refused with the reload sentence;
+  - a temporary id outside every tree names nothing;
+  - after a reload the chat is read under its real id;
+  - purge scope and token (`namespace.test.ts`);
+  - closed loads' brand-new-chat rows are removed, open ones and other chats' are kept (`generation.test.ts`).
+- **Mutation-checked:**
+  - filing the self-named tree under the URL's id (2 fail);
+  - accepting mixed trees (1 fails);
+  - no `local-` purge scope (2 fail).
+- **Unknown, needs B2e:** whether ChatGPT gives later turns of a new chat the real id before a reload. If it does, the tree mixes ids and is refused with the reload sentence, so a follow-up in a new chat would need one reload. That is safe, but worse than wanted. A capture of that state would show whether a narrower rule is possible.

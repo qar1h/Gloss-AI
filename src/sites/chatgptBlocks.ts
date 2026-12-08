@@ -8,6 +8,7 @@
 //    <code> in [data-code-block-source], and a header (`[data-markdown-copy="exclude"]`: language
 //    label, Run, Copy) that must never reach the text.
 //  - A web citation is a pill inside a popover trigger, mid-sentence; it is dropped (see POPOVER_TRIGGER).
+//  - An interactive "learning block" widget is read as its formula plus a constant marker (see WIDGET).
 //  - KaTeX puts every formula in the DOM three times (MathML text, a TeX annotation, a visual
 //    copy). Plain textContent would triple every formula, so a formula is read once, as TeX.
 //  - A table's cells are <p>s; read one by one they lose their rows. Each row becomes one block.
@@ -45,6 +46,50 @@ function isCitation(el: Element): boolean {
   return el.matches(POPOVER_TRIGGER) && el.querySelector(PILL) !== null;
 }
 const INLINE_TAGS = /^(span|a|strong|b|em|i|u|s|code|sub|sup|mark|small|abbr|kbd|del|ins|time|label|font)$/i;
+
+// An interactive widget in an answer (fixtures/chatgpt-code-math-table.html, 2026-12-08: a "learning
+// block", `data-client-defined-widget="learning_block"`, type QUADRATIC_FORMULA, between "…using the
+// quadratic formula:" and "Where:"). Its first row is the formula itself, which IS answer content and
+// is static, so it is read (once, as display math). Everything else is not read:
+//  - caption lines (`[data-learning-block-caption-line]`): "Positive discriminant: 2 real roots",
+//    "b^2-4ac=1>0", "x_1=1, x_2=2", values for the CURRENT slider positions. Read, they would change
+//    the message's text (a new hash, a re-index, a re-embed) on every slider drag, and send Gemini
+//    whatever the sliders were left at as if the answer had said it;
+//  - the sliders (`[data-input-selector-group]`, labels a, b, c), the chart (a canvas) and the buttons
+//    ("Give feedback", Share).
+// In its place goes one constant marker, so the text around it says a widget was there and the hash
+// never depends on its state. Only this one learning type has been captured: one whose live parts
+// carry other attributes would have their formulas read too (a re-index on change, never another
+// chat's text); a new capture is the way to teach it.
+// The anchor is the VALUE, not the attribute: in the same fixture every code block is also wrapped in
+// `[data-client-defined-widget="code_block"]`, and must be read as code. Other kinds (none seen) are
+// read as ordinary content, as before this rule, rather than dropped unseen.
+const WIDGET = '[data-client-defined-widget="learning_block"]';
+const WIDGET_LIVE_PARTS = '[data-learning-block-caption-line], [data-input-selector-group]';
+export const WIDGET_PLACEHOLDER = '[an interactive widget is here; its controls and live values were not read]';
+
+/** The formulas of a widget that are read: its own (not one in a caption line or a control). */
+function widgetFormulas(widget: Element): Element[] {
+  return Array.from(widget.querySelectorAll('.katex')).filter(
+    (k) => !k.parentElement?.closest('.katex') && !k.closest(WIDGET_LIVE_PARTS),
+  );
+}
+
+function pushWidget(widget: Element, out: Block[]): void {
+  for (const k of widgetFormulas(widget)) push(out, 'paragraph', `$$${formulaOf(k)}$$`);
+  push(out, 'paragraph', WIDGET_PLACEHOLDER);
+}
+
+/**
+ * Where a node sits relative to an interactive widget: 'formula' inside one of its read formulas,
+ * 'unread' anywhere else in a widget, null outside every widget.
+ */
+export function widgetPartAt(node: Node): 'formula' | 'unread' | null {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const widget = el?.closest(WIDGET);
+  if (!el || !widget) return null;
+  return widgetFormulas(widget).some((k) => k.contains(el)) ? 'formula' : 'unread';
+}
 
 // A code block is a CodeMirror editor, and CodeMirror only renders the lines near the viewport. The
 // rest of a long block is a `.cm-gap` spacer with an explicit height (seen live: every block stuck
@@ -116,6 +161,8 @@ function textOf(el: Element, removeSelector = ''): string {
   clone.querySelectorAll(POPOVER_TRIGGER).forEach((n) => {
     if (isCitation(n)) n.remove();
   });
+  // A widget inside a block (unseen) is read as blocks of its own by visitNested, like a nested list.
+  clone.querySelectorAll(WIDGET).forEach((n) => n.remove());
   if (removeSelector) clone.querySelectorAll(removeSelector).forEach((n) => n.remove());
   clone.querySelectorAll('.katex').forEach((k) => k.replaceWith(doc.createTextNode(` $${formulaOf(k)}$ `)));
 
@@ -237,11 +284,12 @@ function visitNested(el: Element, out: Block[]): void {
   for (const child of Array.from(el.children)) {
     const tag = child.tagName.toLowerCase();
     if (child.matches(EXCLUDE) || isCitation(child) || isNonText(child)) continue;
-    if (tag === 'ul' || tag === 'ol') visitList(child, out);
+    if (child.matches(WIDGET)) pushWidget(child, out);
+    else if (tag === 'ul' || tag === 'ol') visitList(child, out);
     else if (child.matches(CODE_BLOCK)) pushCode(child, out);
     else if (tag === 'table') visitTable(child, out);
     else if (tag === 'pre') push(out, 'code', normalizeCode(readableText(child)));
-    else if (child.querySelector(NESTED)) visitNested(child, out);
+    else if (child.querySelector(`${NESTED}, ${WIDGET}`)) visitNested(child, out);
   }
 }
 
@@ -293,6 +341,7 @@ function visit(el: Element, out: Block[]): void {
   const tag = el.tagName.toLowerCase();
 
   if (el.matches(CODE_BLOCK)) return pushCode(el, out);
+  if (el.matches(WIDGET)) return pushWidget(el, out);
   if (el.matches(MATH_DISPLAY)) return push(out, 'paragraph', `$$${formulaOf(el)}$$`);
   if (tag === 'p') return push(out, 'paragraph', textOf(el, NESTED));
   if (/^h[1-6]$/.test(tag)) return push(out, 'heading', textOf(el));
@@ -338,6 +387,10 @@ export function userBlocks(bubble: Element): Block[] {
 /** The nearest block element around a node (a selection's anchor), or null. */
 export function blockElementFor(node: Node): Element | null {
   const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const widget = el?.closest(WIDGET);
+  // Inside a widget the only block is one of its read formulas; a block around the widget is not the
+  // highlight's paragraph.
+  if (el && widget) return widgetFormulas(widget).find((k) => k.contains(el)) ?? null;
   return el?.closest(BLOCK_ANCESTORS) ?? null;
 }
 
@@ -345,6 +398,7 @@ export function blockElementFor(node: Node): Element | null {
 export function blockElementText(el: Element, anchor?: Node): string {
   // `anchor` (where the selection starts) matters only for a windowed code block, to pick the run of lines around it.
   if (el.matches(CODE_BLOCK)) return isWindowedCode(el) ? windowedRunText(el, anchor) : codeOf(el);
+  if (el.matches('.katex') && el.closest(WIDGET)) return `$$${formulaOf(el)}$$`; // as pushWidget reads it
   if (el.tagName.toLowerCase() === 'pre') return normalizeCode(readableText(el));
   if (el.tagName.toLowerCase() === 'li') return textOf(el, NESTED);
   return textOf(el, NESTED);

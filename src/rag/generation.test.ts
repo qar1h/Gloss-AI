@@ -173,6 +173,21 @@ describe('ensureIndexGeneration (the real wipe)', () => {
     info.mockRestore();
   });
 
+  // Brand-new ChatGPT chats are filed under their temporary id (sites/chatgpt.ts), which no later load
+  // ever opens again; without this they would stay in IndexedDB forever.
+  it('removes closed loads\' brand-new-chat rows, of any temporary id, and keeps open loads\' ones', async () => {
+    rows.records = [];
+    add('local-aaaa~closed', 2);
+    add('local-bbbb~open', 1);
+    add('realchat~closed', 1); // another chat's: not this purge's business
+    locks.otherTabs = [`${PAGE_LOAD_LOCK_PREFIX}open`];
+    await ensureIndexGeneration('local-cccc~mine', 'g1');
+    expect(left('local-aaaa~closed')).toBe(0);
+    expect(left('local-bbbb~open')).toBe(1);
+    expect(left('realchat~closed')).toBe(1);
+    expect(locks.mine).toContain(`${PAGE_LOAD_LOCK_PREFIX}mine`);
+  });
+
   it('leaves a plain conversation id (claude.ai) alone beyond its own rows', async () => {
     rows.records = [];
     add('plainchat', 1);

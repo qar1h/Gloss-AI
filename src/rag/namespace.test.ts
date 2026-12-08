@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { namespacePrefix, prefixRangeEnd } from './namespace';
+import { loadTokenOf, namespacePrefix, prefixRangeEnd, purgePrefix } from './namespace';
 
 const DEL = String.fromCharCode(0x7f); // the character right after '~' (0x7e)
 
@@ -51,5 +51,24 @@ describe('namespacePrefix', () => {
 
   it('splits on the first separator only', () => {
     expect(namespacePrefix('a~b~c')).toBe('a~');
+  });
+});
+
+describe('purgePrefix and loadTokenOf', () => {
+  it('a real chat purges only its own earlier loads', () => {
+    expect(purgePrefix('abc-123~k9x2')).toBe('abc-123~');
+    expect(loadTokenOf('abc-123~k9x2')).toBe('k9x2');
+  });
+
+  // A brand-new chat's temporary id lives for one page load (a reload shows the real id), so no later
+  // load will ever open it again: its rows are removed with any closed load's new-chat rows.
+  it('a temporary (brand-new) chat purges every closed load\'s temporary chats', () => {
+    expect(purgePrefix('local-f928dd30~k9x2')).toBe('local-');
+    expect(loadTokenOf('local-f928dd30~k9x2')).toBe('k9x2');
+  });
+
+  it('a plain conversation id has neither', () => {
+    expect(purgePrefix('plainchat')).toBeNull();
+    expect(loadTokenOf('plainchat')).toBeNull();
   });
 });

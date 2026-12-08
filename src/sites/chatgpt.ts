@@ -20,8 +20,8 @@ import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMe
 import type { Block } from '../rag/types';
 import type { OrderStatus } from '../context/types';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable under vitest, which has no `@/` alias
-import { NAMESPACE_SEPARATOR } from '../rag/namespace';
-import { assistantBlocks, blockElementFor, blockElementText, hasUnreadCode, userBlocks } from './chatgptBlocks';
+import { LOCAL_CHAT_PREFIX, NAMESPACE_SEPARATOR } from '../rag/namespace';
+import { assistantBlocks, blockElementFor, blockElementText, hasUnreadCode, userBlocks, widgetPartAt } from './chatgptBlocks';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
 const TURN = '[data-turn-key]';
@@ -32,6 +32,11 @@ const ASSISTANT = '[data-markdown-text-style="assistant-message"]';
 const TURN_STATE = '[data-talvt-turn-state]';
 const CONVERSATION_ROOT = '[data-thread-find-target="conversation"]';
 const DOM_CONVERSATION_ID = '[data-chatgpt-selection-conversation-id]';
+// A brand-new chat, until the page is reloaded (fixtures/chatgpt-new-chat.html, 2026-12-08): every id
+// in its tree is `local-chatgpt:<uuid>`, made up by the page, while the URL already shows the real
+// id. Nothing on the page links the two (probed live: the tree, the composer and its wrapper all carry
+// the temporary one; only the sidebar has the real one). See chooseRoot for how it is read.
+const TEMPORARY_ID = /^local-chatgpt:([0-9a-z-]+)$/i;
 
 /** Per page load: positions only mean something within it (see the generation). */
 const LOADED = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -86,32 +91,61 @@ function conversationIdFromUrl(): string | null {
  *   'no'      one of its markers is another chat's, or it mixes chats (a half-finished render);
  *   'unknown' it has no markers (a chat with no answer yet).
  * Nothing here is remembered between calls: it is a pure function of the page as it is now.
+ *
+ * A brand-new chat's tree carries only a temporary id (TEMPORARY_ID) until a reload, so it is never
+ * 'yes'. Such a tree NAMES ITSELF: when no tree is the URL's chat, a tree whose markers are all one
+ * and the same temporary id is read as the chat `local-<uuid>`, whatever the URL says. Why this can't
+ * put one chat's text into another chat's index or prompt:
+ *  - its rows and its numbering are filed under its own temporary id, never under the URL's, so the
+ *    one case the URL is wrong about (a sidebar click to chat Y while the new chat is still on
+ *    screen) reads the new chat as itself, and Y's tree as Y once it arrives: two namespaces;
+ *  - a temporary id is made by the page for one new chat and never names another;
+ *  - a tree that mixes ids (a temporary one and any other) is never read: that is what a tree being
+ *    replaced by another chat's looks like. Two trees with temporary ids are not read either;
+ *  - every prompt is built from the one chosen tree plus the rows filed under that same id.
+ * No link from the temporary id to the real one is guessed (that needed sidebar timing, which
+ * cannot rule out a lazily loaded or hidden sidebar). After a reload the tree carries the real id
+ * and the chat is read under it, as any other; the temporary rows are removed later (rag/namespace.ts,
+ * purgePrefix).
  */
 interface RootChoice {
   root: Element | null;
+  /** The chat the chosen tree belongs to: the URL's, or `local-<uuid>` for a brand-new chat. */
+  chat: string | null;
+  /** True when a tree with a temporary id is on the page but could not be read (mixed, or two). */
+  temporaryRefused: boolean;
   /** The distinct chat ids found on the page, per tree, for the diagnostic log only. */
   seen: string[][];
 }
 
-function chooseRoot(conversationId: string): RootChoice {
+function idsIn(root: Element): string[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(DOM_CONVERSATION_ID))
+    .map((el) => el.dataset.chatgptSelectionConversationId)
+    .filter((id): id is string => !!id);
+}
+
+function chooseRoot(urlChat: string | null): RootChoice {
   const found = Array.from(document.querySelectorAll(CONVERSATION_ROOT));
   const candidates: Element[] = found.length > 0 ? found : document.body ? [document.body] : [];
-  const verdict = (root: Element): 'yes' | 'no' | 'unknown' => {
-    const ids = Array.from(root.querySelectorAll<HTMLElement>(DOM_CONVERSATION_ID))
-      .map((el) => el.dataset.chatgptSelectionConversationId)
-      .filter((id): id is string => !!id);
-    if (ids.length === 0) return 'unknown';
-    return ids.every((id) => id === conversationId) ? 'yes' : 'no';
-  };
-  const verdicts = candidates.map((root) => ({ root, verdict: verdict(root) }));
-  const seen = candidates.map((root) =>
-    Array.from(new Set(Array.from(root.querySelectorAll<HTMLElement>(DOM_CONVERSATION_ID)).map((el) => short(el.dataset.chatgptSelectionConversationId ?? '')))),
-  );
-  const yes = verdicts.find((v) => v.verdict === 'yes');
-  if (yes) return { root: yes.root, seen };
-  const unknown = verdicts.filter((v) => v.verdict === 'unknown');
-  if (unknown.length === 1) return { root: unknown[0]!.root, seen };
-  return { root: null, seen };
+  const trees = candidates.map((root) => ({ root, ids: new Set(idsIn(root)) }));
+  const seen = trees.map((t) => Array.from(t.ids).map(short));
+  const choose = (root: Element | null, chat: string | null, temporaryRefused = false) => ({ root, chat, temporaryRefused, seen });
+
+  if (urlChat) {
+    const yes = trees.find((t) => t.ids.size > 0 && Array.from(t.ids).every((id) => id === urlChat));
+    if (yes) return choose(yes.root, urlChat);
+  }
+  const withTemporary = trees.filter((t) => Array.from(t.ids).some((id) => TEMPORARY_ID.test(id)));
+  const selfNamed = withTemporary.filter((t) => t.ids.size === 1);
+  if (urlChat) {
+    const unknown = trees.filter((t) => t.ids.size === 0);
+    if (unknown.length === 1) return choose(unknown[0]!.root, urlChat);
+  }
+  if (withTemporary.length === 1 && selfNamed.length === 1) {
+    const uuid = TEMPORARY_ID.exec(Array.from(selfNamed[0]!.ids)[0]!)![1]!;
+    return choose(selfNamed[0]!.root, `${LOCAL_CHAT_PREFIX}${uuid}`);
+  }
+  return choose(null, null, withTemporary.length > 0);
 }
 
 let waitingLogged = '';
@@ -143,20 +177,22 @@ function track(root: Element | null): void {
 
 /** Reads the mounted turns and places them in this chat's frame. Cheap, and idempotent for an unchanged window. */
 function readSnapshot(): Snapshot | null {
-  const conversationId = conversationIdFromUrl();
-  if (!conversationId) return null;
+  const urlChat = conversationIdFromUrl();
 
   // Mid-navigation the URL and the page can briefly disagree about which chat this is. Feeding
   // one chat's turns into another's frame would be a well-formed but wrong index, so wait: read
-  // only the tree that belongs to the URL's chat (see chooseRoot), and nothing if there is none yet.
-  const choice = chooseRoot(conversationId);
+  // only the tree that belongs to the URL's chat, or a brand-new chat's tree under its own temporary
+  // id (see chooseRoot), and nothing if there is none yet.
+  const choice = chooseRoot(urlChat);
   track(choice.root);
-  if (!choice.root) {
-    const signature = JSON.stringify([conversationId, choice.seen]);
+  const conversationId = choice.chat;
+  if (!choice.root || !conversationId) {
+    if (!urlChat && !choice.temporaryRefused) return null; // no chat on this page yet
+    const signature = JSON.stringify([urlChat, choice.seen]);
     if (signature !== waitingLogged) {
       // Diagnostic only (never read back to decide anything): which chats the page still shows.
       waitingLogged = signature;
-      console.info('[highlight-explainer] waiting for the page to show chat ' + short(conversationId) + '; chats still on the page, per tree:', choice.seen);
+      console.info('[highlight-explainer] waiting for the page to show chat ' + short(urlChat ?? '(none in the URL)') + '; chats still on the page, per tree:', choice.seen);
     }
     return null;
   }
@@ -266,6 +302,7 @@ export const chatgptAdapter: SiteAdapter = {
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
     const element = start?.closest<HTMLElement>(`${USER}, ${ASSISTANT}`);
     if (!element) return null;
+    if (widgetPartAt(node) === 'unread') return null; // not read, so not explained (explainBlockedReason says why)
     const snapshot = readSnapshot();
     const id = snapshot?.byElement.get(element);
     const role = roleOf(element);
@@ -351,7 +388,10 @@ export const chatgptAdapter: SiteAdapter = {
     // every tab of the site, so two tabs of the same chat must not write the same rows (see
     // rag/namespace.ts). Earlier loads' rows of CLOSED tabs are purged when this load first uses
     // the index (open tabs hold a page-load lock, rag/pageLoadLock.ts).
-    const chat = conversationIdFromUrl();
+    // The chat is the one chooseRoot reads (a brand-new chat's own temporary id, not the URL's), so
+    // this and getAllMessages, called in the same tick, always name the same tree.
+    const urlChat = conversationIdFromUrl();
+    const chat = chooseRoot(urlChat).chat ?? urlChat;
     return chat ? `${chat}${NAMESPACE_SEPARATOR}${LOADED}` : null;
   },
 
@@ -359,8 +399,7 @@ export const chatgptAdapter: SiteAdapter = {
     // The tree the URL is showing, not simply the first one: after a sidebar switch a stale tree can
     // come first, and an observer on it would miss every change in the live chat. The indexer asks
     // this every second, which also re-points the adapter's own tracker.
-    const conversationId = conversationIdFromUrl();
-    const root = conversationId ? chooseRoot(conversationId).root : null;
+    const root = chooseRoot(conversationIdFromUrl()).root;
     track(root);
     return (root as HTMLElement | null) ?? document.querySelector<HTMLElement>(CONVERSATION_ROOT);
   },
@@ -430,13 +469,25 @@ export const chatgptAdapter: SiteAdapter = {
   },
 
   explainBlockedReason(node: Node): string | null {
-    if (!conversationIdFromUrl()) return 'Open a saved chat to use Explain: this page has no chat yet.';
     const snapshot = readSnapshot();
-    if (!snapshot) return "I can't tell which chat this page is showing yet (the page may be changing). Try again in a moment.";
+    if (!snapshot) {
+      const urlChat = conversationIdFromUrl();
+      // A brand-new chat ChatGPT has not finished setting up on this page. Waiting does not help (its
+      // ids stay temporary until a reload), so say what does.
+      if (chooseRoot(urlChat).temporaryRefused) {
+        return "This is a brand-new chat that ChatGPT hasn't finished setting up on this page. Reload the page once to explain it.";
+      }
+      if (!urlChat) return 'Open a saved chat to use Explain: this page has no chat yet.';
+      return "I can't tell which chat this page is showing yet (the page may be changing). Try again in a moment.";
+    }
 
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
     const turnEl = start?.closest<HTMLElement>(TURN) ?? null;
     if (!turnEl) return 'This text is not part of a chat message, so there is nothing to explain.';
+
+    if (widgetPartAt(node) === 'unread') {
+      return "This is part of an interactive widget (its controls and live values change as you use it), which isn't read, so there is nothing to explain. A formula the widget shows can be explained.";
+    }
 
     const messageEl = start?.closest(`${USER}, ${ASSISTANT}`);
     if (messageEl && snapshot.byElement.has(messageEl)) return null; // readable: nothing to explain away

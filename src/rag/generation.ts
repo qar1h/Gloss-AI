@@ -1,11 +1,11 @@
 // The real wipe behind the generation gate (see generationGate.ts). I/O — verified live.
 
 import { createGenerationGate } from './generationGate';
-import { namespacePrefix } from './namespace';
+import { loadTokenOf, purgePrefix } from './namespace';
 import { holdPageLoadLock, openPageLoads } from './pageLoadLock';
 import { deleteMessage, getAllMessageRecords, getMessageRecordsByPrefix } from './store';
 
-/** Chats whose earlier page loads this load has already cleaned up (a prefix is `<chat>~`). */
+/** Chats whose earlier page loads this load has already cleaned up (a prefix is `<chat>~`, or `local-`). */
 const purgedEarlierLoads = new Set<string>();
 
 const gate = createGenerationGate(async (conversationId) => {
@@ -18,10 +18,12 @@ const gate = createGenerationGate(async (conversationId) => {
   // behind its back). Which loads are open comes from their Web Locks (pageLoadLock.ts). This is done
   // once per load, when it first uses the index (again at a later wipe only if the locks could not be
   // read). Rows written since by an open tab are safe either way: they are protected by its lock.
-  const prefix = namespacePrefix(conversationId);
-  if (prefix) {
+  // `<chat>~`, or `local-` for a brand-new chat (see purgePrefix).
+  const prefix = purgePrefix(conversationId);
+  const token = loadTokenOf(conversationId);
+  if (prefix && token) {
     // Held before this load writes anything, so a tab that starts later sees it as open.
-    await holdPageLoadLock(conversationId.slice(prefix.length));
+    await holdPageLoadLock(token);
   }
   if (prefix && !purgedEarlierLoads.has(prefix)) {
     // The rows FIRST, then the locks (review M1). A load takes its lock before it writes, so any row
@@ -48,7 +50,8 @@ const gate = createGenerationGate(async (conversationId) => {
     }
     purgedEarlierLoads.add(prefix);
     for (const record of others) {
-      if (open.has(record.conversationId.slice(prefix.length))) continue; // another open tab's index
+      const other = loadTokenOf(record.conversationId);
+      if (other === null || open.has(other)) continue; // another open tab's index
       await deleteMessage(record);
     }
   }

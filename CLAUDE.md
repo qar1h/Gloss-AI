@@ -391,7 +391,22 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
     - **New console helpers:** `__glossLoads()` (rows per page load, for B8c), `__glossEmbedStats()` (queue stats, and this tab's model vs cache counts).
     - 694 tests pass. New live lines B8h–B8k; B8c and B8f rewritten. **Reload every open tab of each site after the update** (the IndexedDB upgrade is blocked while an old tab is open).
   - **Live re-test, round 2 (2026-12-05): B8b, B8d, B8h, B8i, B8j, B8k and B10a passed on the Gemini app and ChatGPT.** B8f could not be triggered (embedding keeps up now); it rests on its tests.
-  - **ChatGPT layout change: web citation pills leaked into the prompt (fixed 2026-12-08).** The answer now sits inside `[data-chatgpt-assistant-response]` > `[data-response-body]`; the adapter's anchors still match (live probe, then fixture `chatgpt-citations.html`). A source pill ("<source>+1") is a popover trigger holding a `[data-pill]`, not marked `[data-markdown-copy="exclude"]`, so its text was read into the sentence. Now dropped (`isCitation`, `chatgptBlocks.ts`). **Both parts are required:** a pill alone is answer content (`chatgpt-conversation.html`), and a popover trigger alone is also a plain link that belongs to the sentence (the new fixture). All old ChatGPT fixtures kept: none is shown obsolete by one new chat, and code, formulas and tables are not yet verified in the new layout. 705 tests pass. **Next: B2 live on the citations chat** (live line B2a).
+  - **ChatGPT layout change: web citation pills leaked into the prompt (fixed 2026-12-08).** The answer now sits inside `[data-chatgpt-assistant-response]` > `[data-response-body]`; the adapter's anchors still match (live probe, then fixture `chatgpt-citations.html`). A source pill ("<source>+1") is a popover trigger holding a `[data-pill]`, not marked `[data-markdown-copy="exclude"]`, so its text was read into the sentence. Now dropped (`isCitation`, `chatgptBlocks.ts`). **Both parts are required:** a pill alone is answer content (`chatgpt-conversation.html`), and a popover trigger alone is also a plain link that belongs to the sentence (the new fixture). All old ChatGPT fixtures kept: none is shown obsolete by one new chat, and code, formulas and tables are not yet verified in the new layout. 705 tests pass. **B2 and B2a then passed live** (code, formulas and tables also read correctly in the new layout).
+  - **B2 re-test (2026-12-08): three fixes.** Detail in the plan, "ChatGPT: the interactive widget and brand-new chats".
+    - **All three sites: text inside `style`, `script`, `noscript` and `template` is never read** (`src/sites/nonText.ts`).
+    - **ChatGPT's interactive widget** (`[data-client-defined-widget="learning_block"]`, fixture `chatgpt-code-math-table.html`):
+      - its own formula is read;
+      - its live captions, sliders, chart and buttons are not;
+      - a constant marker stands in their place;
+      - a highlight in the live part gets a reason.
+
+      Anchored on the attribute's VALUE: every code block is wrapped in `data-client-defined-widget="code_block"`.
+    - **A brand-new ChatGPT chat explains without a reload.** Until a reload, every id in its tree is `local-chatgpt:<uuid>` (fixture `chatgpt-new-chat.html`).
+      - Such a tree names itself: it is indexed as `local-<uuid>~<load>`, never under the URL's id, so one chat's text cannot reach another's index.
+      - A mixed tree, or two such trees, is refused with "Reload the page once to explain it".
+      - The proposed sidebar-based binding to the real id was rejected: a lazily loaded or hidden sidebar defeats it.
+      - Closed loads' `local-` rows are purged.
+    - 729 tests pass. **Next: live lines B2b–B2g.** B2e says whether follow-ups in a new chat need a reload.
   - **Capture 6a done (2026-12-04), `gemini-app-ran-code.html`:** the model really ran code, and one answer holds a ran block next to an ordinary one.
     - **The ran-code rule holds and is no longer provisional.** It is decided **per code block**: the ordinary block is read, the ran block is left out. Tested in the reader and the adapter; a per-answer rule fails both tests.
     - **The output is covered too.** `code-result-container` sits inside the ran `code-block` (and so inside `message-content`), and every text node in it is accounted as excluded.
