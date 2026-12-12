@@ -577,7 +577,9 @@ The check is the v8 one: for every candidate anchor, read every answer of every 
   - [ ] B2g reload the new chat: it explains as usual, under its real id. After a while, in a later load that explains in another brand-new chat, `__glossLoads()` no longer lists the first one's `local-…` rows.
   - [ ] B2h a formula highlight (2026-12-12), on ChatGPT and on the Gemini app: drag across one rendered formula (inside it, or exactly from its first glyph to its last), then `__glossPrompt()`: the highlight is its TeX as the message writes it (`$…$` inline, `$$…$$` display), not glyphs like "x= 2a −b±". Then select the formula plus one word after it: the highlight is the selected text, as before.
   - [ ] B2i list numbers, on all three sites: in an answer with a numbered list, `__glossPrompt()` shows "1. …", "2. …" (and an `<ol start>` list starting at its own number), and a bulleted list shows "- …". A table's rows have no marker. On claude.ai the first index pass after reloading the extension re-chunks every message once (the chunker version changed); `__glossDumpChunks()` then shows the numbers.
-  - [ ] B1f claude.ai formulas (capture needed): a throwaway claude.ai chat with an inline and a display formula, saved as `fixtures/claude-math.html`. claude.ai has no formula fixture, so its reader's handling of math, and a formula highlight there, are not built or checked.
+  - [x] B1f claude.ai formulas: captured 2026-12-12 as `fixtures/claude-math.html`; it showed math broken on claude.ai (see "claude.ai math"). Fixed.
+  - [ ] B1g claude.ai math, after the fix: reload the extension AND the claude.ai tab (the chunker version changed, so every message re-chunks once). In a chat with inline and display math, `__glossPrompt()` shows each inline formula once as `$…$`, the display equation as its own `$$…$$` paragraph, and no "aaa", "+++" or doubled formulas. `__glossDumpChunks()` shows the same in the stored chunks.
+  - [ ] B1h claude.ai formula highlight: select exactly one rendered formula (inline, then the display equation): the report's highlight is `$…$` / `$$…$$`. A formula plus a word keeps the raw selection.
   - [ ] B8k the IndexedDB upgrade (version 3, the embedding cache): after reloading the extension, reload EVERY open tab of each site. A tab left on the old build blocks the upgrade, and the new tab's console says "IndexedDB upgrade blocked by another open tab".
   - [ ] B8g the changed-message note (review M4), on claude.ai: edit an earlier message of yours and, while the new answer is still being written, Explain in a message below it. The popup says "the chat index is still catching up (1 message on the page is indexed in an older version)", or nothing if the index pass already caught up (it now starts at once). The next Explain after the answer finishes has no note.
 - [ ] B9 the Gemini app's own selection UI (if any) doesn't hide or fight the Explain button.
@@ -1161,3 +1163,62 @@ It is a deliberate rule (decision 10), not a fallback: a turn without that foote
 | no `finalizeFocal` rule | 1 |
 | a footer-less turn counted as finished | 2 |
 | no shape in the debug row | 1 |
+
+### claude.ai math (2026-12-12), found by live check B2h/B1f
+
+Also passed live:
+- B2h on the Gemini app and ChatGPT;
+- B2i on all three sites.
+
+Low-priority finding, **not done**: a mixed selection (a formula plus a word) sends the raw selection text, which includes the formula's MathML as well as its glyphs ("𝑎 , 𝑏 , a,b, and"). The request: replace each fully covered formula with its TeX.
+
+**The bug (failure-mode item 8 in CLAUDE.md).** The live prompt on claude.ai read:
+- each inline formula three times ("a2+b2=c2a^2 + b^2 = c^2a2+b2=c2");
+- single letters as "aaa", operators as "+++" and "−-−";
+- and had **no display equation at all**.
+
+A well-formed prompt with the wrong content: no claude.ai fixture had ever had math.
+
+**Fixture** `fixtures/claude-math.html`: throwaway chat "Formula and list formatting demo", 2 rows. Privacy-scanned: no emails, URLs, names or account data; the path is already `/chat/<id>`.
+
+**What the fixture shows:**
+- **The math is KaTeX.** Each formula is a `.katex` holding the MathML (`.katex-mathml`, with the TeX source in `annotation[encoding="application/x-tex"]`) and the rendered glyphs (`.katex-html`): the formula three times over.
+- **Display math is a `span.katex-display` placed directly in the answer's block container,** beside the `<p>` and `<ol>`.
+
+**Cause:** the claude.ai reader takes `p, li, h1–h6, blockquote, pre` and each one's whole `textContent`.
+- Inline formulas, inside a `<p>` or `<li>`, came out three times.
+- The display span is in none of those tags, so no block held it and it was lost without a trace.
+- `getMessageContent` only falls back to the flat text when a message has no blocks at all, so nothing noticed.
+
+**Fix (`src/sites/claude.ts`):**
+- **Each formula is read once, from its TeX source** (whitespace collapsed): `$…$`, or `$$…$$` inside `.katex-display`, the same form as the ChatGPT and Gemini app readers.
+- **`.katex-display` is a block of its own** (a paragraph), in document order.
+- **Display math inside a paragraph or list item (not seen) belongs to that block,** and the paragraph around a highlight there is that block.
+- **A formula with no TeX annotation (not seen) is read once, as its rendered glyphs,** never with the MathML.
+- **The formula highlight (B2h) is now on claude.ai too:** `getFormulaHighlight`, the same `formulaSelected` rule, the source written as the reader writes it.
+
+**`CHUNKER_VERSION` 2 → 3:** claude.ai's stored chunks of messages with math held the wrong text, and the indexer's change key (the flat page text) does not change. The claude.ai golden snapshot was **not** regenerated: its fixtures contain no math, and it did not change.
+
+**Tests:** `src/sites/claudeMath.test.ts`, 15 tests:
+- inline once;
+- the display block in order;
+- single letters and operators;
+- the paragraph around a highlight;
+- display math nested in a paragraph;
+- a formula without its annotation;
+- "no words lost" on every claude.ai fixture with transcript rows (short-chat, long-chat-with-code, conversation-2026-12, math): every word inside a block or a display formula, formulas written as TeX, reaches the reader's output;
+- the only text outside every block in those fixtures is code-block chrome (language label, Copy), which v5 leaves out on purpose;
+- the formula highlight (inline, display, formula plus a word, plain text).
+
+`claude-message.html` is a bare reply with no row, so the adapter cannot read it as a message, and it is not in the "no words lost" list.
+
+793 tests pass. Mutation-checked:
+
+| Mutation | Tests failing |
+|---|---|
+| display math not a block | 3 |
+| formulas not rewritten | 8 |
+| always `$` | 5 |
+| no highlight hook | 2 |
+| no nested-display rule | 1 |
+| fallback reading the MathML too | 1 |

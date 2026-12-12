@@ -21,12 +21,19 @@
 //     ("Claude responded: …") sits inside AssistantMessage but outside Prose, so it is not read
 //   - the feed element below was not in the capture; the rows' parent is watched instead
 //
+// Math (claude-math.html, 2026-12-12; claudeMath.test.ts): KaTeX. Each formula is a `.katex` holding
+// it three times (MathML, the TeX source in `annotation[encoding="application/x-tex"]`, the glyphs in
+// `.katex-html`); display math is a `span.katex-display` directly in the block container. A formula
+// is read once, from its TeX source, as `$…$` (`$$…$$` for display math), and display math is a
+// block of its own. Before this every formula was read three times and display math was dropped.
+//
 // The role comes first from the named component (UserMessage / AssistantMessage), which names it
 // directly, and otherwise from `data-perf-row`, which is on every row whatever its content (an
 // attachment-only question may have no text element). If the two disagree the row is not read.
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
+import { formulaSelected } from './formulaSelection';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
@@ -42,7 +49,11 @@ const ASSISTANT_MESSAGE = '[data-cds="AssistantMessage"]';
 const PROSE = '[data-cds="Prose"]';
 const USER_TEXT_SELECTOR = `${USER_MESSAGE} [data-testid="user-message"]`;
 const OLD_ASSISTANT_TEXT_SELECTOR = `${PROSE} [data-perf-reply-text]`;
-const BLOCK_SELECTOR = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre';
+const DISPLAY_MATH = '.katex-display';
+const FORMULA = '.katex';
+const TEX_SOURCE = 'annotation[encoding="application/x-tex"]';
+const FORMULA_GLYPHS = '.katex-html';
+const BLOCK_SELECTOR = `p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, ${DISPLAY_MATH}`;
 
 type Role = 'user' | 'assistant';
 
@@ -172,7 +183,35 @@ function allRows(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>(ROW_SELECTOR));
 }
 
+/** The formula (`.katex`) a node is in, or null. */
+function formulaRootAt(node: Node): Element | null {
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return el?.closest(FORMULA) ?? null;
+}
+
+/**
+ * A formula as it is written in the message text: its TeX source, `$$…$$` for display math and
+ * `$…$` inline. Without a TeX source (not seen) its rendered glyphs, once, never the MathML too.
+ */
+function formulaSource(formula: Element): string {
+  const tex = formula.querySelector(TEX_SOURCE)?.textContent ?? '';
+  if (!tex.trim()) return normalizeWhitespace((formula.querySelector(FORMULA_GLYPHS) ?? formula).textContent ?? '');
+  const source = normalizeWhitespace(tex);
+  return formula.closest(DISPLAY_MATH) ? `$$${source}$$` : `$${source}$`;
+}
+
+/** In a detached copy: every formula replaced by its source text, so it is read once. */
+function writeFormulas(clone: Element): void {
+  const doc = clone.ownerDocument;
+  for (const display of Array.from(clone.querySelectorAll(DISPLAY_MATH))) {
+    const formula = display.querySelector(FORMULA);
+    display.replaceWith(doc.createTextNode(formula ? ` ${formulaSource(formula)} ` : ' '));
+  }
+  for (const formula of Array.from(clone.querySelectorAll(FORMULA))) formula.replaceWith(doc.createTextNode(formulaSource(formula)));
+}
+
 function blockType(el: Element): BlockType {
+  if (el.matches(DISPLAY_MATH)) return 'paragraph';
   switch (el.tagName) {
     case 'PRE': return 'code';
     case 'BLOCKQUOTE': return 'blockquote';
@@ -186,8 +225,13 @@ function blockText(el: Element, type: BlockType): string {
   if (type === 'code') {
     return readableText(el).replace(/^\n+/, '').replace(/\s+$/, '');
   }
+  if (el.matches(DISPLAY_MATH)) {
+    const formula = el.querySelector(FORMULA);
+    return formula ? formulaSource(formula) : '';
+  }
   const clone = el.cloneNode(true) as Element;
   clone.querySelectorAll('pre').forEach((pre) => pre.remove());
+  writeFormulas(clone);
   stripNonText(clone);
   return normalizeWhitespace(clone.textContent ?? '');
 }
@@ -270,8 +314,10 @@ export const claudeAdapter: SiteAdapter = {
         )?.closest(BLOCK_SELECTOR)
       : null;
     // Same per-block text the chunker uses: a code block keeps its newlines (a flattened
-    // one-line "paragraph" would not even match the selection's own line breaks).
-    return block ? blockText(block, blockType(block)) : normalizeWhitespace(range.toString());
+    // one-line "paragraph" would not even match the selection's own line breaks). Display math
+    // inside a paragraph or list item is part of that block, as getBlocks indexes it.
+    const indexed = block?.matches(DISPLAY_MATH) ? (block.parentElement?.closest(BLOCK_SELECTOR) ?? block) : block;
+    return indexed ? blockText(indexed, blockType(indexed)) : normalizeWhitespace(range.toString());
   },
 
   getUserQuestionFor(assistantMessageId: string): QuestionLookup {
@@ -388,6 +434,11 @@ export const claudeAdapter: SiteAdapter = {
       selectedPath: pathFrom(start, row),
     });
     return why;
+  },
+
+  getFormulaHighlight(range: Range): string | null {
+    const formula = formulaSelected(range, formulaRootAt);
+    return formula ? formulaSource(formula) : null;
   },
 
   getUnrecognizedRowIds(): string[] {
