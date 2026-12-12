@@ -61,6 +61,14 @@ describe('finalizeFocal', () => {
     expect(ids(finalizeFocal(userRaw, 2).recent)).toEqual(['10', '11']);
   });
 
+  it('never keeps a recent message with no readable text (live: an image-only answer sent as an empty <message>)', () => {
+    const withEmpty = { ...raw, preceding: [msg('8'), { id: '9', role: 'assistant' as const, text: ' \n ' }, msg('10'), msg('11', 'user')] };
+    const focal = finalizeFocal(withEmpty, 4);
+    expect(ids(focal.recent)).toEqual(['8', '10']);
+    expect(focal.emptyRecent).toEqual(['9']);
+    expect(finalizeFocal(raw, 4).emptyRecent).toEqual([]);
+  });
+
   it('demotes a recent message over the size limit: not in recent, and listed with its size', () => {
     const oversized = { ...raw, preceding: [big('9', RECENT_ALWAYS_MAX_TOKENS + 1), msg('10'), msg('11', 'user')] };
     const focal = finalizeFocal(oversized, 3);

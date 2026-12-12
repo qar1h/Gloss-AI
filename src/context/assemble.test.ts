@@ -248,6 +248,12 @@ describe('demoted recent messages and empty questions', () => {
     expect(r.report.demotedRecent).toEqual([{ id: '9', estTokens: 1500 }]);
   });
 
+  it('warns, naming the message, when a nearby message had no readable text and was not sent', () => {
+    const r = retrieve([], OPTS, makeFocal({ emptyRecent: ['9'] }));
+    expect(r.report.warnings.join(' ')).toContain('message 9 has no readable text');
+    expect(retrieve([], OPTS, makeFocal()).report.warnings.join(' ')).not.toContain('no readable text');
+  });
+
   it('names each cause of a missing question separately, in the report state and in a warning', () => {
     const notLoaded = retrieve([], OPTS, makeFocal({ question: null, questionStatus: 'not-loaded' }));
     expect(notLoaded.report.questionState).toBe('not-loaded');

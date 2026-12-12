@@ -27,6 +27,7 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
+import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
 import type { Block, BlockType } from '@/rag/types';
@@ -392,6 +393,6 @@ export const claudeAdapter: SiteAdapter = {
   getUnrecognizedRowIds(): string[] {
     return allRows()
       .filter((row) => roleFromRow(row) === null)
-      .map((row) => row.dataset.index ?? '(no data-index)');
+      .map((row) => `${row.dataset.index ?? '(no data-index)'}: ${elementShape(row)}`);
   },
 };

@@ -19,6 +19,7 @@
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import type { Block } from '../rag/types';
 import type { OrderStatus } from '../context/types';
+import { elementShape } from './structure';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable under vitest, which has no `@/` alias
 import { LOCAL_CHAT_PREFIX, NAMESPACE_SEPARATOR } from '../rag/namespace';
 import {
@@ -54,6 +55,8 @@ const sequences = new Map<string, TurnSequence>();
 
 interface TurnView {
   key: string;
+  /** The turn's own element (for debug descriptions of its structure). */
+  element: HTMLElement;
   slot: number;
   user: HTMLElement | null;
   assistant: HTMLElement | null;
@@ -234,6 +237,7 @@ function readSnapshot(): Snapshot | null {
     const assistants = el.querySelectorAll<HTMLElement>(ASSISTANT);
     const view: TurnView = {
       key: el.dataset.turnKey ?? '',
+      element: el,
       slot: observation.slots[i]!,
       user: users[0] ?? null,
       assistant: assistants[0] ?? null,
@@ -536,7 +540,7 @@ export const chatgptAdapter: SiteAdapter = {
     if (!snapshot) return [];
     const rows = snapshot.turns
       .filter((t) => !t.recognized)
-      .map((t) => `turn ${short(t.key)} (more than one question or answer body)`);
+      .map((t) => `turn ${short(t.key)} ${elementShape(t.element)} (more than one question or answer body)`);
     if (snapshot.detached) rows.push(`${snapshot.turns.length} mounted turns not connected to the indexed part of the chat`);
     return rows;
   },

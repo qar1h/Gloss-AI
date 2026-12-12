@@ -191,6 +191,8 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
     A test proves that a reused number leaves none of the old turn findable, even in the moment before the new text is embedded.
   - **Finished = footer `complete` AND no `.pending` (decision 10).** The window is cut at the first unfinished or id-less turn.
+    - **The footer is a class on a div, not an element:** `<div class="response-footer … complete">` (selector `.response-footer.complete`). There is no `<response-footer>` tag in any fixture, so a check by tag name finds nothing (this misled the 2026-12-12 live check).
+    - **A turn with no such footer is refused as "still being written" on purpose.** It is never read on a guess, and there is no fallback signal (tested).
     - **Correction to the plan (2026-12-04):** the plan said the indexer's 60 s stuck-streaming fallback would still index a layout with no footer. **It cannot.** Unfinished turns are cut from the window before the indexer sees them, as on ChatGPT.
     - So a footer-less layout (an old chat, unseen) fails **visibly**: its answers are refused with "still being written" and not indexed. That is the right direction, a refusal the user can see rather than content read on a guess. If it happens, capture that chat and teach the adapter.
   - **Stopped answers are indexed like any other; a highlight in one gets a note (decision 11).** See the design rule on signals that might misfire.
@@ -411,6 +413,13 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
     - **A highlight that is all one formula is sent as the formula's TeX**, written as the reader writes it, not as the browser's glyph text (`src/sites/formulaSelection.ts`, adapter hook `getFormulaHighlight`, on ChatGPT and the Gemini app). **Not on claude.ai:** no fixture has a formula; capture needed (live line B1f).
     - **List items carry their marker on all three sites** ("1.", from `<ol start>`; "-"; `src/sites/listMarkers.ts`). `CHUNKER_VERSION` is now 2, so claude.ai's stored chunks are re-chunked once.
     - 758 tests pass. **Next: live lines B2h, B2i, and capture B1f.**
+  - **B4, B6, B10a and B15–B17 passed (2026-12-12). Three Gemini app findings, fixed.** Detail in the plan, "B4, B6, B10a, B15–B17 passed".
+    - **A generated image** (fixture `gemini-app-image-gen.html`) read as editing hints, then as an empty `<message>`, then as nothing.
+      - Now `generated-image` is one exclusion read as the constant placeholder `[the Gemini app generated an image here]`, and `elicitations` (the likely hint slot, empty in the fixture: inferred, live line B17c) is excluded.
+      - A nearby message with no readable text is never sent: a warning names it, and the renderer guards too.
+    - **The "never indexed: Array(1)" debug log** now prints one line per entry, with the element's tag and attribute names (never values or text), on all three sites.
+    - **The finish signal is unchanged** (see the decision 10 note above).
+    - 778 tests pass.
   - **Capture 6a done (2026-12-04), `gemini-app-ran-code.html`:** the model really ran code, and one answer holds a ran block next to an ordinary one.
     - **The ran-code rule holds and is no longer provisional.** It is decided **per code block**: the ordinary block is read, the ran block is left out. Tested in the reader and the adapter; a per-answer rule fails both tests.
     - **The output is covered too.** `code-result-container` sits inside the ran `code-block` (and so inside `message-content`), and every text node in it is accounted as excluded.

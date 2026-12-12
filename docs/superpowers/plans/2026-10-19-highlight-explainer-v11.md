@@ -590,6 +590,11 @@ The check is the v8 one: for every candidate anchor, read every answer of every 
 - [ ] B15 (T5 review) a chat with an image-generation, Deep Research, Canvas or error answer in the MIDDLE: does that turn get `.response-footer.complete` and lose every `.pending`? If not, highlights in the turns below it are refused ("a message above this one is still being written"). Report which, before anything is changed.
 - [ ] B16 (T5 review) the 31-turn chat: the page stays smooth while an answer streams (passes fire on class changes).
 - [ ] B17 (T5 review) regenerate an answer, and while the new one is being written, run `__glossPrompt()` on an earlier answer: no text of the replaced answer anywhere, no message number past the last kept turn.
+  - [ ] B17a (2026-12-12) the image turn: in a chat with a generated image, `__glossPrompt()` on the answer after it. The image turn reads `[the Gemini app generated an image here]` (in recent messages or an excerpt), never its Edit button or hints, and no `<message>` is empty.
+  - [ ] B17b the debug log (debug toggle on) prints its entries as lines, each with a tag and attribute names, never text. In the image chat after the fix, there should be no entry.
+  - [ ] B17c the hint slot, if the hints show again right after an image is generated: in the page console, `[...document.querySelectorAll('model-response elicitations')].map(e => e.textContent.trim().length)` gives a non-zero length while they show. That confirms where they sit. If it stays 0 while hints are visible, they are elsewhere: capture the turn while they show.
+  - [ ] B17d the finish signal: in the page console, `document.querySelectorAll('.response-footer.complete').length` equals the number of finished turns, and `document.querySelectorAll('response-footer').length` is 0 (there is no such element; the footer is a div with that class).
+
 - [ ] B18 (T5 review, only if B15 finds a turn that never finishes) open a long chat with such a turn ABOVE the first screen and scroll up past it: no "replaced from its first message" or "rebuilt" log, and the messages below it keep their numbers in `__glossPrompt()`.
 
 ## Things that will cause problems (flagged)
@@ -1101,3 +1106,58 @@ B2b–B2g passed live:
   - hand-built `start="3"` on each site;
   - the helper (start, value, reversed, stray children, a list-less `<li>`, nesting).
 - **Old tests that pinned unmarked list text were updated to the new text**, and the claude.ai golden snapshot was regenerated: the only claude.ai change is the marker call.
+
+### B4, B6, B10a, B15–B17 passed (2026-12-12); three findings on the Gemini app, fixed
+
+Passed live:
+- B4 and B6 (31 turns, 62 messages, 278/278 embedded, correct chat-start wording);
+- B10a on claude.ai;
+- B15–B17 in a throwaway chat. During B17 the index showed 6 messages while the new answer was being written; after it finished, only the new story was sent.
+
+Fixture `fixtures/gemini-app-image-gen.html`: 4 turns, the second one an image the Gemini app generated. Privacy-scanned: no emails, account names or account links. The session-local `blob:` image URL is replaced with a `placeholder.invalid` URL; the public gstatic thumbnails stay, as in the earlier fixtures.
+
+**1. The image turn was read three different ways (18:57 hint text, 18:58 an empty `<message>`, later absent).**
+- **What the fixture shows:**
+  - the image is a `generated-image` component holding `single-image` (image, Edit button, overflow menu);
+  - beside it is an empty `elicitations` element.
+
+  In the saved state the turn read as **zero blocks**, because the existing "inserted image" exclusion covers `single-image`. That is the empty `<message>`, and with no chunks it was also absent from full-chat prompts.
+- **The hint text ("You can also: / Create a reusable style…", "Editing is now more precise…") is not in the fixture.** It was on the page for a moment only. Where it sat is therefore inferred, not seen:
+  - `elicitations` is the only element beside the image that the reader did not know;
+  - the reader reads text inside an unknown element, and such text is exactly what a debug "unfamiliar" entry reports.
+
+  A test fills that slot with hint-like text: before the fix it was read as two paragraphs (the 18:57 prompt reproduced), after it nothing.
+- **Fix:**
+  - **`generated-image` is one named exclusion with a constant placeholder,** `[the Gemini app generated an image here]` (`GENERATED_IMAGE_PLACEHOLDER`). "Gemini app", not a bare "Gemini": the site made it, not our LLM, and the naming guard requires it. The placeholder stands in wherever the component was, so later turns that refer to the image make sense. It is constant, so nothing inside the component (buttons, hints, alt text) can change the message's text or hash. A highlight in it gets the image reason.
+  - **`elicitations`** is a named exclusion (empty in the fixture).
+  - **Exclusions can now carry a `placeholder`;** the reader writes it in place of the part.
+  - Alt text (the image's generated description) is deliberately not read: it is not on screen, and it would make the turn's text depend on a prompt the user never saw.
+- **Never an empty `<message>`:** `finalizeFocal` leaves out a nearby message with no readable text, records it in `emptyRecent`, and the report warns: "nearby message N was not sent: message N has no readable text …". `buildSections` filters empty recent messages too, as a second guard. The question already had this guard (v5).
+
+**2. "rows with no recognized role/id (never indexed): Array(1)".** Chrome folds an array argument, so the entry (most likely `turn …: unfamiliar elicitations`) was never seen.
+- **The log now prints one entry per line,** under a truer label: "rows or parts not fully read (structure only, never text)" (`unreadRowsLog`, `src/sites/structure.ts`).
+- **Each entry gives the element's tag and attribute names, never values** (`elementShape`), on all three sites. On the Gemini app an odd part also gives its path (tags and first classes) inside the turn.
+- **Small fix on the way:** the path's first class came from `classList[0]`, which linkedom does not support. It now comes from the attribute (`firstClass`), with the same result in Chrome.
+
+**3. "No turn has a response-footer element any more."** Nothing changed:
+- the finish signal is, and always was, the **`complete` class on `<div class="response-footer …">`**;
+- every finished turn in all 13 fixtures has it, the streaming fixture has none, and no fixture has ever had a `<response-footer>` element;
+- a check by tag (`querySelector('response-footer')`) finds nothing on any of them.
+
+It is a deliberate rule (decision 10), not a fallback: a turn without that footer is refused as "still being written", and nothing is read on a guess.
+- **New tests:**
+  - the image-gen fixture has 4 `div.response-footer.complete` and 0 `<response-footer>`, and all 8 messages are placed;
+  - a finished-looking turn with no footer element is refused with "still being written" (`isStreaming` true);
+  - removing one real footer from the fixture cuts the window there, and putting it back restores it;
+  - a streaming turn (pending, footer not complete) is refused while the turns above it are read.
+
+**Tests:** 778 pass. Mutation-checked:
+
+| Mutation | Tests failing |
+|---|---|
+| no placeholder | 3 |
+| `elicitations` not excluded | 2 |
+| no render guard | 1 |
+| no `finalizeFocal` rule | 1 |
+| a footer-less turn counted as finished | 2 |
+| no shape in the debug row | 1 |

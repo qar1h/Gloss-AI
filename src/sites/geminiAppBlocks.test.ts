@@ -15,6 +15,7 @@ import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
 import {
   EXCLUSIONS,
+  GENERATED_IMAGE_PLACEHOLDER,
   KNOWN_COMPONENTS,
   accountAnswer,
   accountUser,
@@ -51,6 +52,7 @@ describe('the fixtures this file relies on', () => {
       'gemini-app-attachment.html',
       'gemini-app-code.html',
       'gemini-app-formula.html',
+      'gemini-app-image-gen.html',
       'gemini-app-math.html',
       'gemini-app-prose.html',
       'gemini-app-ran-code.html',
@@ -143,6 +145,7 @@ describe('the exclusion list is explicit, and every entry is backed by a fixture
     expect(reasons).toEqual({
       'thinking panel': 'thinking',
       'rich card': 'card',
+      'generated image': 'image',
       'inserted image': 'image',
       'code the model ran': 'ran-code',
     });
@@ -294,6 +297,47 @@ describe('exclusions on the real fixtures: their text reaches no block, and what
       expect(account.filter((a) => a.mark === 'excluded inserted image').length, name).toBeGreaterThanOrEqual(name.includes('prose') ? 1 : 0);
       const caption = image.textContent!.trim().replace(/\s+/g, ' ');
       if (caption) expect(joined(answerBlocks(answer)), name).not.toContain(caption);
+    }
+  });
+
+  it('a generated image is ONE constant placeholder: no Edit button, no alt text, no menu (image-gen, turn 2)', () => {
+    const answer = answerOf(turnsOf(fixtureDoc('gemini-app-image-gen.html'))[1]!);
+    const image = answer.querySelector('generated-image')!;
+    expect(image.textContent!.trim()).not.toBe(''); // the Edit button's text, at least
+    expect(answerBlocks(answer)).toEqual([{ type: 'paragraph', text: GENERATED_IMAGE_PLACEHOLDER }]);
+    expect(accountAnswer(answer).some((a) => a.mark === 'excluded generated image')).toBe(true);
+  });
+
+  it('the placeholder is constant: whatever the image component holds, the turn reads the same', () => {
+    const answer = answerOf(turnsOf(fixtureDoc('gemini-app-image-gen.html'))[1]!);
+    const before = answerBlocks(answer);
+    // The 18:57 live state (not in any fixture): editing hints shown over the image.
+    answer.querySelector('generated-image .overlay-container')!.insertAdjacentHTML('beforeend', '<div><p>Editing is now more precise. Tap on your image to edit it.</p></div>');
+    expect(answerBlocks(answer)).toEqual(before);
+  });
+
+  it('the suggestions slot beside a generated image (elicitations, empty in the fixture) is left out when it fills', () => {
+    const answer = answerOf(turnsOf(fixtureDoc('gemini-app-image-gen.html'))[1]!);
+    const slot = answer.querySelector('elicitations')!;
+    expect(slot.textContent!.trim()).toBe('');
+    slot.innerHTML = '<div><span>You can also:</span><button>Create a reusable style from this image</button></div>';
+    expect(answerBlocks(answer)).toEqual([{ type: 'paragraph', text: GENERATED_IMAGE_PLACEHOLDER }]);
+    expect(accountAnswer(answer).filter((a) => a.mark === 'excluded image suggestions')).toHaveLength(2);
+  });
+
+  it('text the model writes around a generated image is still read, in order, with the placeholder between', () => {
+    const root = frag(
+      '<p>Here is your cat.</p><div class="attachment-container generated-images"><response-element><generated-image><single-image><button>Edit</button></single-image></generated-image></response-element></div><p>Want another?</p>',
+    );
+    expect(texts(answerBlocks(root))).toEqual(['Here is your cat.', GENERATED_IMAGE_PLACEHOLDER, 'Want another?']);
+  });
+
+  it('the other turns of the image-gen chat read as before (no placeholder where no image was generated)', () => {
+    const turns = turnsOf(fixtureDoc('gemini-app-image-gen.html'));
+    for (const i of [0, 2, 3]) {
+      const blocks = answerBlocks(answerOf(turns[i]!));
+      expect(blocks.length, `turn ${i}`).toBeGreaterThan(0);
+      expect(joined(blocks), `turn ${i}`).not.toContain(GENERATED_IMAGE_PLACEHOLDER);
     }
   });
 

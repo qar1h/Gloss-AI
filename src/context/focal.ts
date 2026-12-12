@@ -15,6 +15,10 @@ export const ORDER_OK: OrderStatus = { retrieval: 'ok', note: null, indexGenerat
  * A recent message bigger than RECENT_ALWAYS_MAX_TOKENS is demoted: it is left out of `recent`
  * (so it is not sent whole) and, because gather.ts only excludes what is in `recent`, its
  * chunks stay in the retrieval pool and compete on merit. The question is never demoted.
+ *
+ * A recent message with no readable text (only an image, an attachment, or parts the reader leaves
+ * out) is not sent: an empty <message> tells the model nothing and reads as a broken quote. It is
+ * listed in `emptyRecent` so the report says so; it still uses its nearby slot (the page has it).
  */
 export function finalizeFocal(raw: RawFocal, recentCount: number): FocalInput {
   const count = Math.max(0, Math.floor(recentCount));
@@ -22,10 +26,15 @@ export function finalizeFocal(raw: RawFocal, recentCount: number): FocalInput {
 
   const recent: PromptMessage[] = [];
   const demotedRecent: { id: string; estTokens: number }[] = [];
+  const emptyRecent: string[] = [];
   let questionTookSlot = false;
   for (const message of nearest) {
     if (message.id === raw.question?.id) {
       questionTookSlot = true; // it counts as one of the nearby messages (said in the report)
+      continue;
+    }
+    if (!message.text.trim()) {
+      emptyRecent.push(message.id);
       continue;
     }
     const estTokens = estimateTokens(message.text);
@@ -46,6 +55,7 @@ export function finalizeFocal(raw: RawFocal, recentCount: number): FocalInput {
     questionStatus: raw.questionStatus,
     recent,
     demotedRecent,
+    emptyRecent,
     recentShortfall,
     orderStatus: raw.orderStatus ?? ORDER_OK,
     nearby: { asked: count, questionTookSlot },

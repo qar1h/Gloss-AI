@@ -68,6 +68,8 @@ export interface FocalInput {
   recent: PromptMessage[];
   /** Recent messages too big to always include (see RECENT_ALWAYS_MAX_TOKENS); not in `recent`, and not excluded from retrieval. */
   demotedRecent: { id: string; estTokens: number }[];
+  /** Recent messages with no readable text: never sent as an empty <message> (finalizeFocal), and named in a warning. */
+  emptyRecent?: string[];
   /** Set only when the page has a gap and fewer nearby messages were found than asked for. */
   recentShortfall: { wanted: number; found: number } | null;
   orderStatus: OrderStatus;

@@ -45,6 +45,7 @@ const FIXTURE_CHAT: Record<string, string> = {
   code: '7a6fef3f59a9e585',
   table: '8f586997a59a651d',
   attachment: 'f40e0806e85c8fac',
+  'image-gen': '07640dc5926f09f2',
 };
 const showFixture = (name: string, path = `/app/${FIXTURE_CHAT[name]}`) => loadDom(fixture(name), path);
 
@@ -63,6 +64,8 @@ interface TurnOptions {
   /** Another chat's id in this turn's jslog (a page that disagrees with the URL). */
   chatInJslog?: string;
   noId?: boolean;
+  /** No `response-footer` element at all (finding 3: the finish signal must not be inferred without it). */
+  noFooter?: boolean;
 }
 
 function turn(id: string, chat: string, o: TurnOptions = {}): string {
@@ -74,7 +77,7 @@ function turn(id: string, chat: string, o: TurnOptions = {}): string {
     `<user-query><div class="query-text"><h5 class="cdk-visually-hidden">You said ${q}</h5><p class="query-text-line">${q}</p></div></user-query>` +
     `<model-response><response-container jslog="${jslog(id, o.chatInJslog ?? chat)}"><div class="response-content">` +
     `<message-content><div class="markdown markdown-main-panel"><p${o.pending ? ' class="pending"' : ''}>${a}</p></div></message-content>` +
-    `<div class="response-footer gap${o.finished === false ? '' : ' complete'}">${info}</div>` +
+    (o.noFooter ? info : `<div class="response-footer gap${o.finished === false ? '' : ' complete'}">${info}</div>`) +
     `</div></response-container></model-response></div>`
   );
 }
@@ -297,6 +300,44 @@ describe('finished (decision 10): footer complete AND nothing pending; the windo
     expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
   });
 
+  it("the finish signal is the footer div's `complete` class (every finished turn of every fixture), not a <response-footer> element", () => {
+    const doc = showFixture('image-gen');
+    expect(doc.querySelectorAll('response-footer')).toHaveLength(0); // no such element: a tag check finds nothing
+    const footers = [...doc.querySelectorAll('.response-footer.complete')];
+    expect(footers).toHaveLength(4);
+    expect(footers.every((f) => f.tagName.toLowerCase() === 'div')).toBe(true);
+    expect(adapter.getAllMessages()).toHaveLength(8);
+  });
+
+  it('a finished-looking turn with NO footer is refused as still being written (a rule, not a fallback): nothing is read on a guess', () => {
+    const chat = nextChat();
+    const doc = show(chat, [turn('aa01', chat), turn('aa02', chat, { noFooter: true })]);
+    expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
+    const p = doc.querySelectorAll('model-response p')[1]!;
+    expect(adapter.getMessageForNode(p)).toBeNull();
+    expect(adapter.explainBlockedReason!(p)).toMatch(/still being written/);
+    expect(adapter.isStreaming(doc.querySelectorAll('model-response')[1] as HTMLElement)).toBe(true);
+  });
+
+  it("the real image-gen fixture: removing one finished turn's footer cuts the window there; putting it back restores it", () => {
+    const doc = showFixture('image-gen');
+    const footer = doc.querySelectorAll('.response-footer.complete')[2]!;
+    const parent = footer.parentElement!;
+    footer.remove();
+    expect(adapter.getAllMessages()).toHaveLength(4); // turns 1-2 placed; turn 3 and everything below it waits
+    parent.appendChild(footer);
+    expect(adapter.getAllMessages()).toHaveLength(8);
+  });
+
+  it('a still-streaming turn (pending blocks, footer not complete) is refused, and the turns above it are read', () => {
+    const chat = nextChat();
+    const doc = show(chat, [turn('aa01', chat), turn('aa02', chat, { pending: true, finished: false })]);
+    expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
+    const p = doc.querySelectorAll('model-response p')[1]!;
+    expect(adapter.explainBlockedReason!(p)).toMatch(/still being written/);
+    expect(adapter.getMessageForNode(doc.querySelectorAll('model-response p')[0]!)).not.toBeNull();
+  });
+
   it('cuts at a turn with no id (a new turn, briefly); the last position is the last turn above it, since a new tail only follows it', () => {
     const chat = nextChat();
     show(chat, [turn('aa01', chat), turn('aa02', chat, { noId: true })]);
@@ -463,6 +504,11 @@ describe('a highlight inside an excluded part gets a reason, never an explanatio
     expect(blocked(docOf().querySelector('single-image')!)).toMatch(/Images and their captions/);
   });
 
+  it('a generated image (its Edit button)', () => {
+    showFixture('image-gen');
+    expect(blocked(docOf().querySelector('generated-image button')!)).toMatch(/Images and their captions/);
+  });
+
   it('code the model ran', () => {
     showFixture('math');
     expect(blocked(docOf().querySelector('code-block pre')!)).toMatch(/code the model ran/);
@@ -532,6 +578,17 @@ describe('getParagraphAround: the paragraph as it is indexed', () => {
   });
 });
 
+describe('a generated image (image-gen fixture)', () => {
+  it('its turn is read as the constant placeholder, so later turns can refer to it', async () => {
+    const { GENERATED_IMAGE_PLACEHOLDER } = await import('./geminiAppBlocks');
+    showFixture('image-gen');
+    const messages = adapter.getAllMessages();
+    expect(messages).toHaveLength(8);
+    expect(adapter.getMessageContent(messages[3]!.element)).toBe(GENERATED_IMAGE_PLACEHOLDER);
+    for (const m of messages) expect(adapter.getMessageContent(m.element).trim(), m.id).not.toBe('');
+  });
+});
+
 describe('debug: unrecognised rows and unfamiliar parts (structure only)', () => {
   it('reports an unfamiliar component holding text in an answer, by tag, never its text', () => {
     const chat = nextChat();
@@ -539,6 +596,22 @@ describe('debug: unrecognised rows and unfamiliar parts (structure only)', () =>
     const rows = adapter.getUnrecognizedRowIds();
     expect(rows.some((r) => r.includes('unfamiliar flight-card'))).toBe(true);
     expect(rows.join(' ')).not.toContain('Secret');
+  });
+
+  it("says WHERE the odd text sits (tags and first classes) and the turn element's tag and attribute names, never text or values", () => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat, { answer: 'Kept.</p><flight-card class="fc"><p>Secret flight text</p></flight-card><p>more' })]);
+    const row = adapter.getUnrecognizedRowIds().find((r) => r.includes('flight-card'))!;
+    expect(row).toContain('div[class id]'); // the turn: tag and attribute NAMES
+    expect(row).toContain('flight-card.fc > p'); // the path to the odd text
+    expect(row).not.toContain('Secret');
+    expect(row).not.toContain('aa01"'); // no attribute values
+  });
+
+  it('a filled hint slot beside a generated image is excluded, so it is no longer reported (live: the "Array(1)" in the image chat)', () => {
+    const doc = showFixture('image-gen');
+    doc.querySelector('elicitations')!.innerHTML = '<div><span>You can also:</span><button>Create a reusable style</button></div>';
+    expect(adapter.getUnrecognizedRowIds()).toEqual([]);
   });
 
   it('reports nothing on the real fixtures', () => {

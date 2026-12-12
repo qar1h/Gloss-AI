@@ -29,6 +29,7 @@
 import type { Block } from '../rag/types';
 import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, isNonText, readableText } from './nonText';
+import { firstClass } from './structure';
 
 /** Why a highlight inside an excluded part gets a popup reason instead of an explanation (geminiApp.ts words it). */
 export type ExclusionReason = 'thinking' | 'card' | 'image' | 'ran-code';
@@ -45,7 +46,16 @@ export interface Exclusion {
   holdsText: boolean;
   /** Set when a highlight inside it gets a reason in the popup. */
   reason?: ExclusionReason;
+  /**
+   * Constant text read IN PLACE of the excluded part, so the message still says something was there
+   * (and later turns that refer to it make sense). Constant, so nothing inside it (view state,
+   * transient hints) can change the message's text or hash.
+   */
+  placeholder?: string;
 }
+
+/** What a generated image reads as. "Gemini app" (not a bare "Gemini"): the site made it, not our LLM. */
+export const GENERATED_IMAGE_PLACEHOLDER = '[the Gemini app generated an image here]';
 
 const sel =
   (selector: string) =>
@@ -115,6 +125,20 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     reason: 'card',
   },
   {
+    name: 'generated image',
+    // The whole component: the image, its Edit button and overflow menu (image-gen, turn 2), and
+    // anything else the site shows over it. In the B17 run (18:57) the turn read as editing hints
+    // ("Editing is now more precise…", "Edit"); the fixture, saved later, has only the Edit button,
+    // so where the other hints sat is not known (see 'image suggestions'). Before 'inserted image'
+    // so the single-image inside it is not what matches.
+    matches: sel('generated-image'),
+    why: 'an image the site generated as the answer; read as one constant placeholder (never its alt text, buttons or hints), so a later turn that refers to it still makes sense',
+    seenIn: f('image-gen'),
+    holdsText: true,
+    reason: 'image',
+    placeholder: GENERATED_IMAGE_PLACEHOLDER,
+  },
+  {
     name: 'inserted image',
     matches: sel('single-image'),
     why: 'an image the site inserted into the answer, with its caption and credit; images are out of scope (decisions 4 and 7)',
@@ -163,6 +187,18 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     matches: sel('freemium-rag-disclaimer, freemium-file-upload-near-quota-disclaimer, freemium-file-upload-quota-exceeded-disclaimer'),
     why: 'notices about the account plan and upload quota',
     seenIn: f('code', 'stopped'),
+    holdsText: false,
+  },
+  {
+    name: 'image suggestions',
+    // Empty in the fixture. In the B17 run (18:57) the image turn read "You can also: / Create a
+    // reusable style from this image" for a moment, and the debug log had one entry (not expanded).
+    // INFERRED, not seen: this is the only element beside the image the reader did not know, and
+    // the reader reads text inside an unknown element, which is exactly what that entry reports.
+    // Live line B17c checks it while the hints show.
+    matches: sel('elicitations'),
+    why: "a slot beside a generated image, apparently for the site's suggestions ('You can also: …'), filled for a moment after the image appears",
+    seenIn: f('image-gen'),
     holdsText: false,
   },
   { name: 'attachments', matches: sel('user-query-file-carousel'), why: 'the files attached to a question (their names, a preview); contents are never on the page', seenIn: f('attachment'), holdsText: false },
@@ -286,7 +322,7 @@ function lineText(el: Element, trace?: Trace): string {
       const excluded = exclusionOf(e);
       if (excluded) {
         markAll(e, `excluded ${excluded.name}`, trace);
-        out += SEAM;
+        out += excluded.placeholder ? `${SEAM}${excluded.placeholder}${SEAM}` : SEAM;
       } else if (isFormula(e) && !e.classList.contains('math-block')) {
         out += formulaText(e, trace);
       } else if (e.matches(NESTED)) {
@@ -353,7 +389,11 @@ function isInline(el: Element): boolean {
 /** One element at block level. */
 function readBlock(el: Element, out: Block[], trace?: Trace): void {
   const excluded = exclusionOf(el);
-  if (excluded) return markAll(el, `excluded ${excluded.name}`, trace);
+  if (excluded) {
+    markAll(el, `excluded ${excluded.name}`, trace);
+    if (excluded.placeholder) push(out, 'paragraph', excluded.placeholder);
+    return;
+  }
   const tag = el.tagName.toLowerCase();
 
   if (isFormula(el) && el.classList.contains('math-block')) return push(out, 'paragraph', formulaText(el, trace));
@@ -393,7 +433,12 @@ function readContainer(el: Element, out: Block[], trace?: Trace): void {
     const excluded = exclusionOf(child);
     if (excluded) {
       markAll(child, `excluded ${excluded.name}`, trace);
-      run += SEAM;
+      if (excluded.placeholder) {
+        flush();
+        push(out, 'paragraph', excluded.placeholder);
+      } else {
+        run += SEAM;
+      }
     } else if (isInline(child)) {
       run += isFormula(child) ? formulaText(child, trace) : `${SEAM}${lineText(child, trace)}${SEAM}`;
     } else {
@@ -499,7 +544,7 @@ export interface TextAccount {
 function pathOf(node: Node, root: Element): string {
   const parts: string[] = [];
   for (let el = node.parentElement; el && el !== root.parentElement; el = el.parentElement) {
-    const cls = el.classList?.[0];
+    const cls = firstClass(el);
     parts.unshift(`${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`);
   }
   return parts.join(' > ');

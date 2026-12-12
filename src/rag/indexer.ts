@@ -1,4 +1,5 @@
 import { requireAdapter } from '@/sites';
+import { unreadRowsLog } from '@/sites/structure';
 import type { SiteMessage } from '@/sites/types';
 import { getSettings, type Settings } from '@/options/storage';
 import { chunkMessage, CHUNKER_VERSION } from './chunker';
@@ -100,7 +101,7 @@ export async function runIndexPass(): Promise<void> {
   if (settings.debugEnabled) {
     const unrecognized = adapter.getUnrecognizedRowIds();
     if (unrecognized.length > 0) {
-      console.log('[highlight-explainer] rows with no recognized role/id (never indexed):', unrecognized);
+      console.log(unreadRowsLog(unrecognized));
     }
   }
 

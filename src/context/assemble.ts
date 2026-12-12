@@ -249,6 +249,11 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
       `the question that produced this message isn't loaded: the page has a gap right before message ${focal.source.id}, so no question was sent (the nearest mounted user message is not it)`,
     );
   }
+  for (const id of focal.emptyRecent ?? []) {
+    warnings.push(
+      `nearby message ${id} was not sent: message ${id} has no readable text (only an image, an attachment, or parts the reader leaves out)`,
+    );
+  }
   if (focal.orderStatus.note) warnings.push(`page note: ${focal.orderStatus.note}`);
   warnings.push(...(input.indexWarnings ?? []));
   if (focal.recentShortfall) {

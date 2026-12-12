@@ -344,6 +344,7 @@ describe('chatgptAdapter: turns that are not the usual user + assistant pair', (
     show(chat, [turn('a'), turn('b', { assistantRenderers: 2 }), turn('c')]);
     expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant'), P(5002, 'user'), P(5002, 'assistant')]);
     expect(adapter.getUnrecognizedRowIds().join(' ')).toMatch(/\bb\b/);
+    expect(adapter.getUnrecognizedRowIds().join(' ')).toContain('div[data-turn-key]'); // the turn's tag and attribute names
     expect(adapter.getMessageForNode(document.querySelectorAll('[data-dil-message-id]')[1]!)).toBeNull();
   });
 });

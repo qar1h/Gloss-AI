@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseHTML } from 'linkedom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { elementShape } from './structure';
 import type { SiteAdapter } from './types';
 
 let adapter: SiteAdapter;
@@ -122,7 +123,8 @@ describe('claude adapter, 2026-12 layout', () => {
     const doc = loadDom(FIXTURE);
     row(doc, 0).querySelector('article[data-transcript-row]')!.setAttribute('data-perf-row', 'assistant');
     expect(adapter.getAllMessages().map((m) => m.id)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
-    expect(adapter.getUnrecognizedRowIds()).toEqual(['0']);
+    expect(adapter.getUnrecognizedRowIds()).toEqual([`0: ${elementShape(row(doc, 0))}`]);
+    expect(adapter.getUnrecognizedRowIds()[0]).toMatch(/^0: div\[.*data-index.*\]$/);
   });
 });
 
@@ -141,7 +143,7 @@ describe('an answer with more than one Prose (not seen yet) is refused, not read
     const doc = withSecondProse();
     vi.spyOn(console, 'info').mockImplementation(() => {});
     expect(adapter.getAllMessages().map((m) => m.id)).toEqual(['0', '1', '2', '4', '5', '6', '7']);
-    expect(adapter.getUnrecognizedRowIds()).toEqual(['3']);
+    expect(adapter.getUnrecognizedRowIds()).toEqual([`3: ${elementShape(row(doc, 3))}`]);
     const p = row(doc, 3).querySelector('[data-cds="Prose"] p')!;
     expect(adapter.getMessageForNode(p.firstChild!)).toBeNull();
     expect(adapter.explainBlockedReason?.(p.firstChild!)).toMatch(/more than one text body/);

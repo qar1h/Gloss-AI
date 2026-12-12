@@ -25,6 +25,7 @@
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import type { Block } from '../rag/types';
 import type { OrderStatus } from '../context/types';
+import { elementShape, firstClass } from './structure';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable under vitest
 import { NAMESPACE_SEPARATOR } from '../rag/namespace';
 import {
@@ -56,6 +57,8 @@ const sequences = new Map<string, TurnSequence>();
 
 interface TurnView {
   key: string;
+  /** The turn's own element (for debug descriptions of its structure). */
+  element: HTMLElement;
   slot: number;
   user: HTMLElement | null;
   assistant: HTMLElement | null;
@@ -250,6 +253,7 @@ function readSnapshot(): Snapshot | null {
     const assistants = el.querySelectorAll<HTMLElement>(ASSISTANT);
     const view: TurnView = {
       key: el.id,
+      element: el,
       slot: observation.slots[i]!,
       user: users[0] ?? null,
       assistant: assistants[0] ?? null,
@@ -315,7 +319,7 @@ const REASONS: Record<ExclusionReason, string> = {
 function pathFrom(start: Element | null, turn: Element): string[] {
   const path: string[] = [];
   for (let el: Element | null = start; el && path.length < 16; el = el.parentElement) {
-    const cls = el.classList?.[0];
+    const cls = firstClass(el);
     path.push(`${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`);
     if (el === turn) break;
   }
@@ -536,16 +540,23 @@ export const geminiAppAdapter: SiteAdapter = {
     // Debug only (the indexer logs it with the debug toggle on). Structure only, never text.
     const snapshot = readSnapshot();
     if (!snapshot) return [];
-    const rows = snapshot.turns.filter((t) => !t.recognized).map((t) => `turn ${short(t.key)} (more than one question or answer)`);
+    const rows = snapshot.turns
+      .filter((t) => !t.recognized)
+      .map((t) => `turn ${short(t.key)} ${elementShape(t.element)} (more than one question or answer)`);
     if (snapshot.detached) rows.push(`${snapshot.turns.length} turns not connected to the indexed part of the chat`);
     // The live counterpart of the accounting test: text read from a component nobody has looked at,
     // or text the reader could not place. Either means a layout to capture and teach.
     for (const turn of snapshot.turns) {
       if (!turn.recognized) continue;
       const account = [...(turn.user ? accountUser(turn.user) : []), ...(turn.assistant ? accountAnswer(turn.assistant) : [])];
-      const odd = [...new Set(account.filter((a) => a.mark === 'unread' || a.mark.startsWith('unfamiliar')).map((a) => a.mark))];
+      // Where each odd piece sits, by tags and first classes (the accounting path), never its text.
+      const odd = [
+        ...new Set(account.filter((a) => a.mark === 'unread' || a.mark.startsWith('unfamiliar')).map((a) => `${a.mark} at ${a.path}`)),
+      ];
       if (odd.length > 0) {
-        rows.push(`turn ${short(turn.key)}: ${odd.join(', ')} (unfamiliar parts are still read, unread text is left out; capture this layout)`);
+        rows.push(
+          `turn ${short(turn.key)} ${elementShape(turn.element)}: ${odd.join('; ')} (unfamiliar parts are still read, unread text is left out; capture this layout)`,
+        );
       }
     }
     return rows;
