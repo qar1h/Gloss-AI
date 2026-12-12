@@ -1,11 +1,17 @@
 import { requireAdapter } from '@/sites';
+import { unreadRowsLog } from '@/sites/structure';
 import type { SiteMessage } from '@/sites/types';
 import { getSettings, type Settings } from '@/options/storage';
 import { chunkMessage, CHUNKER_VERSION } from './chunker';
 import { hashText } from './hash';
 import { positionFromId } from './positionId';
 import { ensureIndexGeneration, onIndexWiped } from './generation';
-import { embedTexts, EMBEDDING_VERSION } from './embedder';
+import { onIndexPassRequested } from './indexRequests';
+import { holdPageLoadLock, openPageLoads } from './pageLoadLock';
+import { describeLoads } from './loads';
+import { VECTOR_CACHE_MAX_AGE_MS, vectorCacheKey } from './vectorCache';
+import { namespacePrefix } from './namespace';
+import { embedTexts, EMBEDDING_VERSION, getEmbedStats } from './embedder';
 import { buildEmbedInputForChunk, buildSearchQueryText } from './query';
 import { searchChunks } from './search';
 import { RRF_DEPTH } from './fusion';
@@ -19,6 +25,10 @@ import {
   getAllEmbeddings,
   getAllMessageRecords,
   getMessageRecord,
+  getMessageRecordsByPrefix,
+  getCachedVectors,
+  putCachedVectors,
+  pruneVectorCache,
   putEmbedding as putEmbeddingRecord,
   replaceMessage,
 } from './store';
@@ -91,7 +101,7 @@ export async function runIndexPass(): Promise<void> {
   if (settings.debugEnabled) {
     const unrecognized = adapter.getUnrecognizedRowIds();
     if (unrecognized.length > 0) {
-      console.log('[highlight-explainer] rows with no recognized role/id (never indexed):', unrecognized);
+      console.log(unreadRowsLog(unrecognized));
     }
   }
 
@@ -295,6 +305,21 @@ function needsEmbedding(chunk: Chunk, existing: EmbeddingStatus | undefined): bo
  * (one round trip per chunk would be far slower), and yields between batches for the same
  * reason the per-message chunking loop above does.
  */
+/** This tab's embedding work, for `__glossEmbedStats()`: vectors reused from the cache vs computed. */
+const embedCounters = { fromCache: 0, embedded: 0 };
+
+let vectorCachePruned = false;
+/** Once per page load: drop cache entries nobody has used for VECTOR_CACHE_MAX_AGE_MS. */
+async function pruneVectorCacheOnce(): Promise<void> {
+  if (vectorCachePruned) return;
+  vectorCachePruned = true;
+  try {
+    await pruneVectorCache(Date.now() - VECTOR_CACHE_MAX_AGE_MS);
+  } catch (error) {
+    console.warn('[highlight-explainer] could not prune the embedding cache:', error instanceof Error ? error.message : error);
+  }
+}
+
 async function embedPendingChunks(conversationId: string): Promise<void> {
   const chunks = await getAllChunks(conversationId);
   const statuses = await getEmbeddingStatuses(conversationId);
@@ -308,6 +333,7 @@ async function embedPendingChunks(conversationId: string): Promise<void> {
   for (const list of chunksByMessage.values()) list.sort((a, b) => a.chunkIndex - b.chunkIndex);
 
   const pending = chunks.filter((c) => needsEmbedding(c, statuses.get(c.id)));
+  if (pending.length > 0) await pruneVectorCacheOnce();
 
   for (let i = 0; i < pending.length; i += EMBED_BATCH_SIZE) {
     const batch = pending.slice(i, i + EMBED_BATCH_SIZE);
@@ -319,27 +345,48 @@ async function embedPendingChunks(conversationId: string): Promise<void> {
       return buildEmbedInputForChunk(chunk.text, previous, next);
     });
 
+    const done = (chunk: Chunk, vector: number[]) =>
+      writeEmbedding({
+        chunkId: chunk.id,
+        conversationId,
+        vector,
+        embeddingVersion: EMBEDDING_VERSION,
+        chunkTextHash: chunk.textHash, // this load's own chunk: the vector is of exactly its input
+        status: 'done',
+        failureCount: 0,
+        embeddedAt: Date.now(),
+      });
+
+    // Vectors already computed for exactly these inputs, by any page load or tab of the site.
+    const keys = await Promise.all(inputs.map((input) => vectorCacheKey(input)));
+    let cached = new Map<string, number[]>();
     try {
-      const vectors = await embedTexts(inputs);
-      await Promise.all(
-        batch.map((chunk, idx) =>
-          writeEmbedding({
-            chunkId: chunk.id,
-            conversationId,
-            vector: vectors[idx]!,
-            embeddingVersion: EMBEDDING_VERSION,
-            chunkTextHash: chunk.textHash,
-            status: 'done',
-            failureCount: 0,
-            embeddedAt: Date.now(),
-          }),
-        ),
-      );
+      cached = await getCachedVectors(keys);
+    } catch (error) {
+      console.warn('[highlight-explainer] could not read the embedding cache; embedding this batch:', error instanceof Error ? error.message : error);
+    }
+    const hitIndexes = batch.map((_, i) => i).filter((i) => cached.has(keys[i]!));
+    await Promise.all(hitIndexes.map((i) => done(batch[i]!, cached.get(keys[i]!)!)));
+    embedCounters.fromCache += hitIndexes.length;
+    const missIndexes = batch.map((_, i) => i).filter((i) => !cached.has(keys[i]!));
+    const misses = missIndexes.map((i) => batch[i]!);
+
+    try {
+      if (misses.length > 0) {
+        const vectors = await embedTexts(missIndexes.map((i) => inputs[i]!));
+        await Promise.all(misses.map((chunk, j) => done(chunk, vectors[j]!)));
+        embedCounters.embedded += misses.length;
+        try {
+          await putCachedVectors(missIndexes.map((i, j) => ({ key: keys[i]!, vector: vectors[j]! })));
+        } catch (error) {
+          console.warn('[highlight-explainer] could not write the embedding cache:', error instanceof Error ? error.message : error);
+        }
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown embedding error.';
       let exhausted = 0;
       await Promise.all(
-        batch.map((chunk) => {
+        misses.map((chunk) => {
           // Only count repeats of the *same* attempt: a different chunk hash or embedding
           // version is a fresh situation and starts the count over.
           const previous = statuses.get(chunk.id);
@@ -363,7 +410,7 @@ async function embedPendingChunks(conversationId: string): Promise<void> {
         }),
       );
       console.warn(
-        `[highlight-explainer] failed to embed a batch of ${batch.length} chunk(s): ${message}` +
+        `[highlight-explainer] failed to embed ${misses.length} chunk(s): ${message}` +
           (exhausted > 0
             ? ` — ${exhausted} of them have now failed ${MAX_EMBED_ATTEMPTS} times and won't be retried until their text or the embedding version changes.`
             : ' — will retry next pass.'),
@@ -408,7 +455,7 @@ async function dumpChunks(conversationId: string): Promise<void> {
 
 async function dumpSearch(conversationId: string, text: string, k: number): Promise<void> {
   const queryText = buildSearchQueryText(text, text);
-  const [queryVector] = await embedTexts([queryText]);
+  const [queryVector] = await embedTexts([queryText], 'query');
   const results = await searchChunks(conversationId, queryVector!, k);
 
   console.table(
@@ -462,7 +509,7 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
 
   let queryVector: number[] | null = null;
   try {
-    const [vector] = await embedTexts([buildSearchQueryText(highlight, paragraph)]);
+    const [vector] = await embedTexts([buildSearchQueryText(highlight, paragraph)], 'query');
     queryVector = vector ?? null;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -481,6 +528,15 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
 }
 
 export function initIndexer(): () => void {
+  // Taken at once, so other tabs see this load as open from the start (live re-test of B8: it used
+  // to appear at the first index pass, about 2 s after the chat rendered). The wipe in generation.ts
+  // still awaits the same lock before anything is written or purged.
+  const pageLoadToken = requireAdapter().pageLoadToken;
+  if (pageLoadToken) void holdPageLoadLock(pageLoadToken);
+
+  // A requested pass starts now (or right after the one in flight), not after the debounce: a
+  // streaming answer resets the debounce on every mutation (review M3).
+  onIndexPassRequested(startIndexPass);
   let observedFeed: HTMLElement | null = null;
   const feedObserver = new MutationObserver(() => scheduleIndexPass());
 
@@ -548,6 +604,52 @@ export function initIndexer(): () => void {
       if (!id) return;
       await dumpHybrid(id, text, k, depth);
     };
+
+  // The offscreen queue's counters, shared by every tab: throughput and how long queries waited.
+  (window as unknown as { __glossEmbedStats?: () => Promise<void> }).__glossEmbedStats = async () => {
+    const result = await getEmbedStats();
+    if (!result.ok) {
+      console.log(`[highlight-explainer] no embedding stats: ${result.error}`);
+      return;
+    }
+    const { stats } = result;
+    const minutes = ((Date.now() - result.startedAt) / 60000).toFixed(1);
+    console.log(
+      `[highlight-explainer] embedding queue (all tabs), since the offscreen document started ${minutes} min ago; indexing runs ${stats.indexSlice} text(s) per model call, a query goes next:`,
+    );
+    console.table(
+      (['query', 'index'] as const).map((kind) => ({
+        kind,
+        texts: stats[kind].texts,
+        calls: stats[kind].calls,
+        'model time (s)': (stats[kind].busyMs / 1000).toFixed(1),
+        'texts/s': stats[kind].textsPerSecond.toFixed(2),
+        'avg chars': stats[kind].texts > 0 ? Math.round(stats[kind].chars / stats[kind].texts) : 0,
+        'wait avg (ms)': stats[kind].avgWaitMs,
+        'wait max (ms)': stats[kind].maxWaitMs,
+      })),
+    );
+    console.log(
+      `[highlight-explainer] this tab: ${embedCounters.embedded} chunk(s) embedded by the model, ${embedCounters.fromCache} reused from the embedding cache (embedded earlier by another tab or page load).`,
+    );
+  };
+
+  // Read-only on purpose: no generation gate, so looking never purges anything (B8c checks the purge).
+  (window as unknown as { __glossLoads?: () => Promise<void> }).__glossLoads = async () => {
+    const adapter = requireAdapter();
+    const id = adapter.getConversationId();
+    const prefix = id ? namespacePrefix(id) : null;
+    if (!id || !prefix || !adapter.pageLoadToken) {
+      console.log('[highlight-explainer] this site keeps one index per chat, not one per page load (or there is no chat yet).');
+      return;
+    }
+    const records = await getMessageRecordsByPrefix(prefix);
+    const loads = [...new Set(records.map((r) => r.conversationId))];
+    const embeddings = (await Promise.all(loads.map((c) => getAllEmbeddings(c)))).flat();
+    const open = await openPageLoads(); // note: asking evicts this site's pages from the back/forward cache
+    console.log(`[highlight-explainer] index rows of this chat, per page load (this tab is ${adapter.pageLoadToken}):`);
+    console.table(describeLoads(prefix, records, embeddings, open, adapter.pageLoadToken));
+  };
 
   (window as unknown as { __glossResetFailedEmbeddings?: () => Promise<void> }).__glossResetFailedEmbeddings =
     async () => {

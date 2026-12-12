@@ -2,41 +2,127 @@
 // this file and nowhere else — verified against real markup saved in fixtures/
 // (fixtures/short-chat.html, fixtures/claude-user-message.html, fixtures/claude-message.html).
 //
-// Known shape of one message row (a `[data-testid="transcript-row"]`):
+// TWO layouts are read, because claude.ai changed its markup in 2026-12 and may roll it out
+// gradually. Both have one row per message, a `[data-testid="transcript-row"]` carrying:
 //   - `data-index`               stable-for-the-session position, used as the message id
-//   - `data-perf-row`            "human" | "assistant"
-//   - `data-perf-row-streaming`  "true" while the row is still being written, "false" once done
 //   - `data-last-message`        "true" only on the final row in the conversation
-//   User text lives at  [data-cds="UserMessage"] [data-testid="user-message"]
-//   Assistant text lives at [data-cds="Prose"] [data-perf-reply-text]
+//
+// Before 2026-12 (short-chat.html, long-chat-with-code.html; pinned by claude.golden.test.ts):
+//   - the row itself carries `data-perf-row` ("human" | "assistant") and `data-perf-row-streaming`
+//   - user text:      [data-cds="UserMessage"] [data-testid="user-message"]
+//   - assistant text: [data-cds="Prose"] [data-perf-reply-text]
 //     (this correctly excludes the "Thought for Xs" status pill, which is a sibling, not a parent)
+//
+// From 2026-12 (claude-conversation-2026-12.html; claudeNewLayout.test.ts):
+//   - `data-perf-row` and `data-perf-row-streaming` moved to the row's own
+//     `<article data-transcript-row>`; `data-perf-reply-text` is gone
+//   - user text:      unchanged
+//   - assistant text: [data-cds="AssistantMessage"] [data-cds="Prose"]; a screen-reader heading
+//     ("Claude responded: …") sits inside AssistantMessage but outside Prose, so it is not read
+//   - the feed element below was not in the capture; the rows' parent is watched instead
+//
+// Math (claude-math.html, 2026-12-12; claudeMath.test.ts): KaTeX. Each formula is a `.katex` holding
+// it three times (MathML, the TeX source in `annotation[encoding="application/x-tex"]`, the glyphs in
+// `.katex-html`); display math is a `span.katex-display` directly in the block container. A formula
+// is read once, from its TeX source, as `$…$` (`$$…$$` for display math), and display math is a
+// block of its own. Before this every formula was read three times and display math was dropped.
+//
+// The role comes first from the named component (UserMessage / AssistantMessage), which names it
+// directly, and otherwise from `data-perf-row`, which is on every row whatever its content (an
+// attachment-only question may have no text element). If the two disagree the row is not read.
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
+import { formulaSelected } from './formulaSelection';
+import { elementShape } from './structure';
+import { withListMarker } from './listMarkers';
+import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
 import type { Block, BlockType } from '@/rag/types';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: keeps this file loadable under vitest, which has no `@/` alias
 
 const ROW_SELECTOR = '[data-testid="transcript-row"]';
 const FEED_SELECTOR = 'div[role="feed"][data-perf-region="transcript"]';
-const USER_TEXT_SELECTOR = '[data-cds="UserMessage"] [data-testid="user-message"]';
-const ASSISTANT_TEXT_SELECTOR = '[data-cds="Prose"] [data-perf-reply-text]';
-const BLOCK_SELECTOR = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre';
+/** 2026-12: where a row's role and streaming flag live (before, on the row itself). */
+const ROW_STATE_SELECTOR = 'article[data-transcript-row][data-perf-row]';
+const USER_MESSAGE = '[data-cds="UserMessage"]';
+const ASSISTANT_MESSAGE = '[data-cds="AssistantMessage"]';
+const PROSE = '[data-cds="Prose"]';
+const USER_TEXT_SELECTOR = `${USER_MESSAGE} [data-testid="user-message"]`;
+const OLD_ASSISTANT_TEXT_SELECTOR = `${PROSE} [data-perf-reply-text]`;
+const DISPLAY_MATH = '.katex-display';
+const FORMULA = '.katex';
+const TEX_SOURCE = 'annotation[encoding="application/x-tex"]';
+const FORMULA_GLYPHS = '.katex-html';
+const BLOCK_SELECTOR = `p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, ${DISPLAY_MATH}`;
 
-function roleFromRow(row: HTMLElement): 'user' | 'assistant' | null {
-  const perfRow = row.dataset.perfRow;
+type Role = 'user' | 'assistant';
+
+/** The element carrying `data-perf-row`: the row (old layout) or its one article (2026-12). */
+function rowState(row: HTMLElement): HTMLElement | null {
+  if (row.dataset.perfRow !== undefined) return row;
+  const carriers = row.querySelectorAll<HTMLElement>(ROW_STATE_SELECTOR);
+  return carriers.length === 1 ? carriers[0]! : null;
+}
+
+function perfRole(row: HTMLElement): Role | null {
+  const perfRow = rowState(row)?.dataset.perfRow;
   if (perfRow === 'human') return 'user';
   if (perfRow === 'assistant') return 'assistant';
   return null;
+}
+
+/** 'conflict' when a row holds both components (never seen). */
+function namedRole(row: HTMLElement): Role | 'conflict' | null {
+  const user = row.querySelector(USER_MESSAGE) !== null;
+  const assistant = row.querySelector(ASSISTANT_MESSAGE) !== null;
+  if (user && assistant) return 'conflict';
+  return user ? 'user' : assistant ? 'assistant' : null;
+}
+
+/** Outermost Prose elements of a 2026-12 answer. */
+function prosesOf(answer: Element): Element[] {
+  return Array.from(answer.querySelectorAll(PROSE)).filter((p) => {
+    const outer = p.parentElement?.closest(PROSE);
+    return !outer || !answer.contains(outer);
+  });
+}
+
+/**
+ * Why a row can't be read, or null when it can. A 2026-12 answer with more than one Prose has
+ * not been seen: reading the first would drop the rest, reading all might take in text that is
+ * not the answer, so it is refused (visibly, by explainBlockedReason) until it is captured.
+ */
+function unreadableBecause(row: HTMLElement): 'role' | 'id' | 'prose' | null {
+  if (row.dataset.index === undefined) return 'id';
+  const named = namedRole(row);
+  const perf = perfRole(row);
+  if (named === 'conflict' || (named && perf && named !== perf) || (!named && !perf)) return 'role';
+  const answer = row.querySelector(ASSISTANT_MESSAGE);
+  if (answer && prosesOf(answer).length > 1) return 'prose';
+  return null;
+}
+
+function roleFromRow(row: HTMLElement): Role | null {
+  if (unreadableBecause(row) !== null) return null;
+  const named = namedRole(row);
+  return named === 'user' || named === 'assistant' ? named : perfRole(row);
+}
+
+/** The element holding a message's text, in whichever layout the row uses. */
+function contentElement(row: HTMLElement, role: Role): HTMLElement | null {
+  if (role === 'user') return row.querySelector<HTMLElement>(USER_TEXT_SELECTOR);
+  const answer = row.querySelector(ASSISTANT_MESSAGE);
+  if (answer) return (prosesOf(answer)[0] as HTMLElement | undefined) ?? null;
+  return row.querySelector<HTMLElement>(OLD_ASSISTANT_TEXT_SELECTOR);
 }
 
 function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-function textOf(row: HTMLElement, role: 'user' | 'assistant'): string {
-  const selector = role === 'user' ? USER_TEXT_SELECTOR : ASSISTANT_TEXT_SELECTOR;
-  const contentEl = row.querySelector(selector);
-  return normalizeWhitespace(contentEl?.textContent ?? '');
+function textOf(row: HTMLElement, role: Role): string {
+  const el = contentElement(row, role);
+  return normalizeWhitespace(el ? readableText(el) : '');
 }
 
 /**
@@ -46,12 +132,46 @@ function textOf(row: HTMLElement, role: 'user' | 'assistant'): string {
  * block's language label onto its first line), code keeps its newlines and indentation.
  * Falls back to the flat text only when the message has no recognised blocks at all.
  */
-function contentOf(row: HTMLElement, role: 'user' | 'assistant'): string {
-  const selector = role === 'user' ? USER_TEXT_SELECTOR : ASSISTANT_TEXT_SELECTOR;
-  const contentEl = row.querySelector<HTMLElement>(selector);
+function contentOf(row: HTMLElement, role: Role): string {
+  const contentEl = contentElement(row, role);
   if (!contentEl) return '';
   const blocks = getBlocks(contentEl);
-  return blocks.length > 0 ? blocksToText(blocks) : normalizeWhitespace(contentEl.textContent ?? '');
+  return blocks.length > 0 ? blocksToText(blocks) : normalizeWhitespace(readableText(contentEl));
+}
+
+/** Attribute names and component names in a row: its structure, never its text. */
+function rowStructure(row: HTMLElement): { attributes: string[]; components: string[]; proses: number } {
+  const attributes = new Set<string>();
+  const components = new Set<string>();
+  for (const el of [row, ...Array.from(row.querySelectorAll('*'))]) {
+    for (const a of Array.from(el.attributes)) if (a.name.startsWith('data-') || a.name === 'role') attributes.add(a.name);
+    const cds = el.getAttribute('data-cds');
+    if (cds) components.add(cds);
+  }
+  return { attributes: Array.from(attributes).sort(), components: Array.from(components).sort(), proses: row.querySelectorAll(PROSE).length };
+}
+
+/** Tag and attribute names from the selection up to the row, never text. */
+function pathFrom(start: Element | null, row: HTMLElement): string[] {
+  const path: string[] = [];
+  for (let el = start; el && el !== row.parentElement; el = el.parentElement) {
+    const names = Array.from(el.attributes).map((a) => a.name).filter((n) => n.startsWith('data-') || n === 'role');
+    path.push(names.length > 0 ? `${el.tagName.toLowerCase()}[${names.join(',')}]` : el.tagName.toLowerCase());
+  }
+  return path;
+}
+
+const layoutWarnedFor = new Set<string>();
+
+/** Once per chat: rows exist but not one is recognised, which means the site changed, not the chat. */
+function warnLayoutChanged(rows: HTMLElement[]): void {
+  const chat = claudeAdapter.getConversationId() ?? '(no chat id)';
+  if (layoutWarnedFor.has(chat)) return;
+  layoutWarnedFor.add(chat);
+  console.warn(
+    `[highlight-explainer] claude.ai: none of the ${rows.length} message rows on this page is recognised. The site's layout may have changed; Explain and indexing will not work here until the claude.ai adapter is updated. First row's structure:`,
+    rowStructure(rows[0]!),
+  );
 }
 
 function closestRow(node: Node): HTMLElement | null {
@@ -63,7 +183,35 @@ function allRows(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>(ROW_SELECTOR));
 }
 
+/** The formula (`.katex`) a node is in, or null. */
+function formulaRootAt(node: Node): Element | null {
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return el?.closest(FORMULA) ?? null;
+}
+
+/**
+ * A formula as it is written in the message text: its TeX source, `$$…$$` for display math and
+ * `$…$` inline. Without a TeX source (not seen) its rendered glyphs, once, never the MathML too.
+ */
+function formulaSource(formula: Element): string {
+  const tex = formula.querySelector(TEX_SOURCE)?.textContent ?? '';
+  if (!tex.trim()) return normalizeWhitespace((formula.querySelector(FORMULA_GLYPHS) ?? formula).textContent ?? '');
+  const source = normalizeWhitespace(tex);
+  return formula.closest(DISPLAY_MATH) ? `$$${source}$$` : `$${source}$`;
+}
+
+/** In a detached copy: every formula replaced by its source text, so it is read once. */
+function writeFormulas(clone: Element): void {
+  const doc = clone.ownerDocument;
+  for (const display of Array.from(clone.querySelectorAll(DISPLAY_MATH))) {
+    const formula = display.querySelector(FORMULA);
+    display.replaceWith(doc.createTextNode(formula ? ` ${formulaSource(formula)} ` : ' '));
+  }
+  for (const formula of Array.from(clone.querySelectorAll(FORMULA))) formula.replaceWith(doc.createTextNode(formulaSource(formula)));
+}
+
 function blockType(el: Element): BlockType {
+  if (el.matches(DISPLAY_MATH)) return 'paragraph';
   switch (el.tagName) {
     case 'PRE': return 'code';
     case 'BLOCKQUOTE': return 'blockquote';
@@ -75,10 +223,16 @@ function blockType(el: Element): BlockType {
 
 function blockText(el: Element, type: BlockType): string {
   if (type === 'code') {
-    return (el.textContent ?? '').replace(/^\n+/, '').replace(/\s+$/, '');
+    return readableText(el).replace(/^\n+/, '').replace(/\s+$/, '');
+  }
+  if (el.matches(DISPLAY_MATH)) {
+    const formula = el.querySelector(FORMULA);
+    return formula ? formulaSource(formula) : '';
   }
   const clone = el.cloneNode(true) as Element;
   clone.querySelectorAll('pre').forEach((pre) => pre.remove());
+  writeFormulas(clone);
+  stripNonText(clone);
   return normalizeWhitespace(clone.textContent ?? '');
 }
 
@@ -93,6 +247,7 @@ function blockText(el: Element, type: BlockType): string {
 function getBlocks(messageRoot: HTMLElement): Block[] {
   const candidates = Array.from(messageRoot.querySelectorAll<HTMLElement>(BLOCK_SELECTOR));
   const kept = candidates.filter((el) => {
+    if (el.closest(NON_TEXT_SELECTOR)) return false; // e.g. a <p> inside a <template> or <noscript>
     if (el.tagName === 'PRE') return true;
     if (el.closest('pre')) return false;
     const ancestorBlock = el.parentElement?.closest(BLOCK_SELECTOR);
@@ -100,7 +255,8 @@ function getBlocks(messageRoot: HTMLElement): Block[] {
   });
   return kept.map((el) => {
     const type = blockType(el);
-    return { type, text: blockText(el, type) };
+    // A nested <li> is never kept (its outer item owns its text), so only top-level items get a marker.
+    return { type, text: type === 'list-item' ? withListMarker(el, blockText(el, type)) : blockText(el, type) };
   });
 }
 
@@ -158,8 +314,10 @@ export const claudeAdapter: SiteAdapter = {
         )?.closest(BLOCK_SELECTOR)
       : null;
     // Same per-block text the chunker uses: a code block keeps its newlines (a flattened
-    // one-line "paragraph" would not even match the selection's own line breaks).
-    return block ? blockText(block, blockType(block)) : normalizeWhitespace(range.toString());
+    // one-line "paragraph" would not even match the selection's own line breaks). Display math
+    // inside a paragraph or list item is part of that block, as getBlocks indexes it.
+    const indexed = block?.matches(DISPLAY_MATH) ? (block.parentElement?.closest(BLOCK_SELECTOR) ?? block) : block;
+    return indexed ? blockText(indexed, blockType(indexed)) : normalizeWhitespace(range.toString());
   },
 
   getUserQuestionFor(assistantMessageId: string): QuestionLookup {
@@ -212,23 +370,28 @@ export const claudeAdapter: SiteAdapter = {
   },
 
   getTranscriptRoot(): HTMLElement | null {
-    return document.querySelector<HTMLElement>(FEED_SELECTOR);
+    // The feed (old layout) if it is there, else the rows' parent (the 2026-12 capture has no
+    // feed element). With no row yet this is null, and the indexer's poll tries again.
+    return document.querySelector<HTMLElement>(FEED_SELECTOR) ?? document.querySelector(ROW_SELECTOR)?.parentElement ?? null;
   },
 
   observedAttributes: ['data-perf-row-streaming', 'data-last-message'],
 
   getAllMessages(): SiteMessage[] {
-    return allRows()
+    const rows = allRows();
+    const messages = rows
       .map((row) => {
         const role = roleFromRow(row);
         const id = row.dataset.index;
         return role && id !== undefined ? { id, role, element: row } : null;
       })
       .filter((m): m is SiteMessage => m !== null);
+    if (rows.length > 0 && messages.length === 0) warnLayoutChanged(rows);
+    return messages;
   },
 
   isStreaming(el: HTMLElement): boolean {
-    return el.dataset.perfRowStreaming === 'true';
+    return rowState(el)?.dataset.perfRowStreaming === 'true';
   },
 
   getLastMessagePosition(): number | null {
@@ -238,17 +401,49 @@ export const claudeAdapter: SiteAdapter = {
     return Number.isNaN(n) ? null : n;
   },
 
+  getChatLength(): number | null {
+    // data-index counts every message from 0, so the last one's index + 1 is the chat's length.
+    const last = claudeAdapter.getLastMessagePosition();
+    return last === null ? null : last + 1;
+  },
+
   getMessageBlocks(el: HTMLElement): Block[] {
     const role = roleFromRow(el);
     if (!role) return [];
-    const selector = role === 'user' ? USER_TEXT_SELECTOR : ASSISTANT_TEXT_SELECTOR;
-    const contentEl = el.querySelector<HTMLElement>(selector);
+    const contentEl = contentElement(el, role);
     return contentEl ? getBlocks(contentEl) : [];
+  },
+
+  explainBlockedReason(node: Node): string | null {
+    if (!claudeAdapter.getConversationId()) return 'Open a saved chat to use Explain: this page has no chat yet.';
+    const row = closestRow(node);
+    if (!row) return 'This text is not part of a chat message, so there is nothing to explain.';
+    const because = unreadableBecause(row);
+    if (because === null) return null; // readable: nothing to explain away
+
+    const why =
+      because === 'prose'
+        ? "I can't read this answer: it has more than one text body, a layout I haven't seen yet."
+        : "I can't read this part of the chat: claude.ai's message layout may have changed (an unfamiliar message layout).";
+    // Structure only, never text: enough to capture the layout as a fixture and teach the adapter.
+    const start = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+    console.info('[highlight-explainer] cannot explain the selected part of the chat:', {
+      why,
+      row: row.dataset.index ?? '(no data-index)',
+      ...rowStructure(row),
+      selectedPath: pathFrom(start, row),
+    });
+    return why;
+  },
+
+  getFormulaHighlight(range: Range): string | null {
+    const formula = formulaSelected(range, formulaRootAt);
+    return formula ? formulaSource(formula) : null;
   },
 
   getUnrecognizedRowIds(): string[] {
     return allRows()
-      .filter((row) => roleFromRow(row) === null || row.dataset.index === undefined)
-      .map((row) => row.dataset.index ?? '(no data-index)');
+      .filter((row) => roleFromRow(row) === null)
+      .map((row) => `${row.dataset.index ?? '(no data-index)'}: ${elementShape(row)}`);
   },
 };

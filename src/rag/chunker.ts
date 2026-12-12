@@ -3,7 +3,14 @@ import { hashText } from './hash';
 
 // Bump this whenever the chunking rules below change, so the indexer can force
 // a clean re-chunk of every message even when its content hash hasn't changed.
-export const CHUNKER_VERSION = 1;
+// Also bump it when a READER starts producing different block text for the same page text: the
+// content hash is of the flat page text (getMessageText), so it cannot see that change.
+//   2 (2026-12-12): list items carry their marker ("1. ", "- ", sites/listMarkers.ts). Without
+//     the bump, claude.ai's stored chunks (its index outlives a page load) would keep the old text.
+//   3 (2026-12-12): claude.ai math is read once from its TeX source, and display math is no longer
+//     dropped (sites/claude.ts). claude.ai's stored chunks of messages with math held each formula
+//     three times and missed every display equation.
+export const CHUNKER_VERSION = 3;
 
 const MAX_CHUNK_WORDS = 180;
 const MERGE_THRESHOLD_WORDS = 20;

@@ -41,7 +41,7 @@ export function rawFocalForMessage(message: SiteMessage, highlight: string, para
 
 /**
  * Why a selection could not be explained, in a sentence for the popup, or null when the site has
- * nothing to say (the click then does nothing, as it always did on claude.ai). The message having
+ * nothing to say (the click then does nothing). The message having
  * been found but refused is the id guard above; anything else is the adapter's to explain.
  */
 export function whyNotExplainable(range: Range): string | null {
@@ -55,5 +55,7 @@ export function whyNotExplainable(range: Range): string | null {
 export function readRawFocal(range: Range, highlight: string): RawFocal | null {
   const message = requireAdapter().getMessageForNode(range.startContainer);
   if (!message) return null;
-  return rawFocalForMessage(message, highlight, requireAdapter().getParagraphAround(range));
+  // A selection that is all one formula is sent as that formula's source, not as its glyphs.
+  const formula = requireAdapter().getFormulaHighlight?.(range) ?? null;
+  return rawFocalForMessage(message, formula ?? highlight, requireAdapter().getParagraphAround(range));
 }

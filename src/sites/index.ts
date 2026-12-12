@@ -3,6 +3,7 @@
 
 import { chatgptAdapter } from './chatgpt';
 import { claudeAdapter } from './claude';
+import { geminiAppAdapter } from './geminiApp';
 import { siteForHostname } from './registry';
 import type { SiteAdapter } from './types';
 
@@ -11,6 +12,7 @@ export function getAdapter(): SiteAdapter | null {
   const site = siteForHostname(location.hostname);
   if (site === 'claude') return claudeAdapter;
   if (site === 'chatgpt') return chatgptAdapter;
+  if (site === 'gemini-app') return geminiAppAdapter;
   return null;
 }
 

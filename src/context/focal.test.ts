@@ -44,6 +44,12 @@ describe('finalizeFocal', () => {
     expect(finalizeFocal(raw, 2).question?.id).toBe('11');
   });
 
+  it('records that the question took one of the nearby slots (live check: "why only one recent message?")', () => {
+    expect(finalizeFocal(raw, 2).nearby).toEqual({ asked: 2, questionTookSlot: true });
+    const userRaw: RawFocal = { ...raw, source: msg('12', 'user'), question: null };
+    expect(finalizeFocal(userRaw, 2).nearby).toEqual({ asked: 2, questionTookSlot: false });
+  });
+
   it('count 0 means no recent messages (and must not mean "all of them")', () => {
     const focal = finalizeFocal(raw, 0);
     expect(focal.recent).toEqual([]);
@@ -53,6 +59,14 @@ describe('finalizeFocal', () => {
   it('keeps both neighbours when the source is a user message with no question', () => {
     const userRaw: RawFocal = { ...raw, source: msg('12', 'user'), question: null, preceding: [msg('9'), msg('10', 'user'), msg('11')] };
     expect(ids(finalizeFocal(userRaw, 2).recent)).toEqual(['10', '11']);
+  });
+
+  it('never keeps a recent message with no readable text (live: an image-only answer sent as an empty <message>)', () => {
+    const withEmpty = { ...raw, preceding: [msg('8'), { id: '9', role: 'assistant' as const, text: ' \n ' }, msg('10'), msg('11', 'user')] };
+    const focal = finalizeFocal(withEmpty, 4);
+    expect(ids(focal.recent)).toEqual(['8', '10']);
+    expect(focal.emptyRecent).toEqual(['9']);
+    expect(finalizeFocal(raw, 4).emptyRecent).toEqual([]);
   });
 
   it('demotes a recent message over the size limit: not in recent, and listed with its size', () => {

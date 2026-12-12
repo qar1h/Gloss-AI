@@ -4,8 +4,9 @@
 // one page load (ChatGPT, see sites/turnSequence.ts) must not let two tabs of the same chat write
 // the same rows, each in its own numbering: that would give chunks in the wrong order and no
 // error. So its conversation id is `<chat id>~<page load token>`, each load gets rows of its own,
-// and when a load starts it removes the rows of earlier loads of the same chat (they can only be
-// stale, or belong to a tab that will simply re-index what it still shows).
+// and when a load starts it removes the rows of earlier loads of the same chat whose tab is closed.
+// A tab that is still open keeps its rows: it holds a Web Lock for its load (rag/pageLoadLock.ts,
+// rag/generation.ts). Removing them was the v11 B8 bug, not a harmless clean-up.
 
 export const NAMESPACE_SEPARATOR = '~';
 
@@ -29,4 +30,28 @@ export function prefixRangeEnd(prefix: string): string {
 export function namespacePrefix(conversationId: string): string | null {
   const at = conversationId.indexOf(NAMESPACE_SEPARATOR);
   return at > 0 ? conversationId.slice(0, at + 1) : null;
+}
+
+/**
+ * The chat part every brand-new ChatGPT chat is filed under: `local-<uuid>` (sites/chatgpt.ts). Real
+ * chat ids are uuids and never start with it.
+ */
+export const LOCAL_CHAT_PREFIX = 'local-';
+
+/**
+ * Which rows a load may clean up when it first uses this conversation's index, if their load is
+ * closed: earlier loads of the same chat (`<chat>~`). A brand-new chat's temporary id lives for one
+ * page load only (after a reload the page shows the real id), so no later load opens it again; for
+ * those, the scope is every brand-new chat (`local-`), or their rows would never be removed.
+ */
+export function purgePrefix(conversationId: string): string | null {
+  const own = namespacePrefix(conversationId);
+  if (!own) return null;
+  return conversationId.startsWith(LOCAL_CHAT_PREFIX) ? LOCAL_CHAT_PREFIX : own;
+}
+
+/** The page-load token of a namespaced conversation id (what its page-load lock is named after). */
+export function loadTokenOf(conversationId: string): string | null {
+  const at = conversationId.indexOf(NAMESPACE_SEPARATOR);
+  return at > 0 ? conversationId.slice(at + 1) : null;
 }

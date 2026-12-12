@@ -159,17 +159,17 @@ describe('assistantBlocks: shapes the fixtures do not contain', () => {
   it('splits nested lists into their own items and keeps parent text out of the child', () => {
     const blocks = assistantBlocks(frag(`<ul><li><div><p>Parent</p></div><ul><li><div><p>Child one</p></div></li><li><div><p>Child two</p></div></li></ul></li><li><div><p>Sibling</p></div></li></ul>`));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'Parent' },
-      { type: 'list-item', text: 'Child one' },
-      { type: 'list-item', text: 'Child two' },
-      { type: 'list-item', text: 'Sibling' },
+      { type: 'list-item', text: '- Parent' },
+      { type: 'list-item', text: '  - Child one' },
+      { type: 'list-item', text: '  - Child two' },
+      { type: 'list-item', text: '- Sibling' },
     ]);
   });
 
   it('keeps a code block inside a list item as its own code block, not as text of the item', () => {
     const blocks = assistantBlocks(frag(`<ol><li><p>Run this:</p><div data-code-block="true"><div data-markdown-copy="exclude">Python</div><div data-code-block-source="true"><code>x = 1\ny = 2</code></div></div></li></ol>`));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'Run this:' },
+      { type: 'list-item', text: '1. Run this:' },
       { type: 'code', text: 'x = 1\ny = 2' },
     ]);
   });
@@ -226,8 +226,8 @@ describe('assistantBlocks: nothing dropped or glued (F3)', () => {
   it('keeps a list inside a blockquote as list items, without gluing the items together', () => {
     const blocks = assistantBlocks(frag('<blockquote><ul><li>one</li><li>two</li></ul></blockquote>'));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'one' },
-      { type: 'list-item', text: 'two' },
+      { type: 'list-item', text: '- one' },
+      { type: 'list-item', text: '- two' },
     ]);
   });
 
@@ -251,8 +251,8 @@ describe('assistantBlocks: nothing dropped or glued (F3)', () => {
   it('puts a space where block-level children meet, so words are not glued', () => {
     const blocks = assistantBlocks(frag('<ul><li>intro<ul><li>inner</li></ul>outro</li></ul>'));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'intro outro' },
-      { type: 'list-item', text: 'inner' },
+      { type: 'list-item', text: '- intro outro' },
+      { type: 'list-item', text: '  - inner' },
     ]);
     expect(assistantBlocks(frag('<p>one<br>two</p>'))).toEqual([{ type: 'paragraph', text: 'one two' }]);
     expect(assistantBlocks(frag('<div><div>alpha</div><div>beta</div></div>')).map((b) => b.text)).toEqual(['alpha', 'beta']);
@@ -305,5 +305,120 @@ describe('blockElementText', () => {
     expect(blockElementText(root.querySelector('#p')!)).toBe('Use $a+b$ now');
     expect(blockElementText(root.querySelector('#c')!)).toBe('x\n y');
     expect(blockElementText(root.querySelector('#l')!)).toBe('own'); // not the nested item's text
+  });
+});
+
+// Web citations (seen live 2026-12-05, chat with one source pill): the source-link pill's text
+// ("TVS Motor Company+1") leaked into the prompt as part of the sentence. The DOM below copies the
+// live probe's path from the pill's text node up to the list item, tags and attribute names exactly
+// (values only where the probe gave them). The captured fixture test is added when it arrives.
+describe('web citation pills', () => {
+  const pill = (label: string) =>
+    `<span data-d-component="popover-trigger" role="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">` +
+    `<span data-d-component="box"><div data-pill="" data-d-component="badge" data-variant="soft" data-d-hoverable="">` +
+    `<span><span data-d-component="text">${label}</span></span></div></span></span>`;
+  const answer = (inner: string) =>
+    frag(
+      `<div data-dil-source-message-id="m" data-markdown-copy="contents"><div><div data-theme="light">` +
+        `<div data-dil-response="" data-dil-message-id="m"><ul data-d-component="list"><li data-d-component="list-item">` +
+        `<div><div data-d-component="label"><p data-d-component="text"><span data-d-component="text">${inner}</span></p></div></div>` +
+        `</li></ul></div></div></div></div>`,
+    );
+
+  it('drops the pill and keeps the sentence around it', () => {
+    const root = answer(`The meter starts counting from 0 km when this warning appears. ${pill('Example Source+1')}`);
+    const text = joined(assistantBlocks(root));
+    expect(text).toBe('- The meter starts counting from 0 km when this warning appears.'); // the probe path's list item
+  });
+
+  it('keeps the words on both sides when the pill sits mid-sentence', () => {
+    const root = answer(`Water boils at about 93 °C ${pill('Example Source')} at that altitude.`);
+    expect(joined(assistantBlocks(root))).toBe('- Water boils at about 93 °C at that altitude.');
+  });
+
+  it('drops it from the paragraph around a highlight too', () => {
+    const root = answer(`Before the pill. ${pill('Example Source+1')}`);
+    expect(blockElementText(root.querySelector('p')!)).toBe('Before the pill.');
+  });
+
+  // The rule needs BOTH: the popover trigger (a control) and a pill inside it. A pill alone is answer
+  // content in the old conversation fixture ("Step 1 … Digit = 1" cards).
+  it('keeps a pill that is not inside a popover trigger (answer content)', () => {
+    const root = frag(
+      `<p data-d-component="text"><span data-d-component="text">Digit = <span data-pill="" data-d-component="badge">1</span></span></p>`,
+    );
+    expect(joined(assistantBlocks(root))).toBe('Digit = 1');
+  });
+
+  it('keeps a popover trigger with no pill (a link in the sentence, as in chatgpt-citations.html)', () => {
+    const root = frag(
+      `<p data-d-component="text">The <span data-d-component="popover-trigger" role="button">Andes</span> are high.</p>`,
+    );
+    expect(joined(assistantBlocks(root))).toBe('The Andes are high.');
+  });
+
+  it('still reads the old fixture\'s pill badges, which are answer content', () => {
+    const doc = fixtureDoc('chatgpt-conversation.html');
+    const all = Array.from(doc.querySelectorAll('[data-dil-message-id]')).map((r) => joined(assistantBlocks(r))).join('\n');
+    const pills = Array.from(doc.querySelectorAll('[data-pill]'));
+    expect(pills).toHaveLength(3);
+    for (const p of pills) expect(all).toContain(p.textContent!.replace(/\s+/g, ' ').trim());
+  });
+});
+
+// Reader-wide rule (2026-12-08), seen live here: a <style> inside the interactive graph widget put
+// ~900 characters of CSS into a prompt. The fixtures can't show it (the capture helper strips
+// <style> and <script>), so the DOMs are hand-built.
+describe('style, script, noscript and template are never read', () => {
+  const JUNK =
+    '<style>.graphable-junk { position: relative }</style><script>junkScript()</script>' +
+    '<noscript>junk noscript</noscript><template><p>junk template</p></template>';
+
+  it('in an answer: inline in a paragraph, as a block of its own, and in a list item', () => {
+    const root = frag(
+      `<p data-d-component="text">Kept before. ${JUNK} Kept after.</p>${JUNK}<ul><li>Item ${JUNK} kept.</li></ul>` +
+        `<div data-d-component="box"><div>Card ${JUNK}</div><div>text</div></div>`,
+    );
+    const text = joined(assistantBlocks(root));
+    expect(text).not.toMatch(/junk/i);
+    expect(text).toContain('Kept before. Kept after.');
+    expect(text).toContain('Item kept.');
+    expect(text).toContain('Card');
+    expect(blockElementText(root.querySelector('p')!)).toBe('Kept before. Kept after.');
+    expect(blockElementText(root.querySelector('li')!)).toBe('Item kept.');
+  });
+
+  it('in a question', () => {
+    const bubble = frag(`<div data-user-message-bubble=""><div class="whitespace-pre-wrap">Asked ${JUNK}here</div></div>`);
+    expect(joined(userBlocks(bubble))).not.toMatch(/junk/i);
+    expect(joined(userBlocks(bubble))).toContain('Asked');
+  });
+});
+
+// List numbers are drawn by CSS, not in the DOM text (src/sites/listMarkers.ts). Seen live
+// 2026-12-12: an <ol> "1. Saturn 2. Jupiter 3. Uranus" was read as "Saturn", "Jupiter", "Uranus".
+describe('list items keep their markers (numbers for <ol>, "-" for <ul>)', () => {
+  it('numbers the ordered list of the real conversation fixture, 1 to 5', () => {
+    const doc = fixtureDoc('chatgpt-conversation.html');
+    const blocks = Array.from(doc.querySelectorAll('[data-dil-message-id]')).flatMap((r) => assistantBlocks(r));
+    // Only list items: some headings of this chat start with a number of their own ("1. Quadratic …").
+    const numbered = texts(blocks.filter((b) => b.type === 'list-item')).filter((t) => /^\d+\. /.test(t));
+    expect(numbered.map((t) => t.split(' ')[0])).toEqual(['1.', '2.', '3.', '4.', '5.']);
+    expect(numbered[0]!.startsWith('1. Store the original')).toBe(true);
+    // Every <ul> item at the top level gets "- ", a nested one is indented under its parent.
+    expect(texts(blocks).some((t) => t.startsWith('- num = 121'))).toBe(true);
+    expect(texts(blocks).some((t) => t.startsWith('  - Example:'))).toBe(true);
+  });
+
+  it('respects <ol start>, and never marks a table row', () => {
+    const blocks = assistantBlocks(frag('<ol start="3"><li><p>Saturn</p></li><li><p>Jupiter</p></li></ol><table><tr><td>a</td><td>b</td></tr></table>'));
+    expect(texts(blocks)).toEqual(['3. Saturn', '4. Jupiter', 'a | b']);
+  });
+
+  it('the widget fixture\'s "Where:" list is a "-" list; its table rows are unmarked', () => {
+    const doc = fixtureDoc('chatgpt-code-math-table.html');
+    const blocks = assistantBlocks(doc.querySelector('[data-markdown-text-style="assistant-message"]')!);
+    expect(texts(blocks)).toContain('- $a$ = coefficient of $x^2$');
+    expect(texts(blocks)).toContain('a, b, c | Equation | Roots');
   });
 });

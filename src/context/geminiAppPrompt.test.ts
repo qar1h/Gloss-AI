@@ -1,0 +1,333 @@
+// v11 T4: an Explain click on the Gemini app, end to end, with only storage, the embedder and the
+// settings replaced (in memory). Everything else is the real code: the page is read by the real
+// Gemini app adapter and reader, indexed by the real indexer, read back by the real
+// prepareExplainPrompt and assembled by the real assembler.
+//
+// The recurring failure in this project is a well-formed prompt with the wrong content (CLAUDE.md,
+// "Development gotchas"). So what is checked is the prompt itself: every message number, the
+// before/after labels, the order of the sections and excerpts, and that nothing from an excluded
+// part or an unfinished turn got in.
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseHTML } from 'linkedom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({
+  db: {
+    records: new Map<string, unknown>(),
+    chunks: new Map<string, unknown>(),
+    embeddings: new Map<string, unknown>(),
+  },
+}));
+
+vi.mock('@/rag/store', () => {
+  const { db } = h;
+  const byConversation = <T extends { conversationId: string }>(map: Map<string, unknown>, id: string) =>
+    [...map.values()].filter((v) => (v as T).conversationId === id) as T[];
+  return {
+    getMessageRecord: async (key: string) => db.records.get(key),
+    getAllMessageRecords: async (id: string) => byConversation(db.records, id),
+    getMessageRecordsByPrefix: async (prefix: string) =>
+      [...db.records.values()].filter((v) => (v as { conversationId: string }).conversationId.startsWith(prefix)),
+    getAllChunks: async (id: string) => byConversation(db.chunks, id),
+    getIndexSnapshot: async (id: string) => ({
+      records: byConversation(db.records, id),
+      chunks: byConversation<{ conversationId: string; order: number }>(db.chunks, id).sort((a, b) => a.order - b.order),
+    }),
+    getAllEmbeddings: async (id: string) => byConversation(db.embeddings, id),
+    putEmbedding: async (e: { chunkId: string }) => void db.embeddings.set(e.chunkId, e),
+    deleteEmbedding: async (id: string) => void db.embeddings.delete(id),
+    getCachedVectors: async () => new Map<string, number[]>(),
+    putCachedVectors: async () => {},
+    pruneVectorCache: async () => 0,
+    replaceMessage: async (record: { key: string }, chunks: { id: string }[], previous: string[]) => {
+      const keep = new Set(chunks.map((c) => c.id));
+      for (const id of previous) {
+        db.chunks.delete(id);
+        if (!keep.has(id)) db.embeddings.delete(id);
+      }
+      db.records.set(record.key, record);
+      for (const c of chunks) db.chunks.set(c.id, c);
+    },
+    deleteMessage: async (record: { key: string; chunkIds: string[] }) => {
+      for (const id of record.chunkIds) {
+        db.chunks.delete(id);
+        db.embeddings.delete(id);
+      }
+      db.records.delete(record.key);
+    },
+  };
+});
+const embedState = vi.hoisted(() => ({ fail: null as null | Error }));
+vi.mock('@/rag/embedder', () => ({
+  EMBEDDING_VERSION: 1,
+  EMBEDDING_MODEL_ID: 'test-model',
+  embedTexts: async (texts: string[]) => {
+    if (embedState.fail) throw embedState.fail;
+    return texts.map(() => [1, 0]);
+  },
+}));
+const SETTINGS = {
+  debugEnabled: false,
+  retrievalK: 8,
+  promptBudgetTokens: 6000,
+  fullChatThresholdTokens: 6000,
+  recentMessageCount: 3,
+};
+vi.mock('@/options/storage', () => ({ getSettings: async () => SETTINGS }));
+
+import { runIndexPass } from '@/rag/indexer';
+import { readRawFocal } from '@/content/readFocal';
+import { finalizeFocal } from './focal';
+import { prepareExplainPrompt } from './gather';
+import { requireAdapter } from '@/sites';
+
+function loadPage(bodyHtml: string, pathname: string): Document {
+  const { document } = parseHTML(`<!doctype html><html><body>${bodyHtml}</body></html>`);
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.document = document;
+  g.location = { hostname: 'gemini.google.com', pathname };
+  return document as unknown as Document;
+}
+
+const SCROLLER = (inner: string) => `<infinite-scroller data-test-id="chat-history-container">${inner}</infinite-scroller>`;
+const jslog = (turnId: string, chat: string) =>
+  `188576;track:impression;BardVeMetadataKey:${btoa(JSON.stringify([[`r_${turnId}`, `c_${chat}`, null]]))}`;
+
+interface TurnOptions {
+  answerHtml?: string;
+  unfinished?: boolean;
+}
+function turn(id: string, chat: string, question: string, o: TurnOptions = {}): string {
+  return (
+    `<div class="conversation-container" id="${id}">` +
+    `<user-query><div class="query-text"><h5 class="cdk-visually-hidden">You said ${question}</h5><p class="query-text-line">${question}</p></div></user-query>` +
+    `<model-response><response-container jslog="${jslog(id, chat)}"><div class="response-content">` +
+    `<h6 class="cdk-visually-hidden">MODELSAIDLABEL</h6>` +
+    `<message-content><div class="markdown markdown-main-panel">${o.answerHtml ?? `<p>Answer to ${question}.</p>`}</div></message-content>` +
+    `<div class="response-footer gap${o.unfinished ? '' : ' complete'}"></div>` +
+    `</div></response-container>` +
+    `<response-element><follow-up>SUGGESTEDQUESTION</follow-up></response-element>` +
+    `</model-response></div>`
+  );
+}
+
+/** A fake selection: the text node it starts in, and the selected text. */
+function selection(node: Node, text: string): Range {
+  return { startContainer: node, commonAncestorContainer: node, toString: () => text } as unknown as Range;
+}
+
+function textNodeContaining(root: Element, needle: string): Node {
+  const walk = (n: Node): Node | null => {
+    if (n.nodeType === 3 && (n.textContent ?? '').includes(needle)) return n;
+    for (const c of Array.from(n.childNodes)) {
+      const hit = walk(c);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const hit = walk(root);
+  if (!hit) throw new Error(`no text node with ${needle}`);
+  return hit;
+}
+
+async function explain(range: Range, highlight: string) {
+  const raw = readRawFocal(range, highlight);
+  expect(raw, 'the selection was not readable').not.toBeNull();
+  const focal = finalizeFocal(raw!, SETTINGS.recentMessageCount);
+  return prepareExplainPrompt(requireAdapter().getConversationId(), focal, SETTINGS as never);
+}
+
+/** Every message_number in the prompt, in the order it appears, with the tag it is on. */
+function numbered(prompt: string): { tag: string; number: string; relation: string | null }[] {
+  return [...prompt.matchAll(/<(\w+) [^>]*message_number="(\d+)"([^>]*)>/g)].map((m) => ({
+    tag: m[1]!,
+    number: m[2]!,
+    relation: m[3]!.match(/relation="([^"]+)"/)?.[1] ?? null,
+  }));
+}
+
+beforeEach(() => {
+  h.db.records.clear();
+  h.db.chunks.clear();
+  h.db.embeddings.clear();
+});
+
+describe('a longer Gemini app chat: retrieval reaches past the nearby messages', () => {
+  const chat = 'aa00000000000001';
+  const TERM = 'zanzibarite';
+  const questions = ['first topic', 'where the term is defined', 'third topic', 'fourth topic', 'fifth topic', 'the term again'];
+  const answers: Record<number, string> = {
+    1: `<p>A ${TERM} is a made-up mineral used in this test.<sources-carousel-inline><source-inline-chip>CHIPTITLE</source-inline-chip></sources-carousel-inline> It is defined here.</p>`,
+    5: `<p>Here the ${TERM} comes up again, in the answer being explained.</p>`,
+  };
+  const page = () =>
+    SCROLLER('') +
+    SCROLLER(
+      questions.map((q, i) => turn(`ab${String(i).padStart(14, '0')}`, chat, q, answers[i] ? { answerHtml: answers[i] } : {})).join('') +
+        turn('ab99999999999999', chat, 'UNFINISHEDQUESTION', { answerHtml: '<p class="pending">UNFINISHEDANSWER</p>', unfinished: true }),
+    );
+
+  it('numbers, labels and orders everything in the prompt by the chat', async () => {
+    SETTINGS.fullChatThresholdTokens = 50; // force retrieval: the whole chat no longer fits
+    try {
+      const doc = loadPage(page(), `/app/${chat}`);
+      await runIndexPass();
+      const source = doc.getElementById('ab00000000000005')!.querySelector('message-content p')!;
+      const prepared = await explain(selection(textNodeContaining(source, TERM), TERM), TERM);
+      const prompt = prepared.assembled.prompt;
+
+      expect(prepared.assembled.report.mode).toBe('retrieval');
+      // Sections in their fixed order.
+      expect(prepared.assembled.sections.map((s) => s.name)).toEqual([
+        'instructions',
+        'excerpts',
+        'recent',
+        'message',
+        'question',
+        'highlight',
+        'paragraph',
+        'task',
+      ]);
+      // The explained answer is turn 6's (slot 5005), its question is the same turn's user message,
+      // the nearby messages are the two before that, in chat order.
+      const n = numbered(prompt);
+      expect(n.find((x) => x.tag === 'message_being_explained')).toEqual({ tag: 'message_being_explained', number: '10011', relation: null });
+      expect(n.find((x) => x.tag === 'user_question')?.number).toBe('10010');
+      expect(n.filter((x) => x.tag === 'message').map((x) => x.number)).toEqual(['10008', '10009']);
+      // Excerpts: in chat order, all before the explained message and labelled so, and including
+      // the answer where the term is defined (turn 2's answer, 10003), far from the nearby messages.
+      const excerpts = n.filter((x) => x.tag === 'excerpt');
+      expect(excerpts.map((x) => x.number)).toContain('10003');
+      expect(excerpts.map((x) => Number(x.number))).toEqual([...excerpts.map((x) => Number(x.number))].sort((a, b) => a - b));
+      for (const x of excerpts) expect(x.relation, x.number).toBe('before_explained_message');
+      // Nothing sent twice: no excerpt from a message already sent whole.
+      for (const x of excerpts) expect(['10008', '10009', '10010', '10011']).not.toContain(x.number);
+      // The defining sentence arrives whole, without the source title that sat inside it.
+      expect(prompt).toContain(`A ${TERM} is a made-up mineral used in this test. It is defined here.`);
+      // Nothing from an excluded part, and nothing from the unfinished turn.
+      for (const marker of ['CHIPTITLE', 'SUGGESTEDQUESTION', 'MODELSAIDLABEL', 'You said', 'UNFINISHEDQUESTION', 'UNFINISHEDANSWER']) {
+        expect(prompt, marker).not.toContain(marker);
+      }
+      expect(prepared.assembled.report.orderNote).toBeNull();
+    } finally {
+      SETTINGS.fullChatThresholdTokens = 6000;
+    }
+  });
+
+  // Live re-test of B8 (2026-12-05): the query embedding timed out and the report said "keyword
+  // search only", but 0 excerpts were sent and the popup said "Retrieval unavailable". With no query
+  // embedding, keyword search must still find the answer where the term is defined.
+  it('without a query embedding, keyword search still finds the defining answer, and says so', async () => {
+    SETTINGS.fullChatThresholdTokens = 50;
+    try {
+      const doc = loadPage(page(), `/app/${chat}`);
+      await runIndexPass();
+      embedState.fail = new Error('timed out after 8 s');
+      const source = doc.getElementById('ab00000000000005')!.querySelector('message-content p')!;
+      const prepared = await explain(selection(textNodeContaining(source, TERM), TERM), TERM);
+      const report = prepared.assembled.report;
+      expect(report.retrievalNote).toMatch(/keyword search only/);
+      expect(numbered(prepared.assembled.prompt).filter((x) => x.tag === 'excerpt').map((x) => x.number)).toContain('10003');
+      expect(report.excerptCount).toBeGreaterThan(0);
+      expect(report.search).toMatchObject({ queryEmbedded: false, embeddingHits: 0, keywordTerms: [TERM] });
+      expect(report.search!.keywordHits).toBeGreaterThan(0);
+      for (const row of report.candidates.filter((r) => r.decision === 'included')) expect(row.embeddingRank).toBeNull();
+    } finally {
+      embedState.fail = null;
+      SETTINGS.fullChatThresholdTokens = 6000;
+    }
+  });
+});
+
+describe('the real three-turn fixture: the whole chat fits', () => {
+  it('sends every message in chat order under its own number', async () => {
+    const html = readFileSync(resolve(__dirname, '../../fixtures/gemini-app-three-turns.html'), 'utf8');
+    const doc = loadPage(SCROLLER('') + html, '/app/98a367e48f8c978e');
+    await runIndexPass();
+    const answer = doc.getElementById('092f2a6ae2998aab')!.querySelector('message-content')!;
+    const prepared = await explain(selection(textNodeContaining(answer, 'Thursday'), 'Thursday'), 'Thursday');
+    const prompt = prepared.assembled.prompt;
+
+    const n = numbered(prompt);
+    expect(n.find((x) => x.tag === 'message_being_explained')?.number).toBe('10005');
+    expect(n.find((x) => x.tag === 'user_question')?.number).toBe('10004');
+    // Everything other than the explained turn, wherever it is sent, is before it and in order.
+    const others = n.filter((x) => x.tag === 'excerpt' || x.tag === 'message').map((x) => Number(x.number));
+    expect(others).toEqual([10000, 10001, 10002, 10003]);
+    expect(prompt).toContain('what day is it');
+    expect(prompt).not.toContain('You said');
+    expect(prompt).not.toContain('can make mistakes');
+  });
+});
+
+describe('a regenerate, then a click: the new answer under the old number, nothing of the old one', () => {
+  it('sends the regenerated text and none of the replaced text', async () => {
+    const chat = 'aa00000000000002';
+    const turns = (last: string, lastId: string) =>
+      SCROLLER('') +
+      SCROLLER(
+        turn('ac00000000000000', chat, 'first question') +
+          turn('ac00000000000001', chat, 'second question') +
+          turn(lastId, chat, 'third question', { answerHtml: `<p>${last}</p>` }),
+      );
+    loadPage(turns('OLDANSWER about lighthouses.', 'ac00000000000002'), `/app/${chat}`);
+    await runIndexPass();
+    expect(requireAdapter().getAllMessages().map((m) => m.id)).toEqual(['10000', '10001', '10002', '10003', '10004', '10005']);
+
+    const doc = loadPage(turns('NEWANSWER about lighthouses.', 'ad00000000000009'), `/app/${chat}`);
+    await runIndexPass();
+    const first = doc.getElementById('ac00000000000000')!.querySelector('message-content p')!;
+    const prepared = await explain(selection(textNodeContaining(first, 'Answer'), 'Answer'), 'Answer');
+    const prompt = prepared.assembled.prompt;
+
+    expect(prompt).toContain('NEWANSWER');
+    expect(prompt).not.toContain('OLDANSWER');
+    const n = numbered(prompt);
+    expect(n.find((x) => x.tag === 'message_being_explained')?.number).toBe('10001');
+    const later = n.filter((x) => x.relation === 'after_explained_message').map((x) => x.number);
+    expect(later).toContain('10005'); // the regenerated answer, under the number the old one had
+    expect(prepared.assembled.report.orderNote).toBeNull();
+  });
+});
+
+// v11 review, Important 1 (the reviewer's probe, kept as a test): while the replacement is still
+// being written, the replaced turns were still in the index and came back as excerpts "after" the
+// highlight, with no note: a well-formed prompt with text the chat no longer has.
+describe('a click while a regenerate or an edit is still being written: nothing of the replaced turns', () => {
+  const chat = 'aa00000000000003';
+  const ids = ['ae00000000000000', 'ae00000000000001', 'ae00000000000002', 'ae00000000000003'];
+  const full = () =>
+    SCROLLER('') +
+    SCROLLER(ids.map((id, i) => turn(id, chat, `question ${i}`, { answerHtml: `<p>OLDANSWER${i} about lighthouses.</p>` })).join(''));
+
+  async function clickInFirstAnswer(doc: Document) {
+    const first = doc.getElementById(ids[0]!)!.querySelector('message-content p')!;
+    return explain(selection(textNodeContaining(first, 'lighthouses'), 'lighthouses'), 'lighthouses');
+  }
+
+  it.each([
+    ['a regenerate, the new turn without an id yet', 3, true],
+    ['a regenerate, the new turn with its id, still writing', 3, false],
+    ['an edit of the second message, still writing', 1, false],
+  ] as const)('%s', async (_name, keep, noId) => {
+    loadPage(full(), `/app/${chat}`);
+    await runIndexPass();
+    expect(requireAdapter().getAllMessages()).toHaveLength(8);
+
+    let writing = turn('af00000000000009', chat, 'NEWQUESTION', { answerHtml: '<p class="pending">NEWANSWER</p>', unfinished: true });
+    if (noId) writing = writing.replace(' id="af00000000000009"', '');
+    const kept = ids.slice(0, keep).map((id, i) => turn(id, chat, `question ${i}`, { answerHtml: `<p>OLDANSWER${i} about lighthouses.</p>` }));
+    const doc = loadPage(SCROLLER('') + SCROLLER(kept.join('') + writing), `/app/${chat}`);
+    await runIndexPass();
+
+    const prepared = await clickInFirstAnswer(doc);
+    const prompt = prepared.assembled.prompt;
+    for (let i = keep; i < ids.length; i++) expect(prompt, `OLDANSWER${i}`).not.toContain(`OLDANSWER${i}`);
+    expect(prompt).not.toContain('NEWANSWER');
+    const lastKept = 10000 + keep * 2 - 1;
+    for (const x of numbered(prompt)) expect(Number(x.number), x.tag).toBeLessThanOrEqual(lastKept);
+    expect(prepared.assembled.report.orderNote).toBeNull();
+  });
+});

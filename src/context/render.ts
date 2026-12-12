@@ -109,8 +109,11 @@ export function buildSections(focal: FocalInput, groups: ExcerptGroup[]): Sectio
     sections.push({ name: 'excerpts', text: renderExcerptsSection(groups, sourceId) });
   }
 
-  if (focal.recent.length > 0) {
-    const messages = focal.recent
+  // finalizeFocal already leaves out a message with no text (and the report says so); this is the
+  // second guard, so an empty <message> can never reach the model from any path.
+  const recent = focal.recent.filter((m) => m.text.trim());
+  if (recent.length > 0) {
+    const messages = recent
       .map(
         (m) =>
           `<message speaker="${m.role}" message_number="${safeAttr(m.id)}">\n${neutralizeTags(m.text)}\n</message>`,

@@ -68,9 +68,18 @@ export interface FocalInput {
   recent: PromptMessage[];
   /** Recent messages too big to always include (see RECENT_ALWAYS_MAX_TOKENS); not in `recent`, and not excluded from retrieval. */
   demotedRecent: { id: string; estTokens: number }[];
+  /** Recent messages with no readable text: never sent as an empty <message> (finalizeFocal), and named in a warning. */
+  emptyRecent?: string[];
   /** Set only when the page has a gap and fewer nearby messages were found than asked for. */
   recentShortfall: { wanted: number; found: number } | null;
   orderStatus: OrderStatus;
+  /** How many nearby messages were asked for, and whether the question was one of them (it then has its own section). */
+  nearby?: NearbyInfo;
+}
+
+export interface NearbyInfo {
+  asked: number;
+  questionTookSlot: boolean;
 }
 
 /** One entry of the fused retrieval ranking. */
@@ -112,16 +121,34 @@ export interface Section {
   text: string;
 }
 
+/** What the search actually did, when it ran. Read from the ranking itself, never inferred from a note. */
+export interface SearchSummary {
+  /** False when the query embedding was unavailable: only keyword search ran. */
+  queryEmbedded: boolean;
+  /** The words keyword search looked for (empty = the highlight had none it can use). */
+  keywordTerms: string[];
+  chunkCount: number;
+  embeddedCount: number;
+  /** Candidates from each half of the search, before fusion. */
+  embeddingHits: number;
+  keywordHits: number;
+}
+
 export interface PromptReport {
   mode: Mode;
   modeReason: string;
+  /** What the search did, when it ran (retrieval mode); absent or null when it did not. */
+  search?: SearchSummary | null;
   budgetTokens: number;
   thresholdTokens: number;
   maxChunks: number;
   totalEstTokens: number;
   /** Instructions + always-include sections, before any excerpt. */
   fixedEstTokens: number;
+  /** Chunks included as excerpts. */
   excerptCount: number;
+  /** `<excerpt>` blocks in the prompt: chunks next to each other in one message are merged into one. */
+  excerptBlockCount: number;
   includedChunkIds: string[];
   candidates: CandidateRow[];
   sections: SectionSize[];
@@ -136,6 +163,10 @@ export interface PromptReport {
   demotedRecent: { id: string; estTokens: number }[];
   questionState: QuestionState;
   recentShortfall: { wanted: number; found: number } | null;
+  nearby?: NearbyInfo;
+  /** The question's message id, if one was sent; the recent messages sent whole. */
+  questionId?: string | null;
+  recentIds?: string[];
   /** A site-supplied caveat (see OrderStatus: message order, or content only partly on the page), shown first in the popup. */
   orderNote: string | null;
   /** Which "Simpler" level this prompt is for; 0 = the original instruction (see levels.ts). */

@@ -1,7 +1,7 @@
 // Turns a PromptReport into the lines and tables the console and popup show. Pure.
 
 import { MAX_SIMPLICITY_LEVEL, SIMPLICITY_LEVELS } from './levels';
-import type { Coverage, PromptReport, ThreadReport } from './types';
+import type { Coverage, PromptReport, SearchSummary, ThreadReport } from './types';
 
 function levelLine(report: PromptReport): string {
   const level = report.simplicityLevel;
@@ -33,6 +33,10 @@ export function summaryLines(report: PromptReport): string[] {
       report.mode === 'full'
         ? `excerpts ${report.excerptCount} (full-chat mode sends all of them; the max of ${report.maxChunks} applies to retrieval only)`
         : `excerpts ${report.excerptCount} of max ${report.maxChunks}`
+    }${
+      report.excerptBlockCount !== report.excerptCount
+        ? ` (sent as ${report.excerptBlockCount} <excerpt> block${report.excerptBlockCount === 1 ? '' : 's'}: chunks next to each other in one message are merged)`
+        : ''
     }${report.thread ? `; the thread is on top of this budget (it has its own: ${report.thread.budgetTokens})` : ''}`,
     levelLine(report),
     ...threadLines(report),
@@ -42,13 +46,33 @@ export function summaryLines(report: PromptReport): string[] {
       `excluded before ranking (already sent in full): ${report.excludedChunkCount} chunks from messages ${report.excludedMessageIds.join(', ')}`,
     );
   }
+  if (report.nearby?.questionTookSlot && report.questionId) {
+    // Live check: "why was only one recent message sent?" The question is one of the nearby messages.
+    const recent = report.recentIds ?? [];
+    lines.push(
+      `nearby messages: ${report.nearby.asked} asked for; the question (${report.questionId}) is one of them and has its own section, so ${recent.length} sent as recent${recent.length > 0 ? ` (${recent.join(', ')})` : ''}`,
+    );
+  }
   if (report.demotedRecent.length > 0) {
     const list = report.demotedRecent.map((m) => `${m.id} (≈${m.estTokens} est. tokens)`).join(', ');
     lines.push(`recent messages too big to always include, left to retrieval instead: ${list}`);
   }
   if (report.retrievalNote) lines.push(`retrieval note: ${report.retrievalNote}`);
+  if (report.search) lines.push(searchLine(report.search));
   for (const warning of report.warnings) lines.push(`WARNING: ${warning}`);
   return lines;
+}
+
+/** What each half of the search did, from the ranking itself. */
+function searchLine(s: SearchSummary): string {
+  const meaning = s.queryEmbedded
+    ? `${s.embeddingHits} match${s.embeddingHits === 1 ? '' : 'es'}`
+    : 'not run (no query embedding)';
+  const keyword =
+    s.keywordTerms.length === 0
+      ? 'by keyword: not run (the highlight has no searchable words)'
+      : `by keyword (${s.keywordTerms.join(', ')}): ${s.keywordHits} match${s.keywordHits === 1 ? '' : 'es'}`;
+  return `search: ${s.chunkCount} chunks searched (${s.embeddedCount} embedded); by meaning: ${meaning}; ${keyword}`;
 }
 
 export function candidateTable(report: PromptReport): Record<string, string | number>[] {
@@ -76,24 +100,38 @@ export function sectionTable(report: PromptReport): Record<string, string | numb
 export function describeCoveragePopup(report: PromptReport, coverage: Coverage): string {
   const parts: string[] = [];
 
+  // When the search ran, say what it did (from the ranking itself, never from the note alone).
+  const keywordOnly = report.search != null && !report.search.queryEmbedded;
   // A failure is named first, in either mode: an unreadable index leaves nothing to retrieve,
   // which would otherwise look like a healthy "whole chat included".
-  if (report.retrievalNote && report.excerptCount === 0) {
+  if (keywordOnly && report.excerptCount === 0) {
+    parts.push(
+      report.search!.keywordTerms.length === 0
+        ? 'search by meaning unavailable; the highlight has no words keyword search can use'
+        : report.search!.keywordHits === 0
+          ? 'search by meaning unavailable; keyword search found no matches elsewhere in the chat'
+          : 'search by meaning unavailable; no keyword matches fit',
+    );
+  } else if (report.retrievalNote && report.excerptCount === 0) {
     parts.push('retrieval unavailable, nearby messages only');
   } else if (report.mode === 'full') {
     parts.push('whole indexed chat included');
   } else if (report.excerptCount === 0) {
     parts.push('no extra excerpts');
   } else {
-    const noun = report.excerptCount === 1 ? 'excerpt' : 'excerpts';
-    parts.push(`${report.excerptCount} ${noun} from elsewhere in the chat${report.retrievalNote ? ' (limited search)' : ''}`);
+    // The <excerpt> blocks the model sees (adjacent chunks of one message are merged into one).
+    const blocks = report.excerptBlockCount;
+    const noun = blocks === 1 ? 'excerpt' : 'excerpts';
+    const qualifier = keywordOnly ? ' (keyword search only)' : report.retrievalNote ? ' (limited search)' : '';
+    parts.push(`${blocks} ${noun} from elsewhere in the chat${qualifier}`);
   }
 
   // Two different reasons a question can be missing, worded differently on purpose.
   if (report.questionState === 'not-loaded') parts.push("the question that produced this message isn't loaded");
   else if (report.questionState === 'empty') parts.push('the question message has no readable text');
   if (report.recentShortfall) {
-    parts.push(`only ${report.recentShortfall.found} of ${report.recentShortfall.wanted} nearby messages loaded`);
+    // "may": on the Gemini app and ChatGPT the start of the chat looks the same as older messages not loaded.
+    parts.push(`only ${report.recentShortfall.found} of ${report.recentShortfall.wanted} nearby messages found, earlier ones may not be loaded`);
   }
 
   if (coverage.totalMessages !== null) {
@@ -126,10 +164,10 @@ export function describeThreadPopup(clickNote: string, thread: ThreadReport | nu
   return clickNote ? `${clickNote} · ${part}` : part.charAt(0).toUpperCase() + part.slice(1);
 }
 
-/** The v3/v4 console wording, unchanged. */
+/** The v3/v4 console wording; the unknown-length reason is general, since it differs by site. */
 export function describeCoverageForConsole(coverage: Coverage): string {
   if (coverage.totalMessages !== null) {
     return `indexed ${coverage.indexedMessages} of ~${coverage.totalMessages} messages in this chat — scroll through more of it to include it in search.`;
   }
-  return `indexed ${coverage.indexedMessages} messages in this chat (true chat length unknown — the last message isn't currently rendered).`;
+  return `indexed ${coverage.indexedMessages} messages in this chat (true chat length unknown: the end of the chat isn't on the page, or this site doesn't show it).`;
 }

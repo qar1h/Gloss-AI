@@ -79,6 +79,15 @@ describe('buildSections', () => {
     expect(names(buildSections(focal, []))).toEqual(['instructions', 'message', 'highlight', 'task']);
   });
 
+  it('never renders an empty <message>, even if one reaches it', () => {
+    const focal = makeFocal({ recent: [{ id: '9', role: 'assistant', text: '  ' }, { id: '10', role: 'assistant', text: 'Earlier answer.' }] });
+    const prompt = joinSections(buildSections(focal, []));
+    expect(prompt).not.toContain('message_number="9"');
+    expect(prompt).toContain('message_number="10"');
+    const onlyEmpty = makeFocal({ recent: [{ id: '9', role: 'assistant', text: '' }] });
+    expect(names(buildSections(onlyEmpty, []))).not.toContain('recent');
+  });
+
   it('omits the question section when the question message has no text', () => {
     const focal = makeFocal({ question: { id: '11', role: 'user', text: '   ' } });
     expect(names(buildSections(focal, []))).not.toContain('question');

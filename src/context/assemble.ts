@@ -16,7 +16,7 @@ import {
   groupExcerpts,
   joinSections,
 } from './render';
-import { estimateTokens, trimMiddle, windowAround } from './tokens';
+import { estimateTokens, trimMiddle, windowAround, windowAtSpan } from './tokens';
 import type {
   AssembledPrompt,
   Candidate,
@@ -26,6 +26,7 @@ import type {
   Mode,
   PromptReport,
   QuestionState,
+  SearchSummary,
 } from './types';
 
 /**
@@ -35,20 +36,26 @@ import type {
 export function prepareFocal(focal: FocalInput): { focal: FocalInput; trimmed: string[] } {
   const trimmed: string[] = [];
 
-  const source = windowAround(
-    focal.source.text,
-    focal.paragraph || focal.highlight,
-    SOURCE_MESSAGE_CEILING_TOKENS,
-  );
-  if (source.trimmed) trimmed.push('message_being_explained');
-
-  // The source message above was windowed around the ORIGINAL paragraph (which is a substring
-  // of it); only now is the paragraph itself windowed around the highlight. A selection that
-  // spans a line break won't appear verbatim in a block's text, so fall back to its
-  // whitespace-collapsed form before windowAround gives up and trims head + tail.
+  // A selection that spans a line break won't appear verbatim in a block's text, so fall back to
+  // its whitespace-collapsed form before windowAround gives up and trims head + tail.
   const anchor = focal.paragraph.includes(focal.highlight)
     ? focal.highlight
     : focal.highlight.replace(/\s+/g, ' ').trim();
+
+  // The source message is windowed around the HIGHLIGHT, found inside the ORIGINAL paragraph (a
+  // substring of the message), so an identical line elsewhere in the message can't steal the
+  // window. Centring on the paragraph instead put a highlight near the top of a long code block
+  // outside the window (seen live on the Gemini app). If the highlight can't be placed, the
+  // window falls back to the paragraph, then to the highlight alone.
+  const paragraphAt = focal.paragraph ? focal.source.text.indexOf(focal.paragraph) : -1;
+  const anchorInParagraph = paragraphAt !== -1 && anchor ? focal.paragraph.indexOf(anchor) : -1;
+  const source =
+    anchorInParagraph !== -1
+      ? windowAtSpan(focal.source.text, paragraphAt + anchorInParagraph, anchor.length, SOURCE_MESSAGE_CEILING_TOKENS)
+      : windowAround(focal.source.text, focal.paragraph || focal.highlight, SOURCE_MESSAGE_CEILING_TOKENS);
+  if (source.trimmed) trimmed.push('message_being_explained');
+
+  // Only now is the paragraph itself windowed around the highlight.
   const paragraph = windowAround(focal.paragraph, anchor, PARAGRAPH_CEILING_TOKENS);
   if (paragraph.trimmed) trimmed.push('paragraph');
 
@@ -130,6 +137,10 @@ export interface AssemblyInput {
   retrievalNote?: string;
   excludedMessageIds: string[];
   excludedChunkCount: number;
+  /** Where the index and the page or the search disagree (gather.ts); each becomes a WARNING. */
+  indexWarnings?: string[];
+  /** What the search did, when it ran; reported as is. */
+  search?: SearchSummary | null;
 }
 
 function rowFor(
@@ -215,7 +226,8 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
   }
 
   included.sort((a, b) => a.order - b.order);
-  const sections = buildSections(focal, groupExcerpts(included));
+  const groups = groupExcerpts(included);
+  const sections = buildSections(focal, groups);
   const prompt = joinSections(sections);
   const totalEstTokens = estimateTokens(prompt);
 
@@ -237,22 +249,32 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
       `the question that produced this message isn't loaded: the page has a gap right before message ${focal.source.id}, so no question was sent (the nearest mounted user message is not it)`,
     );
   }
+  for (const id of focal.emptyRecent ?? []) {
+    warnings.push(
+      `nearby message ${id} was not sent: message ${id} has no readable text (only an image, an attachment, or parts the reader leaves out)`,
+    );
+  }
   if (focal.orderStatus.note) warnings.push(`page note: ${focal.orderStatus.note}`);
+  warnings.push(...(input.indexWarnings ?? []));
   if (focal.recentShortfall) {
     warnings.push(
-      `recent messages: wanted ${focal.recentShortfall.wanted}, found ${focal.recentShortfall.found} — the page has a gap before message ${focal.source.id}, so fewer were sent`,
+      // Not "a gap": on the Gemini app and ChatGPT the start of the chat looks the same as older
+      // messages not loaded, so say only what is known.
+      `recent messages: wanted ${focal.recentShortfall.wanted}, found ${focal.recentShortfall.found} — nothing more is on the page before message ${focal.source.id} (earlier messages may not be loaded, or the chat starts there), so fewer were sent`,
     );
   }
 
   const report: PromptReport = {
     mode: input.mode,
     modeReason: input.modeReason,
+    search: input.search ?? null,
     budgetTokens: opts.budgetTokens,
     thresholdTokens: opts.thresholdTokens,
     maxChunks: opts.maxChunks,
     totalEstTokens,
     fixedEstTokens: fixedTokens,
     excerptCount: included.length,
+    excerptBlockCount: groups.length,
     includedChunkIds: included.map((c) => c.id),
     candidates: rows,
     sections: sections.map((s) => ({ name: s.name, estTokens: estimateTokens(s.text) })),
@@ -264,6 +286,9 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
     demotedRecent: focal.demotedRecent,
     questionState,
     recentShortfall: focal.recentShortfall,
+    ...(focal.nearby ? { nearby: focal.nearby } : {}),
+    questionId: focal.question?.id ?? null,
+    recentIds: focal.recent.map((m) => m.id),
     orderNote: focal.orderStatus.note,
     simplicityLevel: 0,
     levelExtraTokens: 0,

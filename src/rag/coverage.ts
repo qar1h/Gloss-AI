@@ -5,12 +5,14 @@
 import { requireAdapter } from '@/sites';
 import type { Coverage } from '@/context/types';
 import { getAllMessageRecords } from './store';
+import type { MessageRecord } from './types';
 
 export async function getCoverage(conversationId: string): Promise<Coverage> {
-  const lastPosition = requireAdapter().getLastMessagePosition();
-  const records = await getAllMessageRecords(conversationId);
-  return {
-    indexedMessages: new Set(records.map((r) => r.position)).size,
-    totalMessages: lastPosition === null ? null : lastPosition + 1,
-  };
+  // The site's own count, never "last position + 1": positions start at 0 only on claude.ai.
+  return coverageOf(await getAllMessageRecords(conversationId), requireAdapter().getChatLength());
+}
+
+/** Coverage from records already read (the Explain path reads them with the chunks, in one transaction). */
+export function coverageOf(records: Pick<MessageRecord, 'position'>[], totalMessages: number | null): Coverage {
+  return { indexedMessages: new Set(records.map((r) => r.position)).size, totalMessages };
 }

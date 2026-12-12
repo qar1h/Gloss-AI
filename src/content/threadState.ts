@@ -169,7 +169,7 @@ export function simplerButtonView(state: ThreadState): SimplerButtonView {
   }
 }
 
-/** What a call is, for the debug report's label ("prompt sent to Gemini{this}:"). */
+/** What a call is, for the debug report's label ("prompt sent to the Gemini API{this}:"). */
 export function describeSend(send: ThreadSend): string {
   const level = `level ${send.level} of ${MAX_SIMPLICITY_LEVEL}`;
   if (send.kind === 'explanation') return send.level === 0 ? '' : ` (Simpler, ${level})`;

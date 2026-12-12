@@ -68,6 +68,17 @@ export async function createExplainButton(
   });
   ui.mount();
 
+  // Escape hides the button (live check B10: on the Gemini app it did not). Listened for on window in
+  // the CAPTURE phase, which runs before every page listener except a window-capture one the page
+  // registered before us (we load at document_idle), so a site that stops Escape on its way down
+  // can't hide it from us. Only hides: no preventDefault, no stopPropagation, the selection is left alone, and the
+  // page still gets its Escape. Skipped while an IME is composing (Escape cancels the composition).
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' && !event.isComposing) buttonEl?.classList.remove('visible');
+  };
+  window.addEventListener('keydown', onKeyDown, true);
+  ctx.onInvalidated?.(() => window.removeEventListener('keydown', onKeyDown, true));
+
   return {
     show(rect: DOMRect) {
       if (!buttonEl) return;

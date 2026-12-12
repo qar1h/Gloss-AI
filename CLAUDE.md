@@ -56,6 +56,7 @@ eval/             # v6 only: dataset + evaluation scripts
 - **Anchor on the widest stable element, not the most specific one.** A site can render the same thing in more than one way. ChatGPT has at least TWO answer renderers: in one the blocks sit inside a `[data-dil-message-id]` renderer, in the other they are direct children of `[data-markdown-text-style="assistant-message"]` and there is no renderer at all. That wrapper exists in both. v8 first anchored on the renderer (the narrower, more specific element, the one the first fixture happened to show), so every answer of a chat in the other layout was unreadable (live checklist B5). For a new site: capture fixtures from several chats (old and new, plain and Projects/GPTs, with code, tables and math), find the element that is present in ALL of them for the thing you need, anchor there, and let the content reader cope with what is inside. Check a candidate anchor by reading both layouts through it and comparing the output (as `chatgptOtherRenderer.test.ts` does).
   - Chat sites change their HTML often, so when something breaks there should be exactly one file to fix.
   - Inspect the real page to find selectors. Never guess them.
+- **A site signal that might misfire may only ever drive a NOTE, never content** (decided in v11, decision 11). Then a misfire costs a wrong note, not a wrong prompt. Example: the Gemini app's "this answer was stopped" signals (a `response-info-line`, a missing action bar, a translated sentence) only add a popup note; what is read and indexed never depends on them. Before letting a signal change what is read, sent or stored, ask whether it can misfire. If it can, it may only drive a note.
 - The LLM sits behind the `LLMProvider` interface, so a local model (Ollama or Chrome's built-in Gemini Nano) can be added later without touching other code. Do **not** build those other providers now. The only extra provider planned is Ollama in v13; Gemini Nano is ruled out (see "Decisions already made").
 - The adapter must handle two things:
   - messages that are still streaming in (watch the page with a `MutationObserver`),
@@ -120,7 +121,7 @@ eval/             # v6 only: dataset + evaluation scripts
 - **Done when:** long chats produce compact prompts (visible in debug logs) and explanations are still good.
 
 ### v6: Evaluation — DEFERRED (not cancelled; built after v13, but before applying anywhere)
-Postponed so features can come first (see "Plan change" below). It must still happen **before I apply for jobs**, because "did the RAG help?" needs a real answer, and it is the main AI/ML evidence on the resume. **Untuned guesses awaiting this version:** `retrievalK` = 8, the 6000-token prompt budget, the 180-word chunk ceiling, and (from v10) the 3000-token thread budget `THREAD_BUDGET_TOKENS`. None of them has been measured. Also awaiting it: BM25 part-splitting (the 243:2 win against the 230:0 loss) and the budget-crowding finding from v5. By the time v6 runs, the prompt may have been touched by v9 and v10 (a "simpler" instruction, follow-up history) and the adapters by v8 and v11, so check that the eval scripts still reuse the real `src/rag` and `src/context` code.
+Postponed so features can come first (see "Plan change" below). It must still happen **before I apply for jobs**, because "did the RAG help?" needs a real answer, and it is the main AI/ML evidence on the resume. **Untuned guesses awaiting this version:** `retrievalK` = 8, the 6000-token prompt budget, the 180-word chunk ceiling, (from v10) the 3000-token thread budget `THREAD_BUDGET_TOKENS`, and (noted in v11) the nearby-messages count (`recentCount`, default 2). None of them has been measured. Also awaiting it: BM25 part-splitting (the 243:2 win against the 230:0 loss) and the budget-crowding finding from v5. By the time v6 runs, the prompt may have been touched by v9 and v10 (a "simpler" instruction, follow-up history) and the adapters by v8 and v11, so check that the eval scripts still reuse the real `src/rag` and `src/context` code.
 - Add a debug button that exports the current chat as JSON.
 - **Dataset:** about 40 real highlights from the user's chats, stored in `eval/dataset.jsonl`. Each entry holds the chat ID, the highlight, its message index, and the chunk IDs the user marked by hand as relevant.
 - **Retrieval metrics:** recall@k and MRR for embedding-only, BM25-only, and hybrid search.
@@ -131,6 +132,7 @@ Postponed so features can come first (see "Plan change" below). It must still ha
   - hybrid with budget.
 
   Score each answer with Gemini as a blind judge, shuffling the order so the judge can't tell which setup produced which answer. Allow manual scoring too.
+- **Nearby-messages count (added in v11, decided 2026-12-05):** compare 2 against 3 (and maybe 4) on **answer** highlights, weighing explanation quality against the excerpts lost to the budget. The current default is 2, and the question that produced the answer counts as one of them (the v5 rule, kept on purpose), so on an answer highlight 2 sends just one earlier message whole, and 3 sends one whole earlier turn (the previous question and answer). Highlights in a question are unaffected by the question rule. The console report's `nearby messages:` line shows this per click.
 - **Also log:** tokens sent (taken from the API's usage metadata) and response time, for each setup.
 - Run eval scripts in Node (tsx), reusing the same `src/rag` code. Space out API calls to stay within free-tier limits.
 - **Output:** a results table in `eval/RESULTS.md`. Report the honest numbers, even if full context wins on short chats.
@@ -173,6 +175,30 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 ### v11: Gemini support
 - A third `SiteAdapter` (gemini.google.com), same approach as v8, including captured fixtures first. It comes after ChatGPT so the general lessons from the second site are already learned.
 - Careful with naming: "Gemini" is both a chat site and our LLM. The adapter is the site; `src/llm/gemini.ts` is the API.
+- **Decided (2026-10-19), plan `docs/superpowers/plans/2026-10-19-highlight-explainer-v11.md`:**
+  - **Naming:** the site is the **Gemini app**: `SiteId 'gemini-app'`, `src/sites/geminiApp*.ts`, fixtures `fixtures/gemini-app-*.html`. "Gemini API" is our LLM. User-visible error strings that said just "Gemini" (meaning the API) now say "the Gemini API", because on gemini.google.com "No reply from Gemini" reads as the site failing.
+  - **Thinking text is NOT indexed and NOT sent.** It is the model's scratchpad, not its answer. Indexing it would pollute retrieval with reasoning that was never meant to be read, and retrieval would then hand our explainer the model's working-out as if it were what the chat said. A highlight inside the thoughts panel gets a one-sentence reason in the popup.
+  - **Canvas, Deep Research and image answers are out of scope for v11**: a highlight there gets a one-sentence reason, never silence.
+  - **Also left out, with a reason in the popup (decided 2026-11-19):**
+    - **Rich cards** (the whole `card` wrapper, e.g. the weather card). Their text mixes data with control labels, and reading them properly would need one reader per card type.
+    - **Images Gemini inserts into an answer, with their captions.**
+    - **Code the model ran** (hidden behind "Show code"). It is the model's working, like thinking. The rule that finds it must **never** depend on `display: none` or other view state: "Show code" flips it, which would re-index the answer and change its content on every click. That was the deciding point.
+  - **Edits and regenerates are quiet (decision 9, accepted 2026-12-04).** On the Gemini app a regenerate gives the turn a new id, and an edit replaces every turn from the edited one on. Unchanged `TurnSequence` would turn every regenerate into a reset with a permanent note, and an edit of the first message into a "detached" window. So `TurnSequence` has one opt-in option, `keepsEverything`, which ChatGPT does not set:
+    - a turn gone from a non-empty window frees its slot, and a new turn takes it quietly;
+    - a window that overlaps nothing known means the chat was replaced: a new generation (rows wiped), but no note;
+    - a reorder stays a loud conflict;
+    - an empty window changes nothing.
+
+    A test proves that a reused number leaves none of the old turn findable, even in the moment before the new text is embedded.
+  - **Finished = footer `complete` AND no `.pending` (decision 10).** The window is cut at the first unfinished or id-less turn.
+    - **The footer is a class on a div, not an element:** `<div class="response-footer … complete">` (selector `.response-footer.complete`). There is no `<response-footer>` tag in any fixture, so a check by tag name finds nothing (this misled the 2026-12-12 live check).
+    - **A turn with no such footer is refused as "still being written" on purpose.** It is never read on a guess, and there is no fallback signal (tested).
+    - **Correction to the plan (2026-12-04):** the plan said the indexer's 60 s stuck-streaming fallback would still index a layout with no footer. **It cannot.** Unfinished turns are cut from the window before the indexer sees them, as on ChatGPT.
+    - So a footer-less layout (an old chat, unseen) fails **visibly**: its answers are refused with "still being written" and not indexed. That is the right direction, a refusal the user can see rather than content read on a guess. If it happens, capture that chat and teach the adapter.
+  - **Stopped answers are indexed like any other; a highlight in one gets a note (decision 11).** See the design rule on signals that might misfire.
+  - **`TurnSequence` is reused, and its glue is COPIED from the ChatGPT adapter, not extracted.** Refactoring ChatGPT's working adapter in the same version that adds a third site would mix two risks. If both adapters end up with identical logic, extracting it is its own small version later, with both sites' tests already passing.
+  - **The reader's exclusions are explicit and tested, never implicit.** The widest stable answer element will contain things that are not the answer (the thoughts panel, source chips, buttons, labels). "Show thinking" or a source title silently entering the index is the well-formed-but-wrong failure mode, at the site level. So every excluded part is a named entry with its reason and the fixture it came from, and a test accounts for every piece of text in every fixture's answers: each is either read into a block or inside a named exclusion. Text that is neither fails the test, so new chrome in a future layout shows up as a failure, not as index pollution.
+- **Status: COMPLETE** (live checklist T6 passed on all three sites 2026-12-12; B14 skipped, B17c unconfirmed; see the v11 summary under "Current status").
 
 ### v12: Popup UI improvements
 - After v9 and v10, because those change what the popup has to hold. Scope is set in its plan.
@@ -181,6 +207,23 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   - **`window.innerWidth`/`innerHeight` include a page scrollbar**, so the right (or bottom) edge can sit up to about 15 px under it. `document.documentElement.clientWidth`/`clientHeight` exclude it.
   - **Placement is computed once, at open.** A window resize, browser zoom or pinch zoom (`visualViewport`) afterwards is not followed.
   - (Not an overflow, but related: the anchor rect is the one captured when the selection last changed, not at click time, so a chat that scrolled in between gets a popup placed for where the highlight was.)
+- **Planned from the v11 live test (2026-12-05): close the popup on an in-app chat switch.** Today a popup stays open with the old chat's thread after a sidebar switch. Its follow-ups correctly stay on the old chat (built from the click-time snapshot), so nothing leaks, but it is confusing. Not changed in v11.
+- **Backlog collected at the end of v11 (2026-12-12).** The scope and order are set in v12's plan.
+  1. **Popup positioning:** the deferred T3 item above.
+  2. **The Explain button overlaps each site's own selection chip:** the Gemini app's "Ask Gemini", ChatGPT's "Ask ChatGPT", claude.ai's "Reply". The button has to sit where it doesn't cover them, or they it. The chips are site UI, so where each one appears belongs in a fixture or a live probe, not a guess.
+  3. **Close the popup on an in-app chat switch** (above).
+  4. **The popup stays fixed on screen when the page scrolls,** and ends up covering unrelated content. It should either follow the highlighted text or close. Which one, and how a sticky popup (v10: something typed, or a thread) behaves, is a plan decision.
+  5. **Friendly error messages.** A wrong API key currently shows Google's raw 401 JSON in the popup. Map the common cases to one plain sentence plus a next step (for example an "Open settings" link):
+     - a bad or missing key (401/403);
+     - quota or rate limit (429, after the existing retries);
+     - network down or offline;
+     - a timeout;
+     - a Gemini API server error (5xx);
+     - a safety block (`finishReason` / `blockReason`).
+
+     Raw details go only to the console. Strings must keep saying "the Gemini API", not "Gemini" (the naming guard enforces it).
+  6. **Mixed formula selection** (from B2h): when a selection covers one or more whole formulas plus words, replace each fully covered formula with its TeX, as the reader writes it. Today the raw selection text is sent, which on the Gemini app includes the formula's MathML as well as its glyphs ("𝑎 , 𝑏 , a,b, and"). A partly covered formula keeps its raw text, since a guess at what part of it was meant is not better. `src/sites/formulaSelection.ts` already walks the selection's text nodes.
+  - Also look again at the deferred popup minors from the v10 final review (listed in the v10 notes under "Known open issues carried into v11 and later") and decide which belong here.
 
 ### v13: Local model option (Ollama)
 - A second `LLMProvider` I can select on the options page, alongside Gemini. Needs: provider choice, Ollama URL, model name, a test-connection button, and clear errors for **Ollama not running**, **`OLLAMA_ORIGINS` not allowed**, and **model not pulled**.
@@ -194,7 +237,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 - **Routing requests through my claude.ai session is NOT being built.** It is fragile, against the terms of service, and worse on a resume.
 - **The API key stays.** The Gemini free tier costs nothing, so a key is friction, not cost. Do not propose removing it or adding a backend to hide it.
 - **Multi-site support is a goal.** It is what makes the `SiteAdapter` abstraction worth having, and it is the strongest item on the resume. But **each site is its own version, not a batch.**
-- **v6 is deferred, not cancelled.** It must happen before I apply anywhere. The k=8, 6000-token budget, 180-word chunk ceiling and 3000-token thread budget stay untuned guesses until then; do not "tune" them by feel in the meantime.
+- **v6 is deferred, not cancelled.** It must happen before I apply anywhere. The k=8, 6000-token budget, 180-word chunk ceiling, 3000-token thread budget and the nearby-messages count of 2 stay untuned guesses until then; do not "tune" them by feel in the meantime.
 
 ## Later ideas (not scheduled; do not build unless asked)
 
@@ -205,18 +248,21 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
 - The extension only sees text that is on the page. It cannot see the chat site's hidden instructions, its memory, the full contents of uploaded files, or older messages that haven't been loaded.
 - claude.ai virtualizes long chats (it un-mounts rows that scroll far out of view), so the chunk index only covers messages that have actually been in the DOM at some point — a very long chat you haven't scrolled through yet won't be fully indexed until you do. **The gaps are not just "the old messages".** Observed live on the long Supabase chat (v5 test): the mounted rows were `29–36`, `217`, and `403–405`, three disconnected islands, including a lone message `217` far from anything on screen. So the index can have arbitrary holes in the middle of a chat, not only a missing beginning, and a hole can sit right next to a highlight.
-- Gemini is a different model from the one that wrote the answer, so it interprets the text rather than "remembering" what was meant.
+- The explanation comes from a separate Gemini API call with no memory of the chat, so it interprets the text rather than "remembering" what was meant. This holds on the Gemini app too: there the answer was also written by a Gemini model, but in a different session our call cannot see.
 - Site HTML changes can break the adapter. **Supporting three sites (v8, v11) triples that maintenance:** when any one of them redesigns, only that site's adapter should need fixing, but each of the three can break independently and at any time. **Each site needs its own captured fixtures** in `fixtures/` (real HTML, never hand-written for selector work), and the adapter's selectors are checked against them.
 - Free-tier limits can change, and Google may use free-tier inputs to improve its models.
 - **Retrieval widens what leaves my machine.** Before v5, only the nearby messages went to Gemini. Now any chunk of the chat can be sent, including credentials, API keys or tokens I pasted into a chat much earlier. No redaction is built; this is a known, accepted risk. `__glossPrompt()` shows exactly what a click would send before I click.
-- **ChatGPT (v8): a stale tail can survive an edit.** ChatGPT's page has no "last message" marker, so `getLastMessagePosition()` returns `null` there and the stale-tail cleanup never runs. If you edit an early message and the new branch ends up shorter, chunks of the discarded branch beyond the new end stay in the index and can be retrieved, until a message is later indexed at that position. Accepted on purpose, the same call v2 made for a message vanishing from the middle of a chat; no layout-geometry workaround. The coverage line also shows no chat total on ChatGPT.
-- **ChatGPT (v8): the index lives for one page load.** Positions only mean something inside one load, so reloading the tab (or opening the chat in another tab) starts an empty index for that chat and removes earlier loads' rows. Retrieval on ChatGPT covers only what you have scrolled through since the page loaded, and ChatGPT shows just 3-12 turns at a time. A window you jump to with the scrollbar, which touches nothing already indexed, still gets an explanation, but from nearby messages only (the popup says so) and it is not indexed. When that window later connects, only the turns mounted at that moment are indexed. The first turn on screen always reports "nearby messages not loaded", because the start of the chat cannot be known (no geometry check, on purpose). A message still being written cannot be explained until it finishes. Option C (persisting the turn-to-position map so the index survives a reload) is not built; I will decide after living with this.
+- **ChatGPT (v8): a stale tail can survive an edit.** ChatGPT's page has no "last message" marker, so `getLastMessagePosition()` returns `null` there and the stale-tail cleanup never runs. If you edit an early message and the new branch ends up shorter, chunks of the discarded branch beyond the new end stay in the index and can be retrieved, until a message is later indexed at that position. Accepted on purpose, the same call v2 made for a message vanishing from the middle of a chat; no layout-geometry workaround. The coverage line also shows no chat total on ChatGPT (nor on the Gemini app: positions there start at 10000, and nothing marks the top of the chat; each adapter's `getChatLength()` says whether the total is known, never "last position + 1").
+- **ChatGPT (v8): the index lives for one page load.** Positions only mean something inside one load, so reloading the tab (or opening the chat in another tab) starts an empty index for that chat and removes earlier loads' rows. Retrieval on ChatGPT covers only what you have scrolled through since the page loaded, and ChatGPT shows just 3-12 turns at a time. A window you jump to with the scrollbar, which touches nothing already indexed, still gets an explanation, but from nearby messages only (the popup says so) and it is not indexed. When that window later connects, only the turns mounted at that moment are indexed. The first turn on screen always reports "only N of M nearby messages found, earlier ones may not be loaded", because the start of the chat cannot be known (no geometry check, on purpose). A message still being written cannot be explained until it finishes. Option C (persisting the turn-to-position map so the index survives a reload) is not built; I will decide after living with this.
 - **ChatGPT code indentation: verified live (2026-10-18).** Leading indentation is real spaces in the `.cm-line` text; three Python blocks showed nesting of 0/4/8/12/16 spaces. The captured fixtures cannot show this and must not be used for it: they were pretty-printed by the editor when saved (CRLF, wrapped text, runs of spaces collapsed to one). Trust a fixture for STRUCTURE (gaps, line counts, which elements exist), never for the whitespace inside a line.
-- **ChatGPT (v8): a second tab of the same chat removes the first tab's rows for it.** Each page load has its own rows (so two tabs can never mix numberings), and a load removes earlier loads' rows once, when it first uses the index. The first tab notices that its message records are gone and re-indexes what it still shows; chunks it had indexed from turns that are no longer on screen are lost until they are scrolled to again. Retrieval there is thinner, not wrong.
+- **ChatGPT and the Gemini app: two tabs of one chat keep separate indexes (changed in v11, live check B8).** Each page load has its own rows (so two tabs can never mix numberings). Until v11 a load removed ALL earlier loads' rows of the chat when it first used the index, including those of a tab that was still open, which then explained from a half-rebuilt index with no warning (failure-mode item 7). Now each load holds a Web Lock while its page is open (`src/rag/pageLoadLock.ts`), and a load removes only the rows of loads whose lock is gone (closed, reloaded, crashed or discarded tabs). Rows of a tab closed after the newest load started stay until the next load of that chat: unused (every read is by the load's own id), only space. If the Web Locks API is missing, nothing of other loads is removed. **Side effect of the lock (seen in the review's probe):** when a new load of a chat finds other loads' rows, it asks the browser which locks are held, and Chrome then evicts the site's pages held in the back/forward cache by other tabs, so Back in those tabs reloads the page instead of restoring it instantly. Holding a lock may also keep a background ChatGPT or Gemini app tab from being frozen (not verified). Correctness is unaffected.
+- **The embedding cache outlives the chat index (v11).** Vectors are kept per site (in that site's IndexedDB) by a hash of the exact text embedded, so a reload or a second tab does not embed the same text again. They stay up to 30 days after their last use, even after the rows of the chat they came from are gone. A vector is not the text, but it is derived from chat text, and it does not leave the machine. Clearing the site's data in the browser removes it.
 - **ChatGPT extraction reads some nested shapes approximately.** Text before and after a nested list inside one list item is joined into one item (its order relative to the nested items is lost); image alt text is not read.
 - **ChatGPT (v8): long code blocks are not read.** A code block that CodeMirror only partly rendered (it has a `.cm-gap`) becomes a constant placeholder in the index and in the prompt's message text, so it can't be retrieved and the answer does not see its code, except through the highlight: the paragraph around a highlight is the run of rendered lines around it, with a marker where the code continues off the page. The popup says "code in this message is only partly on the page". Reading the full code would need scrolling the block, clicking Copy, or reading CodeMirror's state from page JavaScript; all three were ruled out (they move what the user is looking at, interact with the page, or reach into page internals). A code block with nothing rendered yet gets the same placeholder.
 - **ChatGPT (v8), OPEN ITEM (still open after the v8 live run): a turn with a question and no answer body.** Most likely explained by the second answer renderer (see "Design rules"): those answers were probably under `[data-markdown-text-style="assistant-message"]` all along, which the B5 fix now reads. Not confirmed: the live run did not re-check those particular turns. Seen once in a live probe (three consecutive turns of a 10-turn chat, since not reproduced). Handled either way: the turn is numbered, its question is indexed and sent as nearby context, its neighbours are unaffected, and a selection inside any part of it that is not the question explains why in the popup instead of doing nothing. **Not known:** whether those answers are genuinely absent (a cancelled generation, or messages sent back to back) or rendered under an attribute `[data-dil-message-id]` misses. If the latter, those answers are invisible as context (incomplete, not misplaced). **Trigger to reopen:** an "unfamiliar message layout" popup on something that looks like a normal answer; its console log already lists the turn\'s attribute names, and the probe in the v8 plan\'s results section prints the rest. Then capture that turn as a fixture, unformatted, and add the selector.
 - **Follow-ups (v10) see only what the first click retrieved.** Retrieval does not re-run per question, so a follow-up about a part of the chat that was not in the original excerpts gets an answer that says it wasn't shown that part (the instruction asks for exactly that) rather than one built from it. A thread lives only while its popup is open: closing it, or a new Explain click, starts fresh.
+- **The Gemini app (v11): generated images and their hints.** A generated image is read as the constant text "[the Gemini app generated an image here]", never its alt text, so a later explanation knows an image was there but not what it shows. The exclusion of the `elicitations` element beside it (where the transient editing hints most likely appear) is an **inference, never confirmed live** (B17c: the hints did not show again). If hint text ever reaches a prompt, the debug log names its element; capture that turn while the hints show.
+- **The Gemini app (v11): Gem chats and second-account (`/u/N/`) chats are untested** (B14 skipped). The URL rule matches `/u/N/app/<id>` by design.
 - Desktop Chromium browsers only: Chrome, plus Brave, Opera and Vivaldi (verified in v7). No Firefox or Safari.
 
 ## Communication with the user
@@ -233,14 +279,25 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   - `npm run build` now ends with `scripts/check-build-output.mjs` (the `postbuild` script), which scans `.output/` for exactly these characters and fails the build. It reproduced the failure before the fix.
   - To debug this error, strict-decode the built file and scan its code points; looking at the bytes (BOM, nulls, size) cannot find it.
   - Some editing tools turn a typed `\uXXXX` into the raw character. If a build suddenly will not load, scan the sources for stray noncharacters too.
+- **TRUSTED TYPES ON GOOGLE PAGES BLOCK THE PAGE, NOT OUR CONTENT SCRIPT. Do not re-test this.** gemini.google.com enforces Trusted Types through its CSP. Tested 2026-11-18 (v11): the same three lines ran on the same page at the same moment, once in DevTools' **"Highlight Explainer"** console context (our content script's isolated world) and once in **"top"** (the page):
+  - `innerHTML = '<b>x</b>'`: allowed in ours, **BLOCKED** in top ("This document requires 'TrustedHTML' assignment.").
+  - Creating our own Trusted Types policy: allowed in both.
+  - `DOMParser.parseFromString`: allowed in ours, **BLOCKED** in top (same message).
+
+  So the isolated world is exempt. `popup.ts`'s `innerHTML` and DOMPurify's `DOMParser` need no Trusted Types policy. Code we inject into the page's own world (a `<script>` tag, `world: 'MAIN'`) would be blocked; we have none. The contrast matters: a "top" result alone would have looked like a blocker. If a popup on a Google page ever renders blank, re-run the three lines in BOTH contexts before believing it is Trusted Types (they are in the v11 plan, "Still needed", item 1).
 - **SELECTIONS AND OUR SHADOW-DOM POPUP: inside is safe, a drag in from the page is not.** Probed in a real Chrome 155 during v10 (Task 2; full table in the v10 plan, "Task 2 probe results"). (1) A selection made entirely inside our popup (drag, double-click, the textarea, or a drag from the popup out into the page) is reported by `window.getSelection()` as **collapsed at `<body>`**, the host's parent, so it never brought up Explain. `toString()` still returns the popup text, so never trust `toString()` without `isCollapsed`. To read a selection inside the popup (the nested-explain stretch goal), use `shadowRoot.getSelection()` or `getComposedRanges`. (2) **A drag that starts in chat text and ends over the popup is a real, page-wide selection**: anchor = the chat text node, focus = **the host element**, and because WXT appends the host as the last child of `<body>`, the text runs from the drag start to the end of the page. Before v10 that showed the Explain button, and a click replaced the popup. Now `isInsideHosts` (`src/content/ui/selection.ts`) ignores any selection whose anchor or focus touches our popup or button. Nobody predicted (2) from the code; only the browser showed it. Confirmed in the v10 live test on both sites.
+- **THE GOLDEN TEST PROTECTS AGAINST OUR CHANGES, NOT THE SITE'S.** It reads saved fixtures, so it stays green when a site redesigns. Seen 2026-12-05 (v11 live check B1): claude.ai moved `data-perf-row` off the row and dropped `data-perf-reply-text`, every row became unrecognised and Explain did nothing, while the golden test still passed. Only a live check catches a site redesign, so **re-run B1/B2 (each supported site's basic Explain, `__glossSearch`, `__glossHybrid`, `__glossPrompt`) in every version**, whatever the version is about. When a site changes, capture a fresh fixture, read both layouts, and keep the old fixtures passing.
 - **TESTING LESSON: WHEN A CHECK HAS TWO HALVES, THE ONE THAT IS HARDER TO SEE IS THE ONE THAT GETS SKIPPED.** v10's T9 asked for the count of dropped follow-ups "in the prompt and the popup note". The console report was right in front of me; the popup note was not, and it did not exist (never built, missed by the self-review and the independent review). I confirmed the half I could see and called the check passed; the gap was found only while the results were being written up. For any check with more than one place to look, confirm each place separately and say which ones were seen, and write live checklist steps so that each half is its own line.
-- **RECURRING FAILURE MODE: a well-formed prompt with the wrong content in it, and no error.** The worst bugs in this project don't crash or log anything; they send Gemini a plausible prompt with the wrong content (or the right content in the wrong order), and the explanation just comes out subtly off. **This has now happened five times in the list below, plus one caused by a fix (the bullet after the list), and no test caught any of them. Each was found by reading (live output, or the code and design), not by running anything. It is a pattern, not a coincidence:**
+- **RECURRING FAILURE MODE: a well-formed prompt with the wrong content in it, and no error.** The worst bugs in this project don't crash or log anything; they send Gemini a plausible prompt with the wrong content (or the right content in the wrong order), and the explanation just comes out subtly off. **This has now happened eight times in the list below, plus one caused by a fix (the bullet after the list), and no test caught any of them. Each was found by reading (live output, or the code and design), not by running anything. It is a pattern, not a coincidence:**
   1. **v5, the island bug.** Reading "the previous message" by DOM adjacency across claude.ai's virtualization gaps (a highlight in 217 got message 126 as its question). Found by reading the live `__glossPrompt()` report and probing the page (see v5 notes).
   2. **v8, `Number(id)`.** The pipeline silently assumes a message id is a numeric position (`Number(messageId)` in the chunker, the indexer and the prompt's before/after labels), but the type was just `string`. A site uuid (ChatGPT's DOM has only those) gives `NaN`, scrambles chat order and labels excerpts with a uuid, all with a well-formed prompt and nothing logged. Found by reading the code and the ChatGPT fixtures while planning, before any ChatGPT code existed. Now enforced: `positionFromId` / `firstNonPositionId` in `src/rag/positionId.ts`, checked in the indexer and in the Explain path, and documented on `SiteMessage.id`.
   3. **v8, two tabs sharing IndexedDB.** ChatGPT's positions are only valid for one page load (they are assigned from the mounted window), but the chunk index lives in IndexedDB, which every tab of the site shares, under keys (`<chat id>:<position>:<chunk>`) that assumed one numbering per chat. Two tabs of the same chat, or a reload while an old tab lives on, would have written the same rows in different numberings: chunks in the wrong order and one tab's text under another's positions, a well-formed prompt, nothing logged. Found in a self-review of the design, before any live use. Now structural: on ChatGPT the conversation id is `<chat>~<page load token>` (`src/rag/namespace.ts`), each load has rows of its own, and a load removes earlier loads' rows of that chat.
   4. **v8, the numbering changes while a prompt is being built.** `prepareExplainPrompt` read the chunk index after the ids of the highlight were read, with a query embedding of up to 8 s in between. If the chat was renumbered in that gap (an edit, a conflict), the index was rewritten under the new numbering and the prompt mixed the two: the source message came back as its own "excerpt" under another id, with a wrong before/after label, and no note. Found by the independent review, reproduced in a simulation and then in a test of the real function. Now structural: after every await that touches the index, `generationIsCurrent` is checked again, and if it fails nothing from the index is used and the popup says the chat changed while the explanation was being prepared.
   5. **v8, long code blocks on ChatGPT.** Code is a CodeMirror editor, and CodeMirror renders only the lines near the viewport; the rest is a `.cm-gap` spacer with an explicit height. Read as plain `.cm-line`s, a long block was indexed as if it were the whole code with most of it missing (probe: four blocks stuck at exactly 36 lines, one with a gap of 17740 px, roughly 880 lines), looked like a normal code chunk, and changed whenever the rendered window changed, so it also re-chunked and re-embedded a different slice each time. The reviewer predicted the possibility; a live probe (`.cm-gap` count) proved it. Now structural: a block with a gap is never read as code (see the v8 notes, "Windowed code").
+  6. **v11, a replacement being written.** On the Gemini app an answer still being written is cut from the numbered window, and the tail clean-up only ran when nothing was cut. So while a regenerate or an edit was being written, the replaced turns' rows stayed in the index and came back as excerpts "after" the highlight: text the chat no longer has, with no note. The tests had covered the moment after the new answer finished, not the moment during. Found by the independent review (T5), proven by its probe through the real adapter, indexer and `prepareExplainPrompt`. Now the adapter knows a cut tail that is entirely new can only follow the last placed turn (`tailIsNew`), and the probe is a test. **Lesson: for a state change, test the in-between state too, not only the before and after.**
+  7. **v11, a second tab of the same chat (live check B8).** On the Gemini app (and ChatGPT), tab 2 of a chat deleted every index row of tab 1 when it first used the index: the v8 purge assumed an earlier load's rows could only be stale, and a tab that is still open is not. Tab 1 noticed only at its next index pass (here, an in-app chat switch), rebuilt top-down, and an Explain during the rebuild searched an index missing the newest 20 messages and their embeddings, while the footer, read seconds later at the end of the click, said "62 messages indexed". A well-formed prompt with 2 excerpts instead of 8, a footer that disagreed with what was searched, and nothing logged. Found by the user's live check, reproduced in tests (the purge, through the real wipe; the in-app switch alone was shown NOT to cause it). Now: a load deletes only rows of loads whose tab is closed (Web Locks, `pageLoadLock.ts`); the Explain path reads records and chunks in one transaction and counts the footer from that read; messages on the page with no record give a WARNING, a popup note ("the chat index is still catching up") and an index pass; chunks searched without an embedding give a WARNING. **Lesson: when two numbers describe the same thing (the footer and the search, the page and the index), read them together and say when they disagree.**
+
+  8. **v11, math on claude.ai (live check B1f, 2026-12-12).** No claude.ai fixture had a formula until this one, so the reader's math handling had never been looked at, only assumed. claude.ai renders math with KaTeX, which holds each formula three times (MathML, the TeX source, the rendered glyphs), and puts display math in a `span.katex-display` outside every block tag the reader took. So every inline formula was read three times ("a2+b2=c2a^2 + b^2 = c^2a2+b2=c2", single letters as "aaa", "+++"), and every display equation was silently dropped, in the index and in the prompt. Found by the user reading a live prompt report. Now a formula is read once from its TeX source (`$…$`, `$$…$$` for display math, a block of its own), and a "no words lost" test checks every claude.ai fixture: every word inside a block or a display formula reaches the reader's output, and the only text outside blocks is code-block chrome. **Lesson: a content type with no fixture on a site is untested on that site, whatever the other sites' tests say. Each site needs a fixture for each content type it can render (code, tables, math, lists, images); a missing one is an open item, not a pass.**
 
   The common shape: code that reads neighbours, ids or order from the page, that converts an id to a number, **or that stores something under a key which assumes a single writer or a single numbering,** has an unstated assumption that holds on the site it was written for. **Treat every such assumption as suspect when a new site or a new data shape arrives.** Check that what was found is really what was asked for (for example `data-index` continuity, ids that are positions), and when it can't be verified, say so in the debug report or refuse, instead of substituting the nearest thing. The `__glossPrompt()` report exists to catch this: read the message numbers in it, not just the text. Since tests have not caught either one, a new adapter's live verification must include reading a real prompt report, not only a green test run.
 
@@ -253,9 +310,185 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
 ## Current status
 
-- **Current version:** v11 (Gemini support), **not started**. v10 is complete. 493 unit tests pass.
-- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10 (v6 is deferred, not done)
-- **Remaining order:** v11, v12, v13, then v6 (deferred; see "Plan change")
+- **Current version:** none in progress. **v11 (Gemini app support) is COMPLETE**: live checklist T6 passed 2026-12-12, merged into `main`. **Next: v12** (popup UI improvements, backlog in its section above), **not started**: it begins only when I say so.
+- **v11 summary (what it delivered):**
+  - **A third site, the Gemini app** (`src/sites/geminiApp.ts`, `geminiAppBlocks.ts`, 13 fixtures):
+    - explicit, tested exclusions (thinking, cards, inserted and generated images, code the model ran, source chips, …), with every text node of every fixture accounted for;
+    - finished = footer `complete` and nothing pending;
+    - quiet regenerates and edits (`TurnSequence` `keepsEverything`);
+    - a note, never content, for stopped answers;
+    - `getChatLength()` so no site invents a chat total.
+  - **Naming:** every user-visible "Gemini" says "the Gemini API" or "the Gemini app" (guarded by a test).
+  - **Fixes found during T6, all test-first:**
+    - **Two tabs of one chat (B8):** tab 2 deleted tab 1's index rows. Now Web Locks mark open page loads (`pageLoadLock.ts`) and only closed loads' rows are purged. The Explain path reads records and chunks together and says when the index is behind.
+    - **Embedding:** a cache across page loads and tabs (`vectorCache`, IndexedDB version 3), and query priority over indexing (`embedQueue.ts`).
+    - **ChatGPT:**
+      - web citation pills are dropped;
+      - the interactive learning widget is read as its formula plus a constant marker;
+      - a brand-new chat explains without a reload, under its own temporary id.
+    - **claude.ai:**
+      - its 2026-12 markup change (B1);
+      - math is read once from its TeX source, and display equations are no longer dropped (failure-mode item 8).
+    - **All three sites:**
+      - `style`/`script`/`noscript`/`template` text is never read;
+      - list items carry their numbers or "-";
+      - a highlight that is all one formula is sent as its TeX.
+    - **Gemini app:**
+      - a generated image reads as a constant placeholder;
+      - no empty `<message>` is ever sent;
+      - the debug log of unread rows is readable (tag and attribute names, never text).
+  - **Not confirmed live:**
+    - **B17c, the hint slot beside a generated image.** The `elicitations` exclusion is an inference: the editing hints did not appear again on a new image, so where they sit was never seen. It is harmless (the element is empty in the fixture and holds no answer text), and untested against real hint text.
+    - **B14** (a Gem chat and a `/u/1/` chat) was skipped: no second account.
+  - Final state: 793 tests pass.
+- **v11 work log** (the record kept while v11 was built; each line describes the state at the time it was written):
+  - **Phase 0** started on branch `v11-gemini-app`, before any adapter code.
+  - **Done:** probes 0–2, and the Trusted Types test (not a blocker; see "Development gotchas").
+  - **Kept on the branch, uncommitted:** the one code change so far, `https://gemini.google.com/*` added to the content script's `matches`. It was the Trusted Types test build, and v11 needs it anyway.
+  - **Discarded:** the first six fixtures (a real work chat).
+  - **Replaced (2026-11-19):** seven throwaway-chat fixtures, `fixtures/gemini-app-*.html`, untracked. The signed image URL is replaced. The plan's §2 is re-verified against them.
+  - **Added (2026-11-19):** two more fixtures, `streaming` and `two-code-blocks`, both untracked.
+    - **Finish signal confirmed:** `response-footer.complete` is absent while writing and present on all 8 finished answers.
+    - **`.pending`** marks the blocks still arriving.
+    - **`processing-state-visible` and `response-container-header-processing-state` mean nothing:** both are present in all 9.
+  - **Decided 2026-11-19:** rich cards, inserted search images and code the model ran are all left out (see the v11 decisions). Code the model ran still needs one more capture before its selector can be written.
+  - **Skipped:** C5, the thinking capture. No "Show thinking" control appears on the user's Gemini app. The thinking exclusion will be tested only with synthetic text in a real turn, so it is not proven to catch real thoughts until a real C5 exists.
+  - **Done 2026-11-19:**
+    - **The 3-turn capture** (`gemini-app-three-turns.html`): the turns are the only, direct children of `infinite-scroller`.
+    - **The URL shapes:**
+      - the chat id is `/app/<16 hex>`;
+      - **a second account adds `/u/N/` before `/app`**, so the id is matched anywhere in the path, never anchored to its start;
+      - **a brand-new chat has no id** (`/app`), and the adapter does nothing until it has one.
+  - **Probe 3, read-only steps (2026-12-03, a 31-turn chat):**
+    - **The Gemini app keeps every turn it loads:** one chain, nothing left, no detached windows on fast drags, no recycling.
+    - **Turn ids are durable** across reloads and across weeks.
+    - **A sidebar switch removes the old chat** rather than hiding it.
+    - **Two `infinite-scroller`s always exist, one empty,** so the root is picked by its turns and its chat id, never by position.
+    - **0 turns are mounted for a moment during a switch;** that means "not ready".
+    - **The `jslog` chat id never disagreed with the URL.**
+    - **`TurnSequence` stays,** in its simplest regime: positions still have to be numbered as history loads above. Its checks are what would catch Gemini changing.
+    - **Persisting the index across reloads** (possible because the ids are durable) is a later version, not v11.
+  - **Probe 3, write steps (2026-12-03):**
+    - The finish passes through "pending cleared, footer not yet `complete`".
+    - A new turn briefly has no id.
+    - **A stopped answer is marked `complete`.** It has no `message-actions`.
+    - **A regenerate gives the turn a new id.**
+    - **An edit replaces everything from the edited turn on.**
+
+    Unchanged `TurnSequence` would turn every regenerate into a reset with a note, and an edit of the first message into a "detached" window. Decisions 9–11 fix this with a `keepsEverything` option (accepted 2026-12-04).
+  - **Stopped capture (2026-12-04, `gemini-app-stopped.html`):** "You stopped this response" sits in a `response-info-line`, outside `message-content`, so it needs no exclusion. That element may carry other status messages, so its presence alone does not mean "stopped".
+  - **Phase 0 complete.** Non-blocking leftovers: a capture of code the model ran, a thinking panel, `/u/1/app/<id>` seen live.
+  - **Phase 2:** **T1 done** (`0f0041d`):
+    - the registry maps gemini.google.com to `'gemini-app'`, and `getAdapter()` still returns `null` for it;
+    - `matches` includes gemini.google.com;
+    - every "Gemini" meaning our LLM now says "the Gemini API", guarded by `src/naming.test.ts`.
+
+    496 tests pass. **Run vitest from PowerShell:** through Git Bash every suite fails with "reading 'config'".
+
+    **T3a done** (`2bc217a`): `TurnSequence`'s `keepsEverything` option (decision 9), plus the user's reused-number test.
+
+    **T2 done:** the reader, `src/sites/geminiAppBlocks.ts`.
+    - Exclusions are data (`EXCLUSIONS`), each checked against the fixtures.
+    - An accounting test covers every text node of all 11 fixtures.
+    - The rule for code the model ran (a `code-block` with `.code-result-divider`) is **confirmed** by capture 6a (below).
+
+    **T3b done:** the adapter, `src/sites/geminiApp.ts`, registered.
+    - **The extension is now active on gemini.google.com.**
+    - Excluded parts get a reason instead of an explanation.
+    - Stopped answers get a note.
+    - Stale-tail cleanup works on this site.
+    - Canvas and Deep Research have no capture, so no reason sentence yet (live checklist item).
+
+    **T4 done:** `src/context/geminiAppPrompt.test.ts`, an Explain click end to end.
+    - Real adapter, reader, indexer, `prepareExplainPrompt` and assembler; only storage, the embedder and settings are in memory.
+    - Three cases: a retrieval-mode chat, the real three-turn fixture, a regenerate then a click.
+    - It checks every `message_number`, the before/after labels, the section order, and that no excluded or unfinished text gets in.
+    - Mutation-checked: removing the chip exclusion, or `keepsEverything`, each fails its test.
+
+    **T5 done (2026-12-04):** an independent review of the branch, then fixes. Full detail in the plan, "T5: independent review".
+    - **Important 1, verified by probe, fixed:** while a regenerate or edit was being written, the replaced turns stayed in the index and were sent as excerpts, with no note (the recurring failure again, sixth time). `getLastMessagePosition` now also returns the last placed turn when everything cut is a new tail (`tailIsNew`).
+    - **Important 2, verified by probe, fixed:** `TurnSequence` judged forgetting and restarting on the cut window, so history loading above an unfinished turn wiped the whole index. `observe(window, page)` now judges them on the whole page. ChatGPT unchanged.
+    - **Important 3, plausible, fixed:** the right-chat guard read every `jslog` in the scroller (B4 again). Now one carrier per turn: its own `response-container`.
+    - **Open, needs live evidence (B15):** a turn that never finishes in the middle of a chat would leave every turn below it refused. Decision 10 is unchanged until that is seen.
+    - New live checklist lines B15–B18. 620 tests pass. **Next: T6**, the user's live checklist.
+  - **T6 in progress. B1 failed first (2026-12-05): claude.ai changed its markup** (not v11). Fixed inside v11; detail in the plan, "claude.ai layout change".
+    - **Cause, confirmed:** `data-perf-row` / `data-perf-row-streaming` moved from the row onto its own `<article data-transcript-row>` (the value `"human"` did not change), so no row had a role; and `[data-perf-reply-text]` is gone, so answers would have read empty. The streaming flag was also read from the row.
+    - **Fix (`claude.ts`):** both layouts are read; the role comes from `UserMessage` / `AssistantMessage`, else `data-perf-row` from the row or its article, and a disagreement is not read; the answer text is its one `Prose`; an answer with more than one `Prose` (unseen) is refused with a reason; the watched root falls back to the rows' parent.
+    - **claude.ai now has `explainBlockedReason`**, and a one-time warning per chat when no row is recognised.
+    - New fixture `fixtures/claude-conversation-2026-12.html`; 635 tests pass; the golden test unchanged. Live lines B1a–B1e added.
+  - **B3 passed on the Gemini app (2026-12-05):** code keeps its indentation (4/8/12/16), no language label or button text, tables one row per line with the header first, formulas once as `$…$`. Three findings from its `__glossPrompt()` output, all fixed:
+    - **A wrong chat total, in the console AND every popup footer:** "2 of ~10002 messages indexed · older messages not loaded" on a 2-message chat. Coverage computed the total as "last position + 1", true only where positions count from 0 (claude.ai). New required adapter method `getChatLength()`: claude.ai gives last index + 1, ChatGPT and the Gemini app give null ("true chat length unknown").
+    - **"The page has a gap before message 10001"** on a chat that starts there. On the Gemini app and ChatGPT the start of the chat looks the same as older messages not loaded, so the report and popup now say only what is known: "earlier messages may not be loaded".
+    - **The message window was centred on the paragraph, not the highlight.** For a highlight near the top of a code block longer than the message ceiling, the window started below the highlighted line. It is now centred on the highlight inside that paragraph, and its cut ends move to a nearby line break.
+  - **T6, 2026-12-05: B5, B10 and B11 passed; B8 found a bug, fixed with four smaller items.** Detail in the plan, "B8 findings".
+    - **B8 (two tabs of one chat):** tab 2's first use of the index deleted all of tab 1's rows (the v8 purge of "earlier loads"); tab 1 rebuilt at its next pass and an Explain mid-rebuild searched a partial index while the footer said 62. Failure-mode item 7. Fixed: Web Locks mark open loads, only closed tabs' rows are purged; the Explain path reads records and chunks in one transaction, warns and notes when the page has messages the index lacks (and asks for an index pass), and warns about chunks with no embedding.
+    - **B10: Escape did not hide the floating Explain button on the Gemini app.** There was never an Escape handler for the button (other sites may clear the selection themselves). Now a capture-phase `keydown` on `window` hides it and leaves the Escape to the page.
+    - **"Excerpts 8 of max 8" with 7 `<excerpt>` blocks:** adjacent chunks of one message are merged into one block. The report now gives both numbers; the popup counts blocks.
+    - **Only 10017 sent as recent before 10019:** not a demotion. The question (10018) is one of the 2 nearby messages and has its own section. The report now says so in a `nearby messages:` line. **Decided:** the v5 rule stays; the count joins v6's untuned values.
+  - **Independent review of the B8 fix (2026-12-05): no Critical issue; one Important and six Minor findings, all fixed test-first.** Detail in the plan, "Independent review of the B8 fix".
+    - **Important, fixed:** chunks searched without an embedding were a debug-only WARNING. The popup now says "N of M chunks in the index are not embedded yet (matched by keyword only)".
+    - **Fixed:**
+      - the purge reads the rows before the locks (a tab starting in between lost its rows), and skips the lock query when nothing is there to purge;
+      - a load waiting for its lock counts as open;
+      - a lock that is not granted or is refused logs a warning;
+      - a requested index pass starts at once instead of waiting for a streaming answer to end;
+      - a failed lock query is retried later.
+    - **Fixed, existed before:** a message whose text changed since it was indexed (an edit on claude.ai) now counts as behind, with a WARNING and a popup note.
+    - Comments corrected. The back/forward-cache side effect is in Known limitations.
+    - 675 tests pass. New live lines: B8a in both console contexts, B8f, B8g.
+  - **Live re-test of B8 (2026-12-05): B8a, B8b (the main point), B8d and B10a passed.** Four items raised, all handled. Detail in the plan, "Live re-test of B8".
+    - **"The keyword fallback doesn't run": it did run; the popup said it didn't.** With no query embedding BM25 still ran, and 0 excerpts meant 0 keyword matches outside the messages already sent. Now the report has a `search:` line and the popup says what the search actually did (keyword only, or why there were no excerpts). An end-to-end test proves keyword excerpts without a query embedding.
+    - **Queries jump the queue** (`src/rag/embedQueue.ts`): one model call at a time in the offscreen document, indexing in slices of 2, a waiting query always next.
+    - **Embeddings are reused across page loads and tabs** (`vectorCache` store, IndexedDB version 3), keyed by model, `EMBEDDING_VERSION` and the full SHA-256 of the exact model input. Each load still writes its own rows with its own chunk hash, so the per-load rows and the F4 check are unchanged.
+    - **Throughput measured** (`__glossEmbedBench` in the offscreen console, synthetic text): about 10 texts/s for 150-word texts, about 2 for 400-word ones on today's single thread; batching past 2 does not help. Multi-threaded WASM measured about 1.4x (short) to 2x (long) outside the extension. **Not built, each a decision:** truncating model input to 256 tokens (`EMBEDDING_VERSION` bump), cross-origin isolation for threads, a check of hidden-tab timer throttling.
+    - **Popup "search is still warming up" note** above 30% of searched chunks without an embedding (a guess); below that, console only.
+    - **The page-load lock comes before any write** (confirmed by reading) and is now also taken when the indexer starts.
+    - **New console helpers:** `__glossLoads()` (rows per page load, for B8c), `__glossEmbedStats()` (queue stats, and this tab's model vs cache counts).
+    - 694 tests pass. New live lines B8h–B8k; B8c and B8f rewritten. **Reload every open tab of each site after the update** (the IndexedDB upgrade is blocked while an old tab is open).
+  - **Live re-test, round 2 (2026-12-05): B8b, B8d, B8h, B8i, B8j, B8k and B10a passed on the Gemini app and ChatGPT.** B8f could not be triggered (embedding keeps up now); it rests on its tests.
+  - **ChatGPT layout change: web citation pills leaked into the prompt (fixed 2026-12-08).** The answer now sits inside `[data-chatgpt-assistant-response]` > `[data-response-body]`; the adapter's anchors still match (live probe, then fixture `chatgpt-citations.html`). A source pill ("<source>+1") is a popover trigger holding a `[data-pill]`, not marked `[data-markdown-copy="exclude"]`, so its text was read into the sentence. Now dropped (`isCitation`, `chatgptBlocks.ts`). **Both parts are required:** a pill alone is answer content (`chatgpt-conversation.html`), and a popover trigger alone is also a plain link that belongs to the sentence (the new fixture). All old ChatGPT fixtures kept: none is shown obsolete by one new chat, and code, formulas and tables are not yet verified in the new layout. 705 tests pass. **B2 and B2a then passed live** (code, formulas and tables also read correctly in the new layout).
+  - **B2 re-test (2026-12-08): three fixes.** Detail in the plan, "ChatGPT: the interactive widget and brand-new chats".
+    - **All three sites: text inside `style`, `script`, `noscript` and `template` is never read** (`src/sites/nonText.ts`).
+    - **ChatGPT's interactive widget** (`[data-client-defined-widget="learning_block"]`, fixture `chatgpt-code-math-table.html`):
+      - its own formula is read;
+      - its live captions, sliders, chart and buttons are not;
+      - a constant marker stands in their place;
+      - a highlight in the live part gets a reason.
+
+      Anchored on the attribute's VALUE: every code block is wrapped in `data-client-defined-widget="code_block"`.
+    - **A brand-new ChatGPT chat explains without a reload.** Until a reload, every id in its tree is `local-chatgpt:<uuid>` (fixture `chatgpt-new-chat.html`).
+      - Such a tree names itself: it is indexed as `local-<uuid>~<load>`, never under the URL's id, so one chat's text cannot reach another's index.
+      - A mixed tree, or two such trees, is refused with "Reload the page once to explain it".
+      - The proposed sidebar-based binding to the real id was rejected: a lazily loaded or hidden sidebar defeats it.
+      - Closed loads' `local-` rows are purged.
+    - 729 tests pass. **B2b–B2g then passed live (2026-12-12)**, including a follow-up in a new chat without a reload.
+  - **Two small findings from that run, fixed (2026-12-12).** Detail in the plan, "B2b–B2g passed".
+    - **A highlight that is all one formula is sent as the formula's TeX**, written as the reader writes it, not as the browser's glyph text (`src/sites/formulaSelection.ts`, adapter hook `getFormulaHighlight`, on ChatGPT and the Gemini app; on claude.ai since the math fix below).
+    - **List items carry their marker on all three sites** ("1.", from `<ol start>`; "-"; `src/sites/listMarkers.ts`). `CHUNKER_VERSION` is now 2, so claude.ai's stored chunks are re-chunked once.
+    - 758 tests pass. **Next: live lines B2h, B2i, and capture B1f.**
+  - **B4, B6, B10a and B15–B17 passed (2026-12-12). Three Gemini app findings, fixed.** Detail in the plan, "B4, B6, B10a, B15–B17 passed".
+    - **A generated image** (fixture `gemini-app-image-gen.html`) read as editing hints, then as an empty `<message>`, then as nothing.
+      - Now `generated-image` is one exclusion read as the constant placeholder `[the Gemini app generated an image here]`, and `elicitations` (the likely hint slot, empty in the fixture: inferred, live line B17c) is excluded.
+      - A nearby message with no readable text is never sent: a warning names it, and the renderer guards too.
+    - **The "never indexed: Array(1)" debug log** now prints one line per entry, with the element's tag and attribute names (never values or text), on all three sites.
+    - **The finish signal is unchanged** (see the decision 10 note above).
+    - 778 tests pass.
+  - **B2h and B2i passed on all sites; claude.ai math was broken, fixed (2026-12-12).** Fixture `claude-math.html`. Failure-mode item 8; detail in the plan, "claude.ai math".
+    - **Each formula is read once, from its TeX source** (`annotation[encoding="application/x-tex"]` in each `.katex`): `$…$` inline, `$$…$$` for display math.
+    - **`span.katex-display` is a block of its own.** It sits outside every block tag the reader took, so it was dropped before.
+    - **A claude.ai formula highlight is sent as its TeX** (`getFormulaHighlight`).
+    - **"No words lost" test** over the claude.ai fixtures.
+    - **`CHUNKER_VERSION` is now 3.** The golden snapshot is unchanged: its fixtures have no math.
+    - 793 tests pass.
+    - **Not done (low priority, from B2h):** a mixed selection (a formula plus words) still sends the raw selection text, which on the Gemini app includes the MathML.
+  - **Capture 6a done (2026-12-04), `gemini-app-ran-code.html`:** the model really ran code, and one answer holds a ran block next to an ordinary one.
+    - **The ran-code rule holds and is no longer provisional.** It is decided **per code block**: the ordinary block is read, the ran block is left out. Tested in the reader and the adapter; a per-answer rule fails both tests.
+    - **The output is covered too.** `code-result-container` sits inside the ran `code-block` (and so inside `message-content`), and every text node in it is accounted as excluded.
+    - In the saved DOM the ran block's code and output panel is `display: none` ("Show code" closed). The rule ignores view state, and a test flips it to prove that.
+
+  v10 is complete.
+- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10, v11 (v6 is deferred, not done)
+- **Remaining order:** v12, v13, then v6 (deferred; see "Plan change")
 - **Notes:**
 
   **What was built (v1):** Highlight text in a Claude answer on claude.ai, click the "Explain" button that appears, and get a streamed, markdown-rendered, plain-language explanation in a Shadow DOM popup anchored near the highlight — using the highlight, its paragraph, its message, the user question that produced it, and the last few messages as context. Options page stores the Gemini API key, model id, and a debug toggle. Confirmed working end-to-end on live claude.ai, for both short and longer chats.

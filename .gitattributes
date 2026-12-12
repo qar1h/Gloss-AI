@@ -3,3 +3,11 @@
 # line-ending conversion away from them.
 public/ort-wasm-simd-threaded.asyncify.wasm binary
 public/ort-wasm-simd-threaded.asyncify.mjs -text
+
+# Captured fixtures and test snapshots are always LF, in the repo and in the working copy.
+# A browser hands the page's text to our code with LF line breaks, and linkedom (which reads the
+# fixtures in tests) does not convert CRLF inside <pre>, so a CRLF checkout made tests read what no
+# browser shows. Vitest also writes snapshots with LF, which a Windows checkout kept flagging as
+# modified.
+fixtures/** text eol=lf
+src/**/__snapshots__/** text eol=lf

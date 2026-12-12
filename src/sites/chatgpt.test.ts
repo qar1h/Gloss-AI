@@ -80,6 +80,12 @@ describe('chatgptAdapter.getConversationId', () => {
     loadDom('', '/c/abc-123');
     expect(adapter.getConversationId()).toBe(first);
   });
+
+  it('names its page-load token, the one its rows are filed under (the lock protects exactly them)', () => {
+    loadDom('', '/c/abc-123');
+    expect(adapter.pageLoadToken).toBeTruthy();
+    expect(adapter.getConversationId()).toBe(`abc-123~${adapter.pageLoadToken}`);
+  });
 });
 
 describe('chatgptAdapter on the real conversation fixture (3 turns)', () => {
@@ -154,6 +160,7 @@ describe('chatgptAdapter on the real conversation fixture (3 turns)', () => {
     expect(adapter.getTranscriptRoot()).toBe(doc.querySelector('[data-thread-find-target="conversation"]'));
     expect(adapter.observedAttributes).toContain('data-talvt-turn-state');
     expect(adapter.getLastMessagePosition()).toBeNull();
+    expect(adapter.getChatLength()).toBeNull();
   });
 
   it('refuses to read while the URL and the page disagree about which chat this is (mid-navigation)', () => {
@@ -337,6 +344,7 @@ describe('chatgptAdapter: turns that are not the usual user + assistant pair', (
     show(chat, [turn('a'), turn('b', { assistantRenderers: 2 }), turn('c')]);
     expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant'), P(5002, 'user'), P(5002, 'assistant')]);
     expect(adapter.getUnrecognizedRowIds().join(' ')).toMatch(/\bb\b/);
+    expect(adapter.getUnrecognizedRowIds().join(' ')).toContain('div[data-turn-key]'); // the turn's tag and attribute names
     expect(adapter.getMessageForNode(document.querySelectorAll('[data-dil-message-id]')[1]!)).toBeNull();
   });
 });
@@ -569,5 +577,303 @@ describe('chatgptAdapter: ids always satisfy the position contract', () => {
     show(chat, ['x', 'y'].map((i) => turn(i)));
     const hit = adapter.getMessageForNode(document.querySelector('[data-dil-message-id]')!);
     expect(hit!.id).toMatch(/^\d{1,9}$/);
+  });
+});
+
+// Captured 2026-12-08 from a throwaway chat ("What's the boiling point of water at 2000 m altitude?
+// Cite a source."), the layout ChatGPT served after its December change: the answer sits inside
+// [data-chatgpt-assistant-response] > [data-response-body]. One web citation pill (a popover trigger
+// holding a [data-pill]) and one plain link, which is ALSO a popover trigger, without a pill.
+describe('chatgptAdapter on the citations fixture (2026-12 layout)', () => {
+  const html = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-citations.html'), 'utf8');
+  const chat = '6b144b75-c254-83ec-b650-d8e87847e6da'; // the id the fixture itself carries
+  const ANSWER = '[data-markdown-text-style="assistant-message"]';
+
+  function read() {
+    const doc = loadDom(html, `/c/${chat}`);
+    const messages = adapter.getAllMessages();
+    return { doc, messages, question: messages[0]!, answer: messages[1]! };
+  }
+
+  it('finds one question and one answer, through the existing anchors, inside the new wrappers', () => {
+    const { messages, answer } = read();
+    expect(ids(messages)).toEqual(['10000', '10001']);
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(answer.element.matches(ANSWER)).toBe(true);
+    expect(answer.element.closest('[data-response-body]')).not.toBeNull();
+    expect(answer.element.closest('[data-chatgpt-assistant-response]')).not.toBeNull();
+  });
+
+  it('reads the question without the "You said:" label', () => {
+    const { question } = read();
+    expect(adapter.getMessageContent(question.element)).toBe("What's the boiling point of water at 2000 m altitude? Cite a source.");
+  });
+
+  it('drops the citation pill and keeps the sentence before it and the plain link', () => {
+    const { answer } = read();
+    for (const text of [adapter.getMessageContent(answer.element), adapter.getMessageText(answer.element)]) {
+      expect(text).toContain("atmospheric pressure is 79.50 kPa and water's boiling temperature is 93.3°C.");
+      expect(text).not.toContain('ceng.tu.edu.iq');
+      expect(text).toContain('You can also refer to this independent source: Boiling point of water by altitude – Reference table');
+      expect(text).not.toMatch(/ChatGPT said|You said/);
+    }
+  });
+
+  it('drops the pill from the paragraph around a highlight in that sentence too', async () => {
+    const { doc } = read();
+    const { blockElementText } = await import('./chatgptBlocks');
+    const pill = doc.querySelector('[data-pill]')!;
+    const paragraph = pill.closest('p')!;
+    const text = blockElementText(paragraph);
+    expect(text.endsWith("water's boiling temperature is 93.3°C.")).toBe(true);
+    expect(text).not.toContain('ceng.tu.edu.iq');
+  });
+
+  // Accounting: the only words of the answer the reader leaves out are the pill's (and ChatGPT's own
+  // copy-exclusions). New chrome in this layout would show up here as a missing word, or as an extra one.
+  it('leaves out exactly the pill text, nothing else', () => {
+    const { answer } = read();
+    const words = (s: string) => s.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0);
+    const clone = answer.element.cloneNode(true) as Element;
+    clone.querySelectorAll('[data-markdown-copy="exclude"], svg, button').forEach((n) => n.remove());
+    // The capture has no whitespace between blocks ("level.Why"): a space at every element boundary.
+    clone.querySelectorAll('*').forEach((n) => n.after(' '));
+    const kept = new Set(words(adapter.getMessageContent(answer.element)));
+    const missing = words(clone.textContent ?? '').filter((w) => !kept.has(w));
+    expect(missing).toEqual(words(answer.element.querySelector('[data-pill]')!.textContent ?? ''));
+    expect(missing.length).toBeGreaterThan(0);
+  });
+});
+
+// fixtures/chatgpt-code-math-table.html (throwaway chat, 2026-12-08): an answer with an interactive
+// "learning block" widget, `[data-client-defined-widget]`, between "The roots are calculated using the
+// quadratic formula:" and "Where:". The widget's first row IS the quadratic formula (static); the rest
+// is live state (caption lines with the discriminant and roots for the current slider values), three
+// sliders labelled a, b, c, a chart and a "Give feedback" button.
+describe('chatgptAdapter on the interactive-widget fixture (2026-12 layout)', () => {
+  const html = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-code-math-table.html'), 'utf8');
+  const chat = '6b17db6d-5608-83e8-b1ce-e12641164693'; // the id the fixture itself carries
+  const WIDGET = '[data-client-defined-widget="learning_block"]';
+  const QUADRATIC = '$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$';
+
+  function read() {
+    const doc = loadDom(html, `/c/${chat}`);
+    const messages = adapter.getAllMessages();
+    return { doc, messages, answer: messages[1]! };
+  }
+
+  it('reads no live widget text: caption values, slider labels, feedback button', async () => {
+    const { answer } = read();
+    const { WIDGET_PLACEHOLDER } = await import('./chatgptBlocks');
+    for (const text of [adapter.getMessageContent(answer.element), adapter.getMessageText(answer.element)]) {
+      expect(text).not.toContain('Positive discriminant');
+      expect(text).not.toContain('b^2-4ac=1>0');
+      expect(text).not.toContain('x_1=1');
+      expect(text).not.toContain('Give feedback');
+      expect(text).toContain(WIDGET_PLACEHOLDER);
+    }
+  });
+
+  // The same attribute wraps every code block here (`="code_block"`); those must still be read as code.
+  it('still reads the code blocks, which ChatGPT wraps in a code_block "widget"', () => {
+    const { doc, answer } = read();
+    expect(doc.querySelectorAll('[data-client-defined-widget="code_block"] [data-code-block]').length).toBe(3);
+    const text = adapter.getMessageContent(answer.element);
+    expect(text).toContain('def quadratic_roots(a, b, c):\n    if a == 0:');
+    expect(text).toContain('print(quadratic_roots(1, -3, 2))');
+  });
+
+  it('keeps the widget formula, the sentence before the widget and "Where:" after it, in that order', async () => {
+    const { answer } = read();
+    const { WIDGET_PLACEHOLDER } = await import('./chatgptBlocks');
+    const text = adapter.getMessageContent(answer.element);
+    const before = text.indexOf('The roots are calculated using the quadratic formula');
+    const formula = text.indexOf(QUADRATIC);
+    const placeholder = text.indexOf(WIDGET_PLACEHOLDER);
+    const after = text.indexOf('Where:');
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect([before < formula, formula < placeholder, placeholder < after]).toEqual([true, true, true]);
+    // Formulas outside the widget are untouched (the display formula above it, the inline ones after).
+    expect(text).toContain('$$ax^2+bx+c=0,\\quad a\\neq 0$$');
+    expect(text).toContain('$D=b^2-4ac$');
+  });
+
+  // Accounting: every word of the answer that is missing from what we read is inside the widget, and
+  // every word of the widget we DO read is its formula. A word lost outside the widget fails here.
+  it('loses no words outside the widget, and reads only its formula from inside it', () => {
+    const { answer } = read();
+    const words = (s: string) => s.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0);
+    const textWords = (el: Element) => {
+      const clone = el.cloneNode(true) as Element;
+      clone.querySelectorAll('[data-markdown-copy="exclude"], svg, button, .katex-html, .katex-mathml math > semantics > *:not(annotation)').forEach((n) => n.remove());
+      clone.querySelectorAll('*').forEach((n) => n.after(' '));
+      return words(clone.textContent ?? '');
+    };
+    const kept = new Set(words(adapter.getMessageContent(answer.element)));
+    const widget = answer.element.querySelector(WIDGET)!;
+    const outside = answer.element.cloneNode(true) as Element;
+    outside.querySelector(WIDGET)!.remove();
+    expect(textWords(outside).filter((w) => !kept.has(w))).toEqual([]);
+    // Inside the widget, the live parts are not read at all.
+    expect(kept.has('Positive')).toBe(false);
+    expect(kept.has('feedback')).toBe(false);
+    expect(textWords(widget).length).toBeGreaterThan(0);
+  });
+
+  it('a highlight in the widget formula is explained, with the formula as its paragraph', () => {
+    const { doc, answer } = read();
+    const k = doc.querySelector(`${WIDGET} [role="math"] .katex`)!;
+    const node = (k.querySelector('.katex-html') ?? k) as unknown as Node;
+    expect(adapter.getMessageForNode(node)?.id).toBe(answer.id);
+    const range = { commonAncestorContainer: node, startContainer: node, toString: () => 'x = -b ± …' } as unknown as Range;
+    expect(adapter.getParagraphAround(range)).toBe(QUADRATIC);
+  });
+
+  it('a highlight in the live part of the widget is refused, with a reason', () => {
+    const { doc } = read();
+    const caption = Array.from(doc.querySelectorAll('[data-learning-block-caption-line]')).find((c) => /Positive/.test(c.textContent ?? ''))!;
+    const node = caption.firstChild as unknown as Node;
+    expect(adapter.getMessageForNode(node)).toBeNull();
+    expect(adapter.explainBlockedReason!(node)).toMatch(/interactive/);
+  });
+});
+
+// A brand-new chat, before any reload (fixtures/chatgpt-new-chat.html, throwaway chat, 2026-12-08):
+// the URL already says /c/<real id>, but every id in the conversation tree is a temporary one,
+// `local-chatgpt:<uuid>`, and nothing on the page ties the two together until the page is reloaded.
+// The rule: such a tree names ITSELF. Its rows and its numbering are filed under its own temporary
+// id, never under the URL's, so whatever the URL says (even another chat, mid-switch) the index of
+// that tree only ever holds that tree's text.
+describe('chatgptAdapter: a brand-new chat whose tree has only a temporary id', () => {
+  const html = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-new-chat.html'), 'utf8');
+  const TEMP = 'f928dd30-6f8d-45b1-8b98-cd1b4577eb36'; // the uuid in the fixture's local-chatgpt: id
+  const marker = (id: string) => `<div data-chatgpt-selection-conversation-id="${id}"></div>`;
+  const marked = (turnHtml: string, id: string) => turnHtml.replace('<p>', marker(id) + '<p>');
+  const root = (inner: string, hidden = false) => `<div data-thread-find-target="conversation"${hidden ? ' hidden=""' : ''}>${inner}</div>`;
+  const local = (uuid: string) => `local-chatgpt:${uuid}`;
+
+  it('reads the fixture, filed under its own temporary id, while the URL shows the real one', () => {
+    loadDom(html, '/c/6b17ffff-0000-83e8-0000-000000000000');
+    const messages = adapter.getAllMessages();
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(adapter.getConversationId()).toBe(`local-${TEMP}~${adapter.pageLoadToken}`);
+    expect(adapter.getIndexGeneration?.()).not.toBeNull();
+    const p = messages[1]!.element.querySelector('p') as unknown as Node;
+    expect(adapter.explainBlockedReason!(p)).toBeNull();
+    expect(adapter.getMessageForNode(p)?.id).toBe(messages[1]!.id);
+  });
+
+  it('reads it before the URL has a chat id too', () => {
+    loadDom(html, '/');
+    expect(adapter.getAllMessages()).toHaveLength(2);
+    expect(adapter.getConversationId()).toBe(`local-${TEMP}~${adapter.pageLoadToken}`);
+  });
+
+  // The race the binding idea had to rule out: the URL has moved on to another chat (a sidebar click)
+  // while the page still shows the new chat. Nothing of the new chat may be filed under the other one.
+  it('never files the new chat under the URL\'s chat when the URL has moved on to another chat', () => {
+    const other = nextChat();
+    loadDom(root(marked(turn('n1'), local('aaaa-1111'))), `/c/${other}`);
+    expect(adapter.getConversationId()).toBe(`local-aaaa-1111~${adapter.pageLoadToken}`);
+    expect(adapter.getConversationId()).not.toContain(other);
+    expect(adapter.getAllMessages()).toHaveLength(2);
+    // ...and once the other chat's own tree arrives, that tree is read as that chat, the new chat's
+    // leftover tree is ignored.
+    loadDom(root(marked(turn('n1'), local('aaaa-1111')), true) + root(marked(turn('o1'), other)), `/c/${other}`);
+    expect(adapter.getConversationId()).toBe(`${other}~${adapter.pageLoadToken}`);
+    const read = adapter.getAllMessages();
+    expect(read).toHaveLength(2);
+    expect(read.every((m) => m.element.closest('[hidden]') === null)).toBe(true);
+  });
+
+  it('gives each temporary id its own numbering: two new chats in one page load never share rows', () => {
+    loadDom(root(marked(turn('x1'), local('bbbb-1'))), '/');
+    const first = adapter.getConversationId();
+    loadDom(root(marked(turn('y1'), local('bbbb-2'))), '/');
+    expect(adapter.getConversationId()).not.toBe(first);
+  });
+
+  it('refuses a tree that mixes a temporary id with any other id (a tree being replaced), and says to reload', () => {
+    const chat = nextChat();
+    loadDom(root(marked(turn('m1'), local('cccc-1')) + marked(turn('m2'), chat)), `/c/${chat}`);
+    expect(adapter.getAllMessages()).toEqual([]);
+    expect(adapter.getConversationId()).toBe(`${chat}~${adapter.pageLoadToken}`); // the URL's: nothing is filed under it
+    expect(adapter.explainBlockedReason!(document.querySelector('[data-dil-message-id] p') as unknown as Node)).toMatch(/reload the page once/i);
+  });
+
+  it('refuses two trees that each have a temporary id (which one is on screen is unknown), and says to reload', () => {
+    loadDom(root(marked(turn('t1'), local('dddd-1'))) + root(marked(turn('t2'), local('dddd-2'))), '/c/some-chat');
+    expect(adapter.getAllMessages()).toEqual([]);
+    expect(adapter.explainBlockedReason!(document.querySelector('[data-dil-message-id] p') as unknown as Node)).toMatch(/reload the page once/i);
+  });
+
+  it('a temporary id outside every conversation tree (a sidebar entry) names nothing', () => {
+    const chat = nextChat();
+    loadDom(`<nav>${marker(local('eeee-1'))}</nav>` + root(marked(turn('r1'), chat)), `/c/${chat}`);
+    expect(adapter.getConversationId()).toBe(`${chat}~${adapter.pageLoadToken}`);
+    expect(adapter.getAllMessages()).toHaveLength(2);
+  });
+
+  it('after a reload the same chat carries its real id and is read under it', () => {
+    const real = nextChat();
+    loadDom(html.split(local(TEMP)).join(real), `/c/${real}`);
+    expect(adapter.getConversationId()).toBe(`${real}~${adapter.pageLoadToken}`);
+    expect(adapter.getAllMessages()).toHaveLength(2);
+  });
+});
+
+// A highlight that is all one rendered formula is sent as that formula's TeX, written as the reader
+// writes it, not as the browser's selection text of its glyphs ("x= \n2a\n−b± …", seen live
+// 2026-12-12). Ranges are given as a browser gives them; linkedom's Range cannot set boundaries.
+describe('chatgptAdapter.getFormulaHighlight, on the widget fixture', () => {
+  const html = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-code-math-table.html'), 'utf8');
+  const chat = '6b17db6d-5608-83e8-b1ce-e12641164693';
+
+  function textsIn(el: Element): Text[] {
+    const out: Text[] = [];
+    const walker = el.ownerDocument.createTreeWalker(el, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) out.push(n as Text);
+    return out;
+  }
+  /** From the `first`-th to the `last`-th visible glyph run of a formula (the KaTeX HTML the user sees). */
+  function glyphs(formula: Element, first: number, last: number): Range {
+    const t = textsIn(formula.querySelector('.katex-html')!);
+    const end = t[last < 0 ? t.length + last : last]!;
+    return { startContainer: t[first]!, startOffset: 0, endContainer: end, endOffset: end.data.length, commonAncestorContainer: formula, toString: () => '' } as unknown as Range;
+  }
+  const formulaWithTex = (doc: Document, tex: string) =>
+    Array.from(doc.querySelectorAll('.katex')).find((k) => k.querySelector('annotation')?.textContent?.trim() === tex)!;
+
+  it('a selection inside the widget\'s formula gives its TeX, as the reader writes it ($$…$$)', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}');
+    expect(adapter.getFormulaHighlight!(glyphs(k, 1, -2))).toBe('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
+  });
+
+  it('a display formula gives $$…$$, the same text the message has', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'ax^2+bx+c=0,\\quad a\\neq 0');
+    const highlight = adapter.getFormulaHighlight!(glyphs(k, 0, -1))!;
+    expect(highlight).toBe('$$ax^2+bx+c=0,\\quad a\\neq 0$$');
+    expect(adapter.getMessageContent(adapter.getAllMessages()[1]!.element)).toContain(highlight);
+  });
+
+  it('an inline formula gives $…$, and the paragraph around it contains exactly that text', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'D=b^2-4ac');
+    const range = glyphs(k, 0, -1);
+    const highlight = adapter.getFormulaHighlight!(range);
+    expect(highlight).toBe('$D=b^2-4ac$');
+    expect(adapter.getParagraphAround(range)).toContain(highlight!);
+  });
+
+  it('a selection that also takes words after the formula keeps the selection\'s own text (null)', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'D=b^2-4ac');
+    const li = k.closest('li')!;
+    const t = textsIn(li);
+    const last = t[t.length - 1]!; // " = discriminant", after the formula
+    const range = { startContainer: textsIn(k.querySelector('.katex-html')!)[0]!, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: li, toString: () => '' } as unknown as Range;
+    expect(adapter.getFormulaHighlight!(range)).toBeNull();
   });
 });

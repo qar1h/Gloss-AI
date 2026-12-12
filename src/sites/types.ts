@@ -93,6 +93,14 @@ export interface SiteAdapter {
   /** The position of the conversation's true last message, if that row is currently rendered. */
   getLastMessagePosition(): number | null;
 
+  /**
+   * How many messages the whole chat has, or null when the page doesn't say. Not derivable from
+   * getLastMessagePosition: positions count from 0 only where the site numbers messages (claude.ai);
+   * elsewhere they start at an arbitrary base (10000 on the Gemini app and ChatGPT). Feeds the
+   * coverage line ("N of ~M messages indexed") in the console and the popup.
+   */
+  getChatLength(): number | null;
+
   /** A message's content broken into ordered, typed blocks (paragraphs, headings, code, ...). */
   getMessageBlocks(el: HTMLElement): Block[];
 
@@ -113,6 +121,14 @@ export interface SiteAdapter {
   getIndexGeneration?(): string | null;
 
   /**
+   * Only for sites whose index rows belong to one page load (ChatGPT, the Gemini app): this load's
+   * token, the part after `~` in getConversationId(). The page-load lock (src/rag/pageLoadLock.ts)
+   * is taken under it as soon as the indexer starts, so other tabs see this load as open from the
+   * start, before it has a chat id or has written anything.
+   */
+  readonly pageLoadToken?: string;
+
+  /**
    * Only for sites whose message order is partly unknown. Says whether the index may be searched
    * for this message, and what the popup should tell the user. Omit it and the order is trusted.
    */
@@ -125,6 +141,16 @@ export interface SiteAdapter {
    * it and the click does nothing, as before. Must contain no chat text (it may be logged).
    */
   explainBlockedReason?(node: Node): string | null;
+
+  /**
+   * Optional. When all of a selection's text lies inside ONE formula (a selection inside it, or one
+   * that covers it exactly), that formula's source, written exactly as this site's reader writes it
+   * in the message text (`$…$` or `$$…$$`), so it is also found in the paragraph. Null otherwise; the
+   * selection's own text is then the highlight. Omit it and the selection's text is always used. A
+   * browser's selection text of a rendered formula is its glyphs in layout order, which reads as
+   * nonsense ("x= 2a −b± b 2 −4ac").
+   */
+  getFormulaHighlight?(range: Range): string | null;
 
   /** Debug only: ids (or a placeholder) of DOM rows getAllMessages() couldn't recognize
    * (missing role or id) — lets the indexer log what it's silently not indexing. */

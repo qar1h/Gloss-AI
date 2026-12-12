@@ -214,6 +214,23 @@ describe('paragraph ceiling', () => {
     expect(paragraphText).toContain('quick brown fox');
   });
 
+  it('centres the source-message window on the highlight, not the middle of a long code block', () => {
+    // Seen live (Gemini app): a highlight near the top of a code block longer than the message
+    // ceiling, and the message window, centred on the block, started below the highlighted line.
+    const paragraph = Array.from({ length: 1500 }, (_, i) => `    value_${i} = compute(${i})`).join('\n');
+    const highlight = 'value_400 = compute(400)'; // about a quarter of the way into the block
+    const text = `Intro.\n${paragraph}\nOutro.`;
+    const focal = makeFocal({ highlight, paragraph, source: { id: '12', role: 'assistant', text } });
+    const r = retrieve([], OPTS, focal);
+    expect(r.report.trimmed).toContain('message_being_explained');
+    const messageText = r.prompt.slice(r.prompt.indexOf('<message_being_explained'), r.prompt.indexOf('</message_being_explained>'));
+    expect(messageText).toContain(`    ${highlight}\n`);
+    const at = messageText.indexOf(highlight);
+    const before = messageText.slice(0, at).length;
+    const after = messageText.slice(at).length;
+    expect(Math.abs(before - after)).toBeLessThan(messageText.length / 10); // centred on the highlight
+  });
+
   it('still anchors the source-message window on the ORIGINAL paragraph, not the trimmed one', () => {
     const paragraph = Array.from({ length: 400 }, (_, i) => `    value_${i} = compute(${i})`).join('\n');
     const text = 'start. ' + 'w'.repeat(30000) + `\n${paragraph}\n` + 'w'.repeat(30000);
@@ -229,6 +246,12 @@ describe('demoted recent messages and empty questions', () => {
   it('passes demoted recent messages through to the report', () => {
     const r = retrieve([], OPTS, makeFocal({ demotedRecent: [{ id: '9', estTokens: 1500 }] }));
     expect(r.report.demotedRecent).toEqual([{ id: '9', estTokens: 1500 }]);
+  });
+
+  it('warns, naming the message, when a nearby message had no readable text and was not sent', () => {
+    const r = retrieve([], OPTS, makeFocal({ emptyRecent: ['9'] }));
+    expect(r.report.warnings.join(' ')).toContain('message 9 has no readable text');
+    expect(retrieve([], OPTS, makeFocal()).report.warnings.join(' ')).not.toContain('no readable text');
   });
 
   it('names each cause of a missing question separately, in the report state and in a warning', () => {
@@ -255,9 +278,38 @@ describe('demoted recent messages and empty questions', () => {
     expect(r.report.warnings.join(' ')).toContain('wanted 2, found 0');
   });
 
+  it('passes on which nearby messages were sent and whether the question used a slot', () => {
+    const r = retrieve([], OPTS, makeFocal({ nearby: { asked: 2, questionTookSlot: true } }));
+    expect(r.report.nearby).toEqual({ asked: 2, questionTookSlot: true });
+    expect(r.report.questionId).toBe('11');
+    expect(r.report.recentIds).toEqual(['10']);
+  });
+
+  it('adds the index warnings it is given (gather.ts: the index behind the page)', () => {
+    const r = retrieve([], OPTS, makeFocal(), { indexWarnings: ['the index is behind the page'] });
+    expect(r.report.warnings).toContain('the index is behind the page');
+  });
+
+  it('does not claim a gap: the start of the chat looks the same on some sites', () => {
+    const r = retrieve([], OPTS, makeFocal({ recentShortfall: { wanted: 2, found: 1 } }));
+    const text = r.report.warnings.join(' ');
+    expect(text).not.toContain('gap');
+    expect(text).toContain('earlier messages may not be loaded');
+  });
+
   it('warns when the question message has no readable text', () => {
     const r = retrieve([], OPTS, makeFocal({ question: { id: '11', role: 'user', text: '' } }));
     expect(r.report.warnings.join(' ')).toContain('(message 11) has no readable text');
+  });
+});
+
+describe('excerpt blocks (live check: "8 of max 8" but 7 <excerpt> blocks in the prompt)', () => {
+  it('counts both the chunks included and the <excerpt> blocks they become', () => {
+    const chunks = [makeChunk('3', 0, 'first part'), makeChunk('3', 1, 'second part'), makeChunk('5', 0, 'elsewhere')];
+    const r = retrieve(chunks.map((c, i) => cand(c, i + 1)), OPTS, makeFocal());
+    expect(r.report.excerptCount).toBe(3);
+    expect(r.report.excerptBlockCount).toBe(2);
+    expect(r.prompt.match(/<excerpt /g)?.length).toBe(2);
   });
 });
 

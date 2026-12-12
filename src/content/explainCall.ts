@@ -32,7 +32,7 @@ export const CALL_IDLE_TIMEOUT_MS = 60_000;
 export const CONNECTION_LOST_MESSAGE =
   'Lost the connection to the extension before the answer finished. Try again; if it keeps happening, reload this tab.';
 export const NO_TEXT_MESSAGE = 'No explanation was returned.';
-export const TIMEOUT_MESSAGE = 'No reply from Gemini for 60 seconds, so I stopped waiting. Try again.';
+export const TIMEOUT_MESSAGE = 'No reply from the Gemini API for 60 seconds, so I stopped waiting. Try again.';
 
 export function startExplainCall(
   connect: () => CallPort,

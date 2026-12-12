@@ -52,6 +52,15 @@ describe('windowAround', () => {
     expect(result.text.endsWith(TRIM_MARKER)).toBe(true);
   });
 
+  it('cuts at line breaks near the edges, so no line is cut in half', () => {
+    const lines = Array.from({ length: 400 }, (_, i) => `line_${i} = compute(${i})`).join('\n');
+    const result = windowAround(lines, 'line_200 = compute(200)', 200);
+    const body = result.text.slice(TRIM_MARKER.length + 1, result.text.length - TRIM_MARKER.length - 1);
+    expect(body.startsWith('line_')).toBe(true);
+    expect(body.split('\n').every((l) => /^line_\d+ = compute\(\d+\)$/.test(l))).toBe(true);
+    expect(estimateTokens(result.text)).toBeLessThanOrEqual(200);
+  });
+
   it('falls back to head + tail trimming when the anchor is not in the text', () => {
     const result = windowAround('a'.repeat(1000) + 'z'.repeat(1000), 'not there', 100);
     expect(result.trimmed).toBe(true);

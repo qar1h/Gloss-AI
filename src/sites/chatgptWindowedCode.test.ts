@@ -75,7 +75,7 @@ describe('a windowed code block is never read as if it were the whole block', ()
     const { block } = longCode();
     const doc = parse(`<ol><li><p>Run this:</p>${block.outerHTML}</li></ol>`);
     expect(assistantBlocks(doc.body)).toEqual([
-      { type: 'list-item', text: 'Run this:' },
+      { type: 'list-item', text: '1. Run this:' },
       { type: 'paragraph', text: PARTIAL_CODE_PLACEHOLDER },
     ]);
   });

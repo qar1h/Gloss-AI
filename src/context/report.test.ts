@@ -19,6 +19,7 @@ function makeReport(overrides: Partial<PromptReport> = {}): PromptReport {
     totalEstTokens: 4200,
     fixedEstTokens: 1500,
     excerptCount: 3,
+    excerptBlockCount: 3,
     includedChunkIds: ['a', 'b', 'c'],
     candidates: [
       {
@@ -51,7 +52,58 @@ function makeReport(overrides: Partial<PromptReport> = {}): PromptReport {
   };
 }
 
+// Live re-test of B8 (2026-12-05): the query embedding timed out, keyword search ran and found
+// nothing outside the messages already sent, and the popup said "Retrieval unavailable, nearby
+// messages only": a description of something that did not happen.
+describe('what the search did, in the console and the popup', () => {
+  const keywordOnly = { queryEmbedded: false, keywordTerms: ['ratio'], chunkCount: 40, embeddedCount: 10, embeddingHits: 0, keywordHits: 0 };
+
+  it('the console says what each half of the search did', () => {
+    const lines = summaryLines(makeReport({ search: keywordOnly, excerptCount: 0, retrievalNote: 'query embedding unavailable (timed out after 8 s) — keyword search only' })).join('\n');
+    expect(lines).toContain('search: 40 chunks searched (10 embedded); by meaning: not run (no query embedding); by keyword (ratio): 0 matches');
+  });
+
+  it('the popup says keyword search found nothing, not that retrieval was unavailable', () => {
+    const text = describeCoveragePopup(
+      makeReport({ search: keywordOnly, excerptCount: 0, excerptBlockCount: 0, retrievalNote: 'query embedding unavailable (timed out after 8 s) — keyword search only' }),
+      { indexedMessages: 20, totalMessages: null },
+    );
+    expect(text).toBe('Search by meaning unavailable; keyword search found no matches elsewhere in the chat · 20 messages indexed');
+  });
+
+  it('the popup says when the highlight has no word keyword search can use', () => {
+    const text = describeCoveragePopup(
+      makeReport({ search: { ...keywordOnly, keywordTerms: [] }, excerptCount: 0, excerptBlockCount: 0, retrievalNote: 'x' }),
+      { indexedMessages: 20, totalMessages: null },
+    );
+    expect(text).toMatch(/^Search by meaning unavailable; the highlight has no words keyword search can use/);
+  });
+
+  it('keyword-only excerpts are labelled as such', () => {
+    const text = describeCoveragePopup(
+      makeReport({ search: { ...keywordOnly, keywordHits: 5 }, excerptCount: 3, excerptBlockCount: 3, retrievalNote: 'x' }),
+      { indexedMessages: 20, totalMessages: null },
+    );
+    expect(text).toMatch(/^3 excerpts from elsewhere in the chat \(keyword search only\)/);
+  });
+});
+
 describe('summaryLines', () => {
+  it('says when adjacent chunks were merged, so the count matches the <excerpt> blocks sent', () => {
+    const lines = summaryLines(makeReport({ excerptCount: 8, excerptBlockCount: 7, maxChunks: 8 })).join('\n');
+    expect(lines).toContain('excerpts 8 of max 8 (sent as 7 <excerpt> blocks: chunks next to each other in one message are merged)');
+    expect(summaryLines(makeReport({ excerptCount: 3, excerptBlockCount: 3 })).join('\n')).not.toContain('sent as');
+  });
+
+  it('says when the question used one of the nearby-message slots', () => {
+    const lines = summaryLines(
+      makeReport({ nearby: { asked: 2, questionTookSlot: true }, questionId: '10018', recentIds: ['10017'] }),
+    ).join('\n');
+    expect(lines).toContain(
+      'nearby messages: 2 asked for; the question (10018) is one of them and has its own section, so 1 sent as recent (10017)',
+    );
+  });
+
   it('states the mode and why, the size against the budget, and the exclusions', () => {
     const lines = summaryLines(makeReport()).join('\n');
     expect(lines).toContain('retrieval');
@@ -183,7 +235,7 @@ describe('describeCoveragePopup', () => {
   });
 
   it('does not flag a complete index', () => {
-    expect(describeCoveragePopup(makeReport({ excerptCount: 1 }), { indexedMessages: 20, totalMessages: 20 })).toBe(
+    expect(describeCoveragePopup(makeReport({ excerptCount: 1, excerptBlockCount: 1 }), { indexedMessages: 20, totalMessages: 20 })).toBe(
       '1 excerpt from elsewhere in the chat · 20 of ~20 messages indexed',
     );
   });
@@ -202,12 +254,21 @@ describe('describeCoveragePopup', () => {
     }
   });
 
-  it('says how many nearby messages were actually loaded when the page has a gap', () => {
+  it('counts the <excerpt> blocks the model sees, not the chunks', () => {
+    expect(describeCoveragePopup(makeReport({ excerptCount: 2, excerptBlockCount: 1 }), { indexedMessages: 20, totalMessages: null })).toBe(
+      '1 excerpt from elsewhere in the chat · 20 messages indexed',
+    );
+  });
+
+  it('says how many nearby messages were found, without claiming the rest exist', () => {
+    // On the Gemini app and ChatGPT the start of the chat looks the same as older messages not loaded.
     const text = describeCoveragePopup(
       makeReport({ recentShortfall: { wanted: 2, found: 1 } }),
       { indexedMessages: 20, totalMessages: 20 },
     );
-    expect(text).toBe('3 excerpts from elsewhere in the chat · only 1 of 2 nearby messages loaded · 20 of ~20 messages indexed');
+    expect(text).toBe(
+      '3 excerpts from elsewhere in the chat · only 1 of 2 nearby messages found, earlier ones may not be loaded · 20 of ~20 messages indexed',
+    );
   });
 
   it('says so when the whole indexed chat was sent', () => {
@@ -262,12 +323,15 @@ describe('describeCoveragePopup', () => {
 });
 
 describe('describeCoverageForConsole', () => {
-  it('matches the v3/v4 console wording exactly', () => {
+  it('matches the v3/v4 console wording when the length is known', () => {
     expect(describeCoverageForConsole({ indexedMessages: 50, totalMessages: 406 })).toBe(
       'indexed 50 of ~406 messages in this chat — scroll through more of it to include it in search.',
     );
+  });
+
+  it('gives no reason it cannot know when the length is unknown (it differs by site)', () => {
     expect(describeCoverageForConsole({ indexedMessages: 3, totalMessages: null })).toBe(
-      "indexed 3 messages in this chat (true chat length unknown — the last message isn't currently rendered).",
+      "indexed 3 messages in this chat (true chat length unknown: the end of the chat isn't on the page, or this site doesn't show it).",
     );
   });
 });
