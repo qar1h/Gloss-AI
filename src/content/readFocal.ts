@@ -55,5 +55,7 @@ export function whyNotExplainable(range: Range): string | null {
 export function readRawFocal(range: Range, highlight: string): RawFocal | null {
   const message = requireAdapter().getMessageForNode(range.startContainer);
   if (!message) return null;
-  return rawFocalForMessage(message, highlight, requireAdapter().getParagraphAround(range));
+  // A selection that is all one formula is sent as that formula's source, not as its glyphs.
+  const formula = requireAdapter().getFormulaHighlight?.(range) ?? null;
+  return rawFocalForMessage(message, formula ?? highlight, requireAdapter().getParagraphAround(range));
 }

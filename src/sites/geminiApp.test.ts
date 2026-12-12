@@ -549,3 +549,42 @@ describe('debug: unrecognised rows and unfamiliar parts (structure only)', () =>
     }
   });
 });
+
+// A highlight that is all one rendered formula is sent as that formula's source (`data-math`),
+// written as the reader writes it, not as the browser's selection text of its glyphs.
+describe('getFormulaHighlight: a selection that is all one formula', () => {
+  function textsIn(el: Element): Text[] {
+    const out: Text[] = [];
+    const walker = el.ownerDocument.createTreeWalker(el, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) out.push(n as Text);
+    return out;
+  }
+  function over(first: Text, last: Text, common: Node): Range {
+    return { startContainer: first, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: common, toString: () => '' } as unknown as Range;
+  }
+  const byMath = (doc: Document, tex: string) => Array.from(doc.querySelectorAll('[data-math]')).find((m) => m.getAttribute('data-math') === tex)!;
+
+  it('an inline formula gives $…$, and the paragraph around it contains exactly that text', () => {
+    const doc = showFixture('math');
+    const m = byMath(doc, '17 \\times 23');
+    const t = textsIn(m.querySelector('.katex-html')!);
+    const range = over(t[0]!, t[t.length - 1]!, m);
+    expect(adapter.getFormulaHighlight(range)).toBe('$17 \\times 23$');
+    expect(adapter.getParagraphAround(range)).toContain('$17 \\times 23$');
+  });
+
+  it('a math block gives $$…$$', () => {
+    const doc = loadDom(fixture('formula'), '/app/0123456789abcdef');
+    const m = byMath(doc, 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}');
+    const t = textsIn(m.querySelector('.katex-html')!);
+    expect(adapter.getFormulaHighlight(over(t[1]!, t[t.length - 2]!, m))).toBe('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
+  });
+
+  it('a selection that also takes words around the formula keeps its own text (null)', () => {
+    const doc = showFixture('math');
+    const m = byMath(doc, '17 \\times 23');
+    const p = m.closest('p')!;
+    const t = textsIn(p);
+    expect(adapter.getFormulaHighlight(over(t[0]!, t[t.length - 1]!, p))).toBeNull();
+  });
+});

@@ -51,8 +51,8 @@ exports[`claude adapter on captured fixtures (golden) > a gap in the mounted row
         "list-item",
         "paragraph",
       ],
-      "blocksSha": "6f12af1efe5a",
-      "contentSha": "ed64f4e96649",
+      "blocksSha": "abef18690436",
+      "contentSha": "7d279996670c",
       "id": "3",
       "paragraphSha": "62721ceb5f30",
       "question": {
@@ -143,8 +143,8 @@ exports[`claude adapter on captured fixtures (golden) > claude-message.html (one
         "paragraph",
         "paragraph",
       ],
-      "blocksSha": "903de0cc4026",
-      "contentSha": "a8d3d98c9d26",
+      "blocksSha": "f6434107b2aa",
+      "contentSha": "9f60ceb85809",
       "id": "1",
       "paragraphSha": "e8b6f38ba339",
       "question": {
@@ -305,8 +305,8 @@ exports[`claude adapter on captured fixtures (golden) > short-chat.html (4 real 
         "paragraph",
         "paragraph",
       ],
-      "blocksSha": "903de0cc4026",
-      "contentSha": "a8d3d98c9d26",
+      "blocksSha": "f6434107b2aa",
+      "contentSha": "9f60ceb85809",
       "id": "1",
       "paragraphSha": "c93d884d249c",
       "question": {
@@ -344,7 +344,7 @@ exports[`claude adapter on captured fixtures (golden) > short-chat.html (4 real 
         ],
         "textShas": [
           "378518fb117d",
-          "a8d3d98c9d26",
+          "9f60ceb85809",
         ],
       },
       "role": "user",
@@ -361,8 +361,8 @@ exports[`claude adapter on captured fixtures (golden) > short-chat.html (4 real 
         "list-item",
         "paragraph",
       ],
-      "blocksSha": "6f12af1efe5a",
-      "contentSha": "ed64f4e96649",
+      "blocksSha": "abef18690436",
+      "contentSha": "7d279996670c",
       "id": "3",
       "paragraphSha": "62721ceb5f30",
       "question": {
@@ -379,7 +379,7 @@ exports[`claude adapter on captured fixtures (golden) > short-chat.html (4 real 
         ],
         "textShas": [
           "378518fb117d",
-          "a8d3d98c9d26",
+          "9f60ceb85809",
           "bd880f3bc55d",
         ],
       },

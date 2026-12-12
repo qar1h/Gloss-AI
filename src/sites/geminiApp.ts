@@ -32,11 +32,14 @@ import {
   accountUser,
   answerBlocks,
   exclusionAt,
+  formulaRootAt,
+  formulaSource,
   paragraphElementFor,
   paragraphText,
   userBlocks,
   type ExclusionReason,
 } from './geminiAppBlocks';
+import { formulaSelected } from './formulaSelection';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
 const ROOT = 'infinite-scroller[data-test-id="chat-history-container"]';
@@ -522,6 +525,11 @@ export const geminiAppAdapter: SiteAdapter = {
       selectedPath: pathFrom(start, turnEl),
     });
     return why;
+  },
+
+  getFormulaHighlight(range: Range): string | null {
+    const formula = formulaSelected(range, formulaRootAt);
+    return formula ? formulaSource(formula) : null;
   },
 
   getUnrecognizedRowIds(): string[] {

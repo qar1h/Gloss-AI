@@ -159,17 +159,17 @@ describe('assistantBlocks: shapes the fixtures do not contain', () => {
   it('splits nested lists into their own items and keeps parent text out of the child', () => {
     const blocks = assistantBlocks(frag(`<ul><li><div><p>Parent</p></div><ul><li><div><p>Child one</p></div></li><li><div><p>Child two</p></div></li></ul></li><li><div><p>Sibling</p></div></li></ul>`));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'Parent' },
-      { type: 'list-item', text: 'Child one' },
-      { type: 'list-item', text: 'Child two' },
-      { type: 'list-item', text: 'Sibling' },
+      { type: 'list-item', text: '- Parent' },
+      { type: 'list-item', text: '  - Child one' },
+      { type: 'list-item', text: '  - Child two' },
+      { type: 'list-item', text: '- Sibling' },
     ]);
   });
 
   it('keeps a code block inside a list item as its own code block, not as text of the item', () => {
     const blocks = assistantBlocks(frag(`<ol><li><p>Run this:</p><div data-code-block="true"><div data-markdown-copy="exclude">Python</div><div data-code-block-source="true"><code>x = 1\ny = 2</code></div></div></li></ol>`));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'Run this:' },
+      { type: 'list-item', text: '1. Run this:' },
       { type: 'code', text: 'x = 1\ny = 2' },
     ]);
   });
@@ -226,8 +226,8 @@ describe('assistantBlocks: nothing dropped or glued (F3)', () => {
   it('keeps a list inside a blockquote as list items, without gluing the items together', () => {
     const blocks = assistantBlocks(frag('<blockquote><ul><li>one</li><li>two</li></ul></blockquote>'));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'one' },
-      { type: 'list-item', text: 'two' },
+      { type: 'list-item', text: '- one' },
+      { type: 'list-item', text: '- two' },
     ]);
   });
 
@@ -251,8 +251,8 @@ describe('assistantBlocks: nothing dropped or glued (F3)', () => {
   it('puts a space where block-level children meet, so words are not glued', () => {
     const blocks = assistantBlocks(frag('<ul><li>intro<ul><li>inner</li></ul>outro</li></ul>'));
     expect(blocks).toEqual([
-      { type: 'list-item', text: 'intro outro' },
-      { type: 'list-item', text: 'inner' },
+      { type: 'list-item', text: '- intro outro' },
+      { type: 'list-item', text: '  - inner' },
     ]);
     expect(assistantBlocks(frag('<p>one<br>two</p>'))).toEqual([{ type: 'paragraph', text: 'one two' }]);
     expect(assistantBlocks(frag('<div><div>alpha</div><div>beta</div></div>')).map((b) => b.text)).toEqual(['alpha', 'beta']);
@@ -328,12 +328,12 @@ describe('web citation pills', () => {
   it('drops the pill and keeps the sentence around it', () => {
     const root = answer(`The meter starts counting from 0 km when this warning appears. ${pill('Example Source+1')}`);
     const text = joined(assistantBlocks(root));
-    expect(text).toBe('The meter starts counting from 0 km when this warning appears.');
+    expect(text).toBe('- The meter starts counting from 0 km when this warning appears.'); // the probe path's list item
   });
 
   it('keeps the words on both sides when the pill sits mid-sentence', () => {
     const root = answer(`Water boils at about 93 °C ${pill('Example Source')} at that altitude.`);
-    expect(joined(assistantBlocks(root))).toBe('Water boils at about 93 °C at that altitude.');
+    expect(joined(assistantBlocks(root))).toBe('- Water boils at about 93 °C at that altitude.');
   });
 
   it('drops it from the paragraph around a highlight too', () => {
@@ -392,5 +392,33 @@ describe('style, script, noscript and template are never read', () => {
     const bubble = frag(`<div data-user-message-bubble=""><div class="whitespace-pre-wrap">Asked ${JUNK}here</div></div>`);
     expect(joined(userBlocks(bubble))).not.toMatch(/junk/i);
     expect(joined(userBlocks(bubble))).toContain('Asked');
+  });
+});
+
+// List numbers are drawn by CSS, not in the DOM text (src/sites/listMarkers.ts). Seen live
+// 2026-12-12: an <ol> "1. Saturn 2. Jupiter 3. Uranus" was read as "Saturn", "Jupiter", "Uranus".
+describe('list items keep their markers (numbers for <ol>, "-" for <ul>)', () => {
+  it('numbers the ordered list of the real conversation fixture, 1 to 5', () => {
+    const doc = fixtureDoc('chatgpt-conversation.html');
+    const blocks = Array.from(doc.querySelectorAll('[data-dil-message-id]')).flatMap((r) => assistantBlocks(r));
+    // Only list items: some headings of this chat start with a number of their own ("1. Quadratic …").
+    const numbered = texts(blocks.filter((b) => b.type === 'list-item')).filter((t) => /^\d+\. /.test(t));
+    expect(numbered.map((t) => t.split(' ')[0])).toEqual(['1.', '2.', '3.', '4.', '5.']);
+    expect(numbered[0]!.startsWith('1. Store the original')).toBe(true);
+    // Every <ul> item at the top level gets "- ", a nested one is indented under its parent.
+    expect(texts(blocks).some((t) => t.startsWith('- num = 121'))).toBe(true);
+    expect(texts(blocks).some((t) => t.startsWith('  - Example:'))).toBe(true);
+  });
+
+  it('respects <ol start>, and never marks a table row', () => {
+    const blocks = assistantBlocks(frag('<ol start="3"><li><p>Saturn</p></li><li><p>Jupiter</p></li></ol><table><tr><td>a</td><td>b</td></tr></table>'));
+    expect(texts(blocks)).toEqual(['3. Saturn', '4. Jupiter', 'a | b']);
+  });
+
+  it('the widget fixture\'s "Where:" list is a "-" list; its table rows are unmarked', () => {
+    const doc = fixtureDoc('chatgpt-code-math-table.html');
+    const blocks = assistantBlocks(doc.querySelector('[data-markdown-text-style="assistant-message"]')!);
+    expect(texts(blocks)).toContain('- $a$ = coefficient of $x^2$');
+    expect(texts(blocks)).toContain('a, b, c | Equation | Roots');
   });
 });

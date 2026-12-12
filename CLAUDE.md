@@ -406,7 +406,11 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
       - A mixed tree, or two such trees, is refused with "Reload the page once to explain it".
       - The proposed sidebar-based binding to the real id was rejected: a lazily loaded or hidden sidebar defeats it.
       - Closed loads' `local-` rows are purged.
-    - 729 tests pass. **Next: live lines B2b–B2g.** B2e says whether follow-ups in a new chat need a reload.
+    - 729 tests pass. **B2b–B2g then passed live (2026-12-12)**, including a follow-up in a new chat without a reload.
+  - **Two small findings from that run, fixed (2026-12-12).** Detail in the plan, "B2b–B2g passed".
+    - **A highlight that is all one formula is sent as the formula's TeX**, written as the reader writes it, not as the browser's glyph text (`src/sites/formulaSelection.ts`, adapter hook `getFormulaHighlight`, on ChatGPT and the Gemini app). **Not on claude.ai:** no fixture has a formula; capture needed (live line B1f).
+    - **List items carry their marker on all three sites** ("1.", from `<ol start>`; "-"; `src/sites/listMarkers.ts`). `CHUNKER_VERSION` is now 2, so claude.ai's stored chunks are re-chunked once.
+    - 758 tests pass. **Next: live lines B2h, B2i, and capture B1f.**
   - **Capture 6a done (2026-12-04), `gemini-app-ran-code.html`:** the model really ran code, and one answer holds a ran block next to an ordinary one.
     - **The ran-code rule holds and is no longer provisional.** It is decided **per code block**: the ordinary block is read, the ran block is left out. Tested in the reader and the adapter; a per-answer rule fails both tests.
     - **The output is covered too.** `code-result-container` sits inside the ran `code-block` (and so inside `message-content`), and every text node in it is accounted as excluded.

@@ -23,6 +23,7 @@
 // Nothing here changes the page: text is read from clones.
 
 import type { Block } from '../rag/types';
+import { withListMarker } from './listMarkers';
 import { isNonText, readableText, stripNonText } from './nonText';
 
 const CODE_BLOCK = '[data-code-block]';
@@ -187,6 +188,26 @@ function cmLineText(line: Element): string {
   return (raw.includes('\n') ? collapse(raw) : raw).replace(/\s+$/, '');
 }
 
+/** The outermost KaTeX formula a node is in, or null. */
+export function formulaRootAt(node: Node): Element | null {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  let formula = el?.closest('.katex') ?? null;
+  for (let outer = formula?.parentElement?.closest('.katex'); outer; outer = outer.parentElement?.closest('.katex')) formula = outer;
+  return formula;
+}
+
+/**
+ * A formula as the reader writes it in the message text: display math as `$$…$$`, a formula inside a
+ * line as `$…$`. Both are wrapped in `[data-d-component=math]` (a <div> for display, a <span> inline,
+ * chatgpt-code-math-table.html), so the test is the reader's own: the wrapper is read as a block
+ * (visit, `$$`) unless it is inline (textOf, `$`). A widget's formula is `$$` (pushWidget).
+ */
+export function formulaSource(formula: Element): string {
+  const wrapper = formula.closest(MATH_DISPLAY);
+  const display = (wrapper !== null && !isInline(wrapper)) || formula.closest(WIDGET) !== null;
+  return display ? `$$${formulaOf(formula)}$$` : `$${formulaOf(formula)}$`;
+}
+
 /** A code block's text, newlines and indentation intact, header excluded. */
 function codeOf(block: Element): string {
   const lines = Array.from(block.querySelectorAll('.cm-content .cm-line'));
@@ -274,7 +295,7 @@ function windowedRunText(block: Element, anchor?: Node): string {
 function visitList(list: Element, out: Block[]): void {
   for (const li of Array.from(list.children)) {
     if (li.tagName.toLowerCase() !== 'li') continue;
-    push(out, 'list-item', textOf(li, NESTED));
+    push(out, 'list-item', withListMarker(li, textOf(li, NESTED)));
     visitNested(li, out);
   }
 }

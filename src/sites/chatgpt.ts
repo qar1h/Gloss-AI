@@ -21,7 +21,17 @@ import type { Block } from '../rag/types';
 import type { OrderStatus } from '../context/types';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable under vitest, which has no `@/` alias
 import { LOCAL_CHAT_PREFIX, NAMESPACE_SEPARATOR } from '../rag/namespace';
-import { assistantBlocks, blockElementFor, blockElementText, hasUnreadCode, userBlocks, widgetPartAt } from './chatgptBlocks';
+import {
+  assistantBlocks,
+  blockElementFor,
+  blockElementText,
+  formulaRootAt,
+  formulaSource,
+  hasUnreadCode,
+  userBlocks,
+  widgetPartAt,
+} from './chatgptBlocks';
+import { formulaSelected } from './formulaSelection';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
 const TURN = '[data-turn-key]';
@@ -514,6 +524,11 @@ export const chatgptAdapter: SiteAdapter = {
       selectedPath: pathFrom(start, turnEl),
     });
     return why;
+  },
+
+  getFormulaHighlight(range: Range): string | null {
+    const formula = formulaSelected(range, formulaRootAt);
+    return formula ? formulaSource(formula) : null;
   },
 
   getUnrecognizedRowIds(): string[] {

@@ -27,6 +27,7 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
+import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
 import type { Block, BlockType } from '@/rag/types';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: keeps this file loadable under vitest, which has no `@/` alias
@@ -209,7 +210,8 @@ function getBlocks(messageRoot: HTMLElement): Block[] {
   });
   return kept.map((el) => {
     const type = blockType(el);
-    return { type, text: blockText(el, type) };
+    // A nested <li> is never kept (its outer item owns its text), so only top-level items get a marker.
+    return { type, text: type === 'list-item' ? withListMarker(el, blockText(el, type)) : blockText(el, type) };
   });
 }
 

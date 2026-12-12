@@ -575,6 +575,9 @@ The check is the v8 one: for every candidate anchor, read every answer of every 
   - [ ] B2e a brand-new ChatGPT chat, no reload (problem 2): start a throwaway chat, ask, and as soon as the answer has finished highlight in it and Explain: it explains (no "try again in a moment"). `__glossLoads()` lists a `local-…` chat for this load. Then ask a follow-up in the same chat WITHOUT reloading, and Explain in the second answer: it explains, or the popup says "Reload the page once to explain it". Report which (it says whether ChatGPT gives later turns the real id).
   - [ ] B2f the switch race: in that new chat (still not reloaded), click an older chat in the sidebar and Explain in it as soon as it shows: the report's message numbers and text are all the older chat's. `__glossLoads()` shows the new chat's rows and the older chat's under separate ids.
   - [ ] B2g reload the new chat: it explains as usual, under its real id. After a while, in a later load that explains in another brand-new chat, `__glossLoads()` no longer lists the first one's `local-…` rows.
+  - [ ] B2h a formula highlight (2026-12-12), on ChatGPT and on the Gemini app: drag across one rendered formula (inside it, or exactly from its first glyph to its last), then `__glossPrompt()`: the highlight is its TeX as the message writes it (`$…$` inline, `$$…$$` display), not glyphs like "x= 2a −b±". Then select the formula plus one word after it: the highlight is the selected text, as before.
+  - [ ] B2i list numbers, on all three sites: in an answer with a numbered list, `__glossPrompt()` shows "1. …", "2. …" (and an `<ol start>` list starting at its own number), and a bulleted list shows "- …". A table's rows have no marker. On claude.ai the first index pass after reloading the extension re-chunks every message once (the chunker version changed); `__glossDumpChunks()` then shows the numbers.
+  - [ ] B1f claude.ai formulas (capture needed): a throwaway claude.ai chat with an inline and a display formula, saved as `fixtures/claude-math.html`. claude.ai has no formula fixture, so its reader's handling of math, and a formula highlight there, are not built or checked.
   - [ ] B8k the IndexedDB upgrade (version 3, the embedding cache): after reloading the extension, reload EVERY open tab of each site. A tab left on the old build blocks the upgrade, and the new tab's console says "IndexedDB upgrade blocked by another open tab".
   - [ ] B8g the changed-message note (review M4), on claude.ai: edit an earlier message of yours and, while the new answer is still being written, Explain in a message below it. The popup says "the chat index is still catching up (1 message on the page is indexed in an older version)", or nothing if the index pass already caught up (it now starts at once). The next Explain after the answer finishes has no note.
 - [ ] B9 the Gemini app's own selection UI (if any) doesn't hide or fight the Explain button.
@@ -1056,3 +1059,45 @@ So the guard (every marker in the tree must equal the URL's id) refused, and "tr
   - accepting mixed trees (1 fails);
   - no `local-` purge scope (2 fail).
 - **Unknown, needs B2e:** whether ChatGPT gives later turns of a new chat the real id before a reload. If it does, the tree mixes ids and is refused with the reload sentence, so a follow-up in a new chat would need one reload. That is safe, but worse than wanted. A capture of that state would show whether a narrower rule is possible.
+
+### B2b–B2g passed (2026-12-12); two small findings, fixed
+
+B2b–B2g passed live:
+- the widget's formula is kept, with the marker;
+- its live part is refused;
+- a slider drag changes nothing;
+- a brand-new chat explains at once;
+- a follow-up in a new chat keeps the temporary id and explains without a reload;
+- the switch race gave only the new chat's content;
+- after a reload the chat explains under its real id.
+
+**1. A formula highlight was sent as glyphs.**
+- **What happened:** a selection inside a rendered formula sent the browser's selection text, e.g. "x= \n2a\n−b± \nb \n2\n −4ac", while the paragraph had the TeX.
+- **The rule:** when all of a selection's non-whitespace text lies in ONE formula (inside it, or covering it exactly with only spaces around it), the highlight is that formula's source, written exactly as the site's reader writes it in the message text. Anything else (a word outside it, two formulas) keeps the selection's own text.
+- **Where it lives:**
+  - `src/sites/formulaSelection.ts`, pure: it walks the selection's boundaries, given as a browser Range gives them;
+  - the optional adapter hook `getFormulaHighlight`;
+  - `readRawFocal`, which applies it to clicks and to `__glossPrompt()`.
+
+  Because the highlight is the message's own text, it is now found in the paragraph, so the message window is centred on it.
+- **ChatGPT:** both display and inline formulas are wrapped in `[data-d-component=math]` (a `<div>` for display, a `<span>` inline). The first version took every wrapper as display, and the fixture test caught it. The rule now mirrors the reader: `$$` only when the wrapper is read as a block, and for a widget's formula.
+- **The Gemini app:** `[data-math]`, `$$` for `.math-block`.
+- **claude.ai: not built.** No claude.ai fixture has a formula, so its formula element is unknown, and selectors are never guessed. New live line B1f asks for a capture.
+- **Tests:**
+  - the pure walk (inside, exact cover by text and by element boundaries, a word outside, two formulas, plain text, a stand-in without boundaries);
+  - on the real fixtures through each adapter (ChatGPT: widget formula, display, inline found in its paragraph, formula plus words; the Gemini app: inline found in its paragraph, math block, formula plus words);
+  - `readRawFocal` uses the hook.
+
+  Mutation-checked: allowing words outside a formula fails 3 tests; ignoring the hook fails 1.
+
+**2. ChatGPT list numbers were lost**, and so were claude.ai's and the Gemini app's. A browser draws list numbers with CSS, so no reader saw them.
+- **The fix:** `src/sites/listMarkers.ts` gives each `<li>` its marker as the browser numbers it: `<ol>` start, an item's own `value`, and `reversed`; `-` for `<ul>`. Nested items (ChatGPT, the Gemini app) are indented two spaces per level. All three readers use it. Table rows, which the readers also emit as list items, never get a marker.
+- **On claude.ai a nested list stays inside its parent item's text,** as before (the reader keeps only the outer `<li>`), so only top-level items there carry a marker.
+- **`CHUNKER_VERSION` 1 → 2.** The indexer's change key is the flat page text, which the numbers don't change. Without the bump, claude.ai's stored chunks (its index outlives a page load) would keep the old text. Unchanged chunk texts keep their embeddings (status per chunk text hash, and the vector cache).
+- **Tests on fixtures:**
+  - ChatGPT: `chatgpt-conversation.html`'s 5-item `<ol>`, its `-` and nested `  -` items; the widget fixture's "Where:" list, its table rows unmarked;
+  - the Gemini app: `gemini-app-math.html`'s `<ol start="1">` and 6 nested items;
+  - claude.ai: `claude-message.html`'s 17-item `<ol>`, in the blocks and the message text;
+  - hand-built `start="3"` on each site;
+  - the helper (start, value, reversed, stray children, a list-less `<li>`, nesting).
+- **Old tests that pinned unmarked list text were updated to the new text**, and the claude.ai golden snapshot was regenerated: the only claude.ai change is the marker call.

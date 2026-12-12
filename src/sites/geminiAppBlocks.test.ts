@@ -403,14 +403,14 @@ describe('rules, on hand-built DOMs', () => {
     expect(answerBlocks(answer('<h2>Title</h2><p>One  two\n three.</p><ul><li>a</li><li>b</li></ul><ol><li>c</li></ol>'))).toEqual([
       { type: 'heading', text: 'Title' },
       { type: 'paragraph', text: 'One two three.' },
-      { type: 'list-item', text: 'a' },
-      { type: 'list-item', text: 'b' },
-      { type: 'list-item', text: 'c' },
+      { type: 'list-item', text: '- a' },
+      { type: 'list-item', text: '- b' },
+      { type: 'list-item', text: '1. c' },
     ]);
   });
 
   it('reads a list item\'s paragraphs as one item and a nested list as items of their own', () => {
-    expect(texts(answerBlocks(answer('<ul><li><p>one</p><p>more</p><ul><li>two</li></ul></li></ul>')))).toEqual(['one more', 'two']);
+    expect(texts(answerBlocks(answer('<ul><li><p>one</p><p>more</p><ul><li>two</li></ul></li></ul>')))).toEqual(['- one more', '  - two']);
   });
 
   it('never glues words where a source chip was taken out', () => {
@@ -509,5 +509,21 @@ describe('style, script, noscript and template are never read', () => {
     question.querySelector('p.query-text-line')!.insertAdjacentHTML('beforeend', JUNK);
     expect(joined(userBlocks(question))).not.toMatch(/junk/i);
     expect(problems(accountUser(question))).toEqual([]);
+  });
+});
+
+// List numbers are drawn by CSS, not in the DOM text (src/sites/listMarkers.ts).
+describe('list items keep their markers (numbers for <ol>, "-" for <ul>)', () => {
+  it('numbers gemini-app-math.html\'s <ol start="1">, and indents its nested "-" items', () => {
+    const blocks = answerBlocks(answerOf(turnsOf(fixtureDoc('gemini-app-math.html'))[0]!));
+    const numbered = texts(blocks.filter((b) => b.type === 'list-item')).filter((t) => /^\d+\. /.test(t));
+    expect(numbered.map((t) => t.split(' ')[0])).toEqual(['1.', '2.', '3.', '4.', '5.']);
+    expect(numbered[0]!.startsWith('1. Find the midpoint:')).toBe(true);
+    expect(texts(blocks).filter((t) => t.startsWith('  - ')).length).toBe(6); // the four nested <ul>s
+  });
+
+  it('respects <ol start>, and never marks a table row', () => {
+    const blocks = answerBlocks(frag('<message-content><div class="markdown"><ol start="3"><li>Saturn</li><li>Jupiter</li></ol><table><tr><td>a</td><td>b</td></tr></table></div></message-content>'));
+    expect(texts(blocks)).toEqual(['3. Saturn', '4. Jupiter', 'a | b']);
   });
 });

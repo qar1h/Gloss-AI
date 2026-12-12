@@ -142,6 +142,16 @@ export interface SiteAdapter {
    */
   explainBlockedReason?(node: Node): string | null;
 
+  /**
+   * Optional. When all of a selection's text lies inside ONE formula (a selection inside it, or one
+   * that covers it exactly), that formula's source, written exactly as this site's reader writes it
+   * in the message text (`$…$` or `$$…$$`), so it is also found in the paragraph. Null otherwise; the
+   * selection's own text is then the highlight. Omit it and the selection's text is always used. A
+   * browser's selection text of a rendered formula is its glyphs in layout order, which reads as
+   * nonsense ("x= 2a −b± b 2 −4ac").
+   */
+  getFormulaHighlight?(range: Range): string | null;
+
   /** Debug only: ids (or a placeholder) of DOM rows getAllMessages() couldn't recognize
    * (missing role or id) — lets the indexer log what it's silently not indexing. */
   getUnrecognizedRowIds(): string[];

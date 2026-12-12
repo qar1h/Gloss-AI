@@ -820,3 +820,59 @@ describe('chatgptAdapter: a brand-new chat whose tree has only a temporary id', 
     expect(adapter.getAllMessages()).toHaveLength(2);
   });
 });
+
+// A highlight that is all one rendered formula is sent as that formula's TeX, written as the reader
+// writes it, not as the browser's selection text of its glyphs ("x= \n2a\n−b± …", seen live
+// 2026-12-12). Ranges are given as a browser gives them; linkedom's Range cannot set boundaries.
+describe('chatgptAdapter.getFormulaHighlight, on the widget fixture', () => {
+  const html = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-code-math-table.html'), 'utf8');
+  const chat = '6b17db6d-5608-83e8-b1ce-e12641164693';
+
+  function textsIn(el: Element): Text[] {
+    const out: Text[] = [];
+    const walker = el.ownerDocument.createTreeWalker(el, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) out.push(n as Text);
+    return out;
+  }
+  /** From the `first`-th to the `last`-th visible glyph run of a formula (the KaTeX HTML the user sees). */
+  function glyphs(formula: Element, first: number, last: number): Range {
+    const t = textsIn(formula.querySelector('.katex-html')!);
+    const end = t[last < 0 ? t.length + last : last]!;
+    return { startContainer: t[first]!, startOffset: 0, endContainer: end, endOffset: end.data.length, commonAncestorContainer: formula, toString: () => '' } as unknown as Range;
+  }
+  const formulaWithTex = (doc: Document, tex: string) =>
+    Array.from(doc.querySelectorAll('.katex')).find((k) => k.querySelector('annotation')?.textContent?.trim() === tex)!;
+
+  it('a selection inside the widget\'s formula gives its TeX, as the reader writes it ($$…$$)', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}');
+    expect(adapter.getFormulaHighlight!(glyphs(k, 1, -2))).toBe('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
+  });
+
+  it('a display formula gives $$…$$, the same text the message has', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'ax^2+bx+c=0,\\quad a\\neq 0');
+    const highlight = adapter.getFormulaHighlight!(glyphs(k, 0, -1))!;
+    expect(highlight).toBe('$$ax^2+bx+c=0,\\quad a\\neq 0$$');
+    expect(adapter.getMessageContent(adapter.getAllMessages()[1]!.element)).toContain(highlight);
+  });
+
+  it('an inline formula gives $…$, and the paragraph around it contains exactly that text', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'D=b^2-4ac');
+    const range = glyphs(k, 0, -1);
+    const highlight = adapter.getFormulaHighlight!(range);
+    expect(highlight).toBe('$D=b^2-4ac$');
+    expect(adapter.getParagraphAround(range)).toContain(highlight!);
+  });
+
+  it('a selection that also takes words after the formula keeps the selection\'s own text (null)', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'D=b^2-4ac');
+    const li = k.closest('li')!;
+    const t = textsIn(li);
+    const last = t[t.length - 1]!; // " = discriminant", after the formula
+    const range = { startContainer: textsIn(k.querySelector('.katex-html')!)[0]!, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: li, toString: () => '' } as unknown as Range;
+    expect(adapter.getFormulaHighlight!(range)).toBeNull();
+  });
+});

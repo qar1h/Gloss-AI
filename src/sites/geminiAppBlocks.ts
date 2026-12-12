@@ -27,6 +27,7 @@
 // Nothing here changes the page.
 
 import type { Block } from '../rag/types';
+import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, isNonText, readableText } from './nonText';
 
 /** Why a highlight inside an excluded part gets a popup reason instead of an explanation (geminiApp.ts words it). */
@@ -250,6 +251,17 @@ function isFormula(el: Element): boolean {
   return el.hasAttribute('data-math');
 }
 
+/** The formula (`[data-math]`) a node is in, or null. */
+export function formulaRootAt(node: Node): Element | null {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  return el?.closest('[data-math]') ?? null;
+}
+
+/** A formula as the reader writes it in the message text (`$$…$$` for a math block, `$…$` inline). */
+export function formulaSource(formula: Element): string {
+  return formulaText(formula);
+}
+
 function formulaText(el: Element, trace?: Trace): string {
   markAll(el, FORMULA, trace);
   const tex = collapse(el.getAttribute('data-math') ?? '');
@@ -311,7 +323,7 @@ function readList(list: Element, out: Block[], trace?: Trace): void {
       readBlock(li, out, trace);
       continue;
     }
-    push(out, 'list-item', lineText(li, trace));
+    push(out, 'list-item', withListMarker(li, lineText(li, trace)));
     readNested(li, out, trace);
   }
 }
