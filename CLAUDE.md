@@ -57,7 +57,7 @@ eval/             # v6 only: dataset + evaluation scripts
   - Chat sites change their HTML often, so when something breaks there should be exactly one file to fix.
   - Inspect the real page to find selectors. Never guess them.
 - **A site signal that might misfire may only ever drive a NOTE, never content** (decided in v11, decision 11). Then a misfire costs a wrong note, not a wrong prompt. Example: the Gemini app's "this answer was stopped" signals (a `response-info-line`, a missing action bar, a translated sentence) only add a popup note; what is read and indexed never depends on them. Before letting a signal change what is read, sent or stored, ask whether it can misfire. If it can, it may only drive a note.
-- The LLM sits behind the `LLMProvider` interface, so a local model (Ollama or Chrome's built-in Gemini Nano) can be added later without touching other code. Do **not** build those other providers now. The only extra provider planned is Ollama in v13; Gemini Nano is ruled out (see "Decisions already made").
+- The LLM sits behind the `LLMProvider` interface (`streamExplain(prompt)`), which keeps the Gemini API code in one place. **The Gemini API is the only provider and no second one will be built** (no Ollama, no Gemini Nano, no local model; see "Decisions already made"). So no provider settings, provider switcher or provider-specific error messages either.
 - The adapter must handle two things:
   - messages that are still streaming in (watch the page with a `MutationObserver`),
   - older messages that the site has not loaded onto the page.
@@ -70,7 +70,7 @@ eval/             # v6 only: dataset + evaluation scripts
 ## Build plan: one version at a time
 
 **Workflow rules (important):**
-0. **Build order is not numeric order.** v6 (evaluation) is deferred, not cancelled. The order is v7, v8, v9, v10, v11, v12, v13, and then v6 (see "Plan change" below). "The next version" always means the next one in that order, as named in "Current status".
+0. **Build order is not numeric order.** v6 (evaluation) is deferred, not cancelled. The order is v7, v8, v9, v10, v11, v12, then v6, then publishing prep (see "Plan change" below). v13 (a local-model provider) was dropped (see "Decisions already made"). "The next version" always means the next one in that order, as named in "Current status".
 1. Build **only the current version**, shown in "Current status" below. Do not start the next version on your own.
 2. Do not add features from later versions early. Only leave clean places in the code for them to plug in.
 3. When a version is done, stop and give the user:
@@ -120,7 +120,7 @@ eval/             # v6 only: dataset + evaluation scripts
 - Make the budget and threshold configurable.
 - **Done when:** long chats produce compact prompts (visible in debug logs) and explanations are still good.
 
-### v6: Evaluation — DEFERRED (not cancelled; built after v13, but before applying anywhere)
+### v6: Evaluation — DEFERRED (not cancelled; built after v12, but before applying anywhere)
 Postponed so features can come first (see "Plan change" below). It must still happen **before I apply for jobs**, because "did the RAG help?" needs a real answer, and it is the main AI/ML evidence on the resume. **Untuned guesses awaiting this version:** `retrievalK` = 8, the 6000-token prompt budget, the 180-word chunk ceiling, (from v10) the 3000-token thread budget `THREAD_BUDGET_TOKENS`, and (noted in v11) the nearby-messages count (`recentCount`, default 2). None of them has been measured. Also awaiting it: BM25 part-splitting (the 243:2 win against the 230:0 loss) and the budget-crowding finding from v5. By the time v6 runs, the prompt may have been touched by v9 and v10 (a "simpler" instruction, follow-up history) and the adapters by v8 and v11, so check that the eval scripts still reuse the real `src/rag` and `src/context` code.
 - Add a debug button that exports the current chat as JSON.
 - **Dataset:** about 40 real highlights from the user's chats, stored in `eval/dataset.jsonl`. Each entry holds the chat ID, the highlight, its message index, and the chunk IDs the user marked by hand as relevant.
@@ -139,7 +139,7 @@ Postponed so features can come first (see "Plan change" below). It must still ha
 
 ## Plan change (decided after v5): features first, evaluation later
 
-I chose to add features before v6. The versions below (v7–v13) are built **one at a time, in order**, with the same workflow rules as v1–v5: build one, stop, I test it live, and only when I explicitly say so move on. They are not a batch. Do not start any of them early. Each version gets its own plan under `docs/superpowers/plans/`.
+I chose to add features before v6. The versions below (v7–v12) are built **one at a time, in order**, with the same workflow rules as v1–v5: build one, stop, I test it live, and only when I explicitly say so move on. They are not a batch. Do not start any of them early. Each version gets its own plan under `docs/superpowers/plans/`.
 
 ### v7: Browser compatibility
 - Verify the extension works in **Brave, Opera and Vivaldi**. All three are Chromium-based, so the existing build should load unpacked.
@@ -225,15 +225,15 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   6. **Mixed formula selection** (from B2h): when a selection covers one or more whole formulas plus words, replace each fully covered formula with its TeX, as the reader writes it. Today the raw selection text is sent, which on the Gemini app includes the formula's MathML as well as its glyphs ("𝑎 , 𝑏 , a,b, and"). A partly covered formula keeps its raw text, since a guess at what part of it was meant is not better. `src/sites/formulaSelection.ts` already walks the selection's text nodes.
   - Also look again at the deferred popup minors from the v10 final review (listed in the v10 notes under "Known open issues carried into v11 and later") and decide which belong here.
 
-### v13: Local model option (Ollama)
-- A second `LLMProvider` I can select on the options page, alongside Gemini. Needs: provider choice, Ollama URL, model name, a test-connection button, and clear errors for **Ollama not running**, **`OLLAMA_ORIGINS` not allowed**, and **model not pulled**.
-- `OLLAMA_ORIGINS` is where users will get stuck: the error message must say exactly what to set and how.
-- Consider a per-provider token budget, since local models read less at once.
-- **Last on purpose:** it is the feature least likely to improve the tool for me. I'm happy with Gemini, and a local model would be slower and weaker. It's for other users and for proving the provider abstraction.
+### After v12: v6, then publishing prep
+- **v6 (evaluation)** comes straight after v12 (see its section above).
+- **Publishing prep** comes after v6. Its scope is set in its own plan when it starts. **Open question for then:** the hard constraint "Personal use only … No Chrome Web Store publishing" stays in force until I change it, so the plan must say what "publishing" means here (for example, a public portfolio repo, or a store listing that would need that constraint changed).
+- **v13 (a local-model provider, Ollama) was dropped on 2026-12-12** and will not be built (see "Decisions already made").
 
 ## Decisions already made (do not revisit unless I raise them)
 
-- **Gemini Nano is NOT being built.** Decided against for now. (The Ollama provider in v13 is the only extra provider planned.)
+- **No local-model provider, and no second provider at all (decided 2026-12-12; v13 dropped).** No Ollama, no Gemini Nano, nothing similar. The Gemini API with the user's own key stays the only provider. Do not propose provider settings, a provider switcher, a test-connection button or provider-specific errors.
+- **Gemini Nano is NOT being built** (decided earlier; covered by the decision above).
 - **Routing requests through my claude.ai session is NOT being built.** It is fragile, against the terms of service, and worse on a resume.
 - **The API key stays.** The Gemini free tier costs nothing, so a key is friction, not cost. Do not propose removing it or adding a backend to hide it.
 - **Multi-site support is a goal.** It is what makes the `SiteAdapter` abstraction worth having, and it is the strongest item on the resume. But **each site is its own version, not a batch.**
@@ -310,7 +310,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
 ## Current status
 
-- **Current version:** none in progress. **v11 (Gemini app support) is COMPLETE**: live checklist T6 passed 2026-12-12, merged into `main`. **Next: v12** (popup UI improvements, backlog in its section above), **not started**: it begins only when I say so.
+- **Current version:** none in progress. **v11 (Gemini app support) is COMPLETE**: live checklist T6 passed 2026-12-12, merged into `main`. **Next: v12** (popup UI improvements, backlog in its section above), **not started**: it begins only when I say so. Then v6, then publishing prep (v13 dropped 2026-12-12).
 - **v11 summary (what it delivered):**
   - **A third site, the Gemini app** (`src/sites/geminiApp.ts`, `geminiAppBlocks.ts`, 13 fixtures):
     - explicit, tested exclusions (thinking, cards, inserted and generated images, code the model ran, source chips, …), with every text node of every fixture accounted for;
@@ -488,7 +488,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
   v10 is complete.
 - **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10, v11 (v6 is deferred, not done)
-- **Remaining order:** v12, v13, then v6 (deferred; see "Plan change")
+- **Remaining order:** v12, then v6 (deferred; see "Plan change"), then publishing prep. v13 was dropped (2026-12-12).
 - **Notes:**
 
   **What was built (v1):** Highlight text in a Claude answer on claude.ai, click the "Explain" button that appears, and get a streamed, markdown-rendered, plain-language explanation in a Shadow DOM popup anchored near the highlight — using the highlight, its paragraph, its message, the user question that produced it, and the last few messages as context. Options page stores the Gemini API key, model id, and a debug toggle. Confirmed working end-to-end on live claude.ai, for both short and longer chats.
@@ -688,7 +688,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   **Known minor issues carried into v10 (from the final review, not fixed):**
   - If the background drops the port mid-answer without sending done or error, the popup stays on "Simplifying…" until closed (level 0 already had the same hang on "Thinking…"). v10 adds more calls per popup, so this is worth fixing there: `port.onDisconnect` fires only for a disconnect from the other end, so it can safely fail the request.
   - At levels above 0, the report's "always-include" figure is still level 0's number, short by the instruction's extra tokens.
-  - A regenerate that finished with no chunks would advance the level with the old text still shown. This can't happen with Gemini (`gemini.ts` throws when no text was yielded), but it matters for v13's Ollama provider.
+  - A regenerate that finished with no chunks would advance the level with the old text still shown. This can't happen with Gemini (`gemini.ts` throws when no text was yielded), but it would matter for another provider. (Historical: written when v13's Ollama provider was planned; v13 was dropped, so the Gemini API is the only provider.)
   - Late messages are filtered by `requestId` per port; a `state.port === port` check would make that structural.
   - (All four were fixed in v10: see `explainCall.ts` and the `fixedEstTokens` fix in `simplicity.ts`.)
 
@@ -700,7 +700,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   - **Only finished answers enter the thread**, each in its latest version; a failed or half-streamed answer never does, and a failed follow-up's question goes back in the box.
   - **One level for the whole popup; follow-ups inherit it; Simpler rewrites only the latest answer.** Why the last one matters: if Simpler rewrote an earlier answer, the history sent with later follow-ups would quote an answer that no longer exists, a well-formed prompt with the wrong content, the recurring failure mode.
   - **No retrieval re-run per question** (it would change the context mid-thread and re-read the index after a possible ChatGPT renumbering, failure #4). **No thread persistence** (ChatGPT ids hold for one page load only, failure #3).
-  - **The thread is quoted text inside the one prompt string**, so `LLMProvider` stays `streamExplain(prompt)` for v13.
+  - **The thread is quoted text inside the one prompt string**, so `LLMProvider` stays `streamExplain(prompt)` (written for v13, since dropped).
   - **Sticky close:** once the user has typed in the box or asked a follow-up, outside clicks and Escapes meant for the page no longer close the popup; × and an Escape in the popup do. Losing a thread to a stray click was judged the worst failure v10 could have.
   - **Key isolation:** keys, input, clipboard and drag-and-drop events in the box are stopped at the text box (`stopPropagation`), not with WXT's `isolateEvents` option, so the document-level Escape keeps working for the rest of the popup.
   - **Placement** (`src/content/ui/placement.ts`, pure): below the highlight, or above it growing upward, or an overlay, capped to the room on screen. Fixes a **v1 bug**: `top` was clamped to `innerHeight - 40`, so a highlight near the bottom of the screen opened a popup almost entirely off screen. Only partly fixed (T3, below).
