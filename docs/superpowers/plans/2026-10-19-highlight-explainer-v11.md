@@ -1222,3 +1222,20 @@ A well-formed prompt with the wrong content: no claude.ai fixture had ever had m
 | no highlight hook | 2 |
 | no nested-display rule | 1 |
 | fallback reading the MathML too | 1 |
+
+### T6 complete; v11 closed (2026-12-12)
+
+The user's live checklist passed: all of Part A and B1–B17, including every added line (B1f–B1h, B2a–B2i, B8a–B8k, B10a, B17a/b/d).
+
+**B7:** an edit of a text prompt (cats → owls) dropped the later turns, and no old text leaked. An edit of an image prompt was reverted by the Gemini app itself, and the extension recovered cleanly.
+
+**Not run or not confirmed:**
+- **B14** skipped (no second account): Gem chats and `/u/N/` chats are untested.
+- **B18** was not needed, because B15 passed.
+- **B17c could not be confirmed:** the editing hints did not appear on a new image, so the `elicitations` exclusion stays an untested but harmless inference (recorded in CLAUDE.md's Known limitations).
+
+**Before the merge:**
+- every fixture added in v11 (18) was privacy-scanned again;
+- the full suite, typecheck and build were run.
+
+v11 merged into `main`. The v12 backlog is collected in CLAUDE.md ("v12: Popup UI improvements").

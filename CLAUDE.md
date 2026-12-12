@@ -198,6 +198,7 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   - **Stopped answers are indexed like any other; a highlight in one gets a note (decision 11).** See the design rule on signals that might misfire.
   - **`TurnSequence` is reused, and its glue is COPIED from the ChatGPT adapter, not extracted.** Refactoring ChatGPT's working adapter in the same version that adds a third site would mix two risks. If both adapters end up with identical logic, extracting it is its own small version later, with both sites' tests already passing.
   - **The reader's exclusions are explicit and tested, never implicit.** The widest stable answer element will contain things that are not the answer (the thoughts panel, source chips, buttons, labels). "Show thinking" or a source title silently entering the index is the well-formed-but-wrong failure mode, at the site level. So every excluded part is a named entry with its reason and the fixture it came from, and a test accounts for every piece of text in every fixture's answers: each is either read into a block or inside a named exclusion. Text that is neither fails the test, so new chrome in a future layout shows up as a failure, not as index pollution.
+- **Status: COMPLETE** (live checklist T6 passed on all three sites 2026-12-12; B14 skipped, B17c unconfirmed; see the v11 summary under "Current status").
 
 ### v12: Popup UI improvements
 - After v9 and v10, because those change what the popup has to hold. Scope is set in its plan.
@@ -207,6 +208,22 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
   - **Placement is computed once, at open.** A window resize, browser zoom or pinch zoom (`visualViewport`) afterwards is not followed.
   - (Not an overflow, but related: the anchor rect is the one captured when the selection last changed, not at click time, so a chat that scrolled in between gets a popup placed for where the highlight was.)
 - **Planned from the v11 live test (2026-12-05): close the popup on an in-app chat switch.** Today a popup stays open with the old chat's thread after a sidebar switch. Its follow-ups correctly stay on the old chat (built from the click-time snapshot), so nothing leaks, but it is confusing. Not changed in v11.
+- **Backlog collected at the end of v11 (2026-12-12).** The scope and order are set in v12's plan.
+  1. **Popup positioning:** the deferred T3 item above.
+  2. **The Explain button overlaps each site's own selection chip:** the Gemini app's "Ask Gemini", ChatGPT's "Ask ChatGPT", claude.ai's "Reply". The button has to sit where it doesn't cover them, or they it. The chips are site UI, so where each one appears belongs in a fixture or a live probe, not a guess.
+  3. **Close the popup on an in-app chat switch** (above).
+  4. **The popup stays fixed on screen when the page scrolls,** and ends up covering unrelated content. It should either follow the highlighted text or close. Which one, and how a sticky popup (v10: something typed, or a thread) behaves, is a plan decision.
+  5. **Friendly error messages.** A wrong API key currently shows Google's raw 401 JSON in the popup. Map the common cases to one plain sentence plus a next step (for example an "Open settings" link):
+     - a bad or missing key (401/403);
+     - quota or rate limit (429, after the existing retries);
+     - network down or offline;
+     - a timeout;
+     - a Gemini API server error (5xx);
+     - a safety block (`finishReason` / `blockReason`).
+
+     Raw details go only to the console. Strings must keep saying "the Gemini API", not "Gemini" (the naming guard enforces it).
+  6. **Mixed formula selection** (from B2h): when a selection covers one or more whole formulas plus words, replace each fully covered formula with its TeX, as the reader writes it. Today the raw selection text is sent, which on the Gemini app includes the formula's MathML as well as its glyphs ("𝑎 , 𝑏 , a,b, and"). A partly covered formula keeps its raw text, since a guess at what part of it was meant is not better. `src/sites/formulaSelection.ts` already walks the selection's text nodes.
+  - Also look again at the deferred popup minors from the v10 final review (listed in the v10 notes under "Known open issues carried into v11 and later") and decide which belong here.
 
 ### v13: Local model option (Ollama)
 - A second `LLMProvider` I can select on the options page, alongside Gemini. Needs: provider choice, Ollama URL, model name, a test-connection button, and clear errors for **Ollama not running**, **`OLLAMA_ORIGINS` not allowed**, and **model not pulled**.
@@ -244,6 +261,8 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 - **ChatGPT (v8): long code blocks are not read.** A code block that CodeMirror only partly rendered (it has a `.cm-gap`) becomes a constant placeholder in the index and in the prompt's message text, so it can't be retrieved and the answer does not see its code, except through the highlight: the paragraph around a highlight is the run of rendered lines around it, with a marker where the code continues off the page. The popup says "code in this message is only partly on the page". Reading the full code would need scrolling the block, clicking Copy, or reading CodeMirror's state from page JavaScript; all three were ruled out (they move what the user is looking at, interact with the page, or reach into page internals). A code block with nothing rendered yet gets the same placeholder.
 - **ChatGPT (v8), OPEN ITEM (still open after the v8 live run): a turn with a question and no answer body.** Most likely explained by the second answer renderer (see "Design rules"): those answers were probably under `[data-markdown-text-style="assistant-message"]` all along, which the B5 fix now reads. Not confirmed: the live run did not re-check those particular turns. Seen once in a live probe (three consecutive turns of a 10-turn chat, since not reproduced). Handled either way: the turn is numbered, its question is indexed and sent as nearby context, its neighbours are unaffected, and a selection inside any part of it that is not the question explains why in the popup instead of doing nothing. **Not known:** whether those answers are genuinely absent (a cancelled generation, or messages sent back to back) or rendered under an attribute `[data-dil-message-id]` misses. If the latter, those answers are invisible as context (incomplete, not misplaced). **Trigger to reopen:** an "unfamiliar message layout" popup on something that looks like a normal answer; its console log already lists the turn\'s attribute names, and the probe in the v8 plan\'s results section prints the rest. Then capture that turn as a fixture, unformatted, and add the selector.
 - **Follow-ups (v10) see only what the first click retrieved.** Retrieval does not re-run per question, so a follow-up about a part of the chat that was not in the original excerpts gets an answer that says it wasn't shown that part (the instruction asks for exactly that) rather than one built from it. A thread lives only while its popup is open: closing it, or a new Explain click, starts fresh.
+- **The Gemini app (v11): generated images and their hints.** A generated image is read as the constant text "[the Gemini app generated an image here]", never its alt text, so a later explanation knows an image was there but not what it shows. The exclusion of the `elicitations` element beside it (where the transient editing hints most likely appear) is an **inference, never confirmed live** (B17c: the hints did not show again). If hint text ever reaches a prompt, the debug log names its element; capture that turn while the hints show.
+- **The Gemini app (v11): Gem chats and second-account (`/u/N/`) chats are untested** (B14 skipped). The URL rule matches `/u/N/app/<id>` by design.
 - Desktop Chromium browsers only: Chrome, plus Brave, Opera and Vivaldi (verified in v7). No Firefox or Safari.
 
 ## Communication with the user
@@ -291,7 +310,39 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
 
 ## Current status
 
-- **Current version:** v11 (Gemini app support), **in progress: Phase 0**, on branch `v11-gemini-app`. No adapter code yet.
+- **Current version:** none in progress. **v11 (Gemini app support) is COMPLETE**: live checklist T6 passed 2026-12-12, merged into `main`. **Next: v12** (popup UI improvements, backlog in its section above), **not started**: it begins only when I say so.
+- **v11 summary (what it delivered):**
+  - **A third site, the Gemini app** (`src/sites/geminiApp.ts`, `geminiAppBlocks.ts`, 13 fixtures):
+    - explicit, tested exclusions (thinking, cards, inserted and generated images, code the model ran, source chips, …), with every text node of every fixture accounted for;
+    - finished = footer `complete` and nothing pending;
+    - quiet regenerates and edits (`TurnSequence` `keepsEverything`);
+    - a note, never content, for stopped answers;
+    - `getChatLength()` so no site invents a chat total.
+  - **Naming:** every user-visible "Gemini" says "the Gemini API" or "the Gemini app" (guarded by a test).
+  - **Fixes found during T6, all test-first:**
+    - **Two tabs of one chat (B8):** tab 2 deleted tab 1's index rows. Now Web Locks mark open page loads (`pageLoadLock.ts`) and only closed loads' rows are purged. The Explain path reads records and chunks together and says when the index is behind.
+    - **Embedding:** a cache across page loads and tabs (`vectorCache`, IndexedDB version 3), and query priority over indexing (`embedQueue.ts`).
+    - **ChatGPT:**
+      - web citation pills are dropped;
+      - the interactive learning widget is read as its formula plus a constant marker;
+      - a brand-new chat explains without a reload, under its own temporary id.
+    - **claude.ai:**
+      - its 2026-12 markup change (B1);
+      - math is read once from its TeX source, and display equations are no longer dropped (failure-mode item 8).
+    - **All three sites:**
+      - `style`/`script`/`noscript`/`template` text is never read;
+      - list items carry their numbers or "-";
+      - a highlight that is all one formula is sent as its TeX.
+    - **Gemini app:**
+      - a generated image reads as a constant placeholder;
+      - no empty `<message>` is ever sent;
+      - the debug log of unread rows is readable (tag and attribute names, never text).
+  - **Not confirmed live:**
+    - **B17c, the hint slot beside a generated image.** The `elicitations` exclusion is an inference: the editing hints did not appear again on a new image, so where they sit was never seen. It is harmless (the element is empty in the fixture and holds no answer text), and untested against real hint text.
+    - **B14** (a Gem chat and a `/u/1/` chat) was skipped: no second account.
+  - Final state: 793 tests pass.
+- **v11 work log** (the record kept while v11 was built; each line describes the state at the time it was written):
+  - **Phase 0** started on branch `v11-gemini-app`, before any adapter code.
   - **Done:** probes 0–2, and the Trusted Types test (not a blocker; see "Development gotchas").
   - **Kept on the branch, uncommitted:** the one code change so far, `https://gemini.google.com/*` added to the content script's `matches`. It was the Trusted Types test build, and v11 needs it anyway.
   - **Discarded:** the first six fixtures (a real work chat).
@@ -436,8 +487,8 @@ I chose to add features before v6. The versions below (v7–v13) are built **one
     - In the saved DOM the ran block's code and output panel is `display: none` ("Show code" closed). The rule ignores view state, and a test flips it to prove that.
 
   v10 is complete.
-- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10 (v6 is deferred, not done)
-- **Remaining order:** v11, v12, v13, then v6 (deferred; see "Plan change")
+- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10, v11 (v6 is deferred, not done)
+- **Remaining order:** v12, v13, then v6 (deferred; see "Plan change")
 - **Notes:**
 
   **What was built (v1):** Highlight text in a Claude answer on claude.ai, click the "Explain" button that appears, and get a streamed, markdown-rendered, plain-language explanation in a Shadow DOM popup anchored near the highlight — using the highlight, its paragraph, its message, the user question that produced it, and the last few messages as context. Options page stores the Gemini API key, model id, and a debug toggle. Confirmed working end-to-end on live claude.ai, for both short and longer chats.
