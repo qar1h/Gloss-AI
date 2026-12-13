@@ -17,7 +17,7 @@ import { candidateTable, describeCoverageForConsole, sectionTable, summaryLines 
 import type { RawFocal } from '@/context/types';
 import { rawFocalForMessage, readRawFocal, whyNotExplainable } from './readFocal';
 
-const TAG = '[highlight-explainer]';
+const TAG = '[gloss-ai]';
 
 export interface PromptDebugOptions {
   /** Force full-chat or retrieval, whatever the length switch would pick. */

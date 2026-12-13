@@ -169,7 +169,7 @@ function warnLayoutChanged(rows: HTMLElement[]): void {
   if (layoutWarnedFor.has(chat)) return;
   layoutWarnedFor.add(chat);
   console.warn(
-    `[highlight-explainer] claude.ai: none of the ${rows.length} message rows on this page is recognised. The site's layout may have changed; Explain and indexing will not work here until the claude.ai adapter is updated. First row's structure:`,
+    `[gloss-ai] claude.ai: none of the ${rows.length} message rows on this page is recognised. The site's layout may have changed; Explain and indexing will not work here until the claude.ai adapter is updated. First row's structure:`,
     rowStructure(rows[0]!),
   );
 }
@@ -427,7 +427,7 @@ export const claudeAdapter: SiteAdapter = {
         : "I can't read this part of the chat: claude.ai's message layout may have changed (an unfamiliar message layout).";
     // Structure only, never text: enough to capture the layout as a fixture and teach the adapter.
     const start = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
-    console.info('[highlight-explainer] cannot explain the selected part of the chat:', {
+    console.info('[gloss-ai] cannot explain the selected part of the chat:', {
       why,
       row: row.dataset.index ?? '(no data-index)',
       ...rowStructure(row),

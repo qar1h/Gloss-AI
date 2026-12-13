@@ -1,4 +1,4 @@
-# CLAUDE.md — Highlight Explainer
+# CLAUDE.md — Gloss-AI
 
 ## What this project is
 
@@ -274,12 +274,14 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
 
 - **STALE CONTENT SCRIPT — reload the claude.ai tab after every extension reload.** Refreshing the extension on `chrome://extensions` does *not* replace the content script already injected into an open claude.ai tab. The old one keeps running, pointed at an extension context that no longer exists, and fails with `chrome-extension://invalid` errors and "Could not establish connection. Receiving end does not exist." This cost a lot of time during v3 (it looked like a second bug after the first was fixed) and **will happen again** after every `npm run build` + extension refresh. First thing to do when anything messaging-related fails: reload the tab, then re-test. Only chase a real bug if it survives a tab reload.
 
+- **THE EXTENSION IS NAMED "Gloss-AI" (renamed from "Highlight Explainer" in v12).** The DevTools console context for the `__gloss*` helpers (our content script's isolated world) is now called **"Gloss-AI"**, and our console lines start with `[gloss-ai]` (filter on that). Older plans and notes still say "Highlight Explainer" and `[highlight-explainer]`. **What still carries the old name, on purpose (renaming any of these would lose saved data or break the selection guard):** the IndexedDB database `highlight-explainer` (`src/rag/store.ts`), the Web Lock prefix `highlight-explainer:page-load:` (`src/rag/pageLoadLock.ts`), and the custom element tags `highlight-explainer-button` / `highlight-explainer-popup` (WXT's `name` in `explainButton.ts` / `popup.ts`). The plan files keep their `highlight-explainer-vN.md` names.
+
 - **"IT ISN'T UTF-8 ENCODED" CAN MEAN A UNICODE NONCHARACTER, NOT BAD BYTES.** Chrome refused v8's first build ("Could not load file 'content-scripts/content.js' for content script. It isn't UTF-8 encoded. Could not load manifest.") although the file decoded as valid UTF-8, had no BOM and no null bytes. It contained one U+FFFF, a Unicode noncharacter, which Chrome rejects (as it does U+FFFE, U+FDD0 to U+FDEF in any plane, and lone surrogates). The "could not load manifest" half was only a knock-on of the content script failing. The character was a range-query upper bound in `src/rag/store.ts`: it had been typed as an escape and was saved into the source as the raw character, then copied into the bundle.
   - Never use U+FFFF (or any noncharacter) as a sentinel. The upper bound of "all keys starting with a prefix" is `prefixRangeEnd(prefix)` in `src/rag/namespace.ts`.
   - `npm run build` now ends with `scripts/check-build-output.mjs` (the `postbuild` script), which scans `.output/` for exactly these characters and fails the build. It reproduced the failure before the fix.
   - To debug this error, strict-decode the built file and scan its code points; looking at the bytes (BOM, nulls, size) cannot find it.
   - Some editing tools turn a typed `\uXXXX` into the raw character. If a build suddenly will not load, scan the sources for stray noncharacters too.
-- **TRUSTED TYPES ON GOOGLE PAGES BLOCK THE PAGE, NOT OUR CONTENT SCRIPT. Do not re-test this.** gemini.google.com enforces Trusted Types through its CSP. Tested 2026-11-18 (v11): the same three lines ran on the same page at the same moment, once in DevTools' **"Highlight Explainer"** console context (our content script's isolated world) and once in **"top"** (the page):
+- **TRUSTED TYPES ON GOOGLE PAGES BLOCK THE PAGE, NOT OUR CONTENT SCRIPT. Do not re-test this.** gemini.google.com enforces Trusted Types through its CSP. Tested 2026-11-18 (v11): the same three lines ran on the same page at the same moment, once in DevTools' **"Gloss-AI"** console context (our content script's isolated world; called "Highlight Explainer" before v12) and once in **"top"** (the page):
   - `innerHTML = '<b>x</b>'`: allowed in ours, **BLOCKED** in top ("This document requires 'TrustedHTML' assignment.").
   - Creating our own Trusted Types policy: allowed in both.
   - `DOMParser.parseFromString`: allowed in ours, **BLOCKED** in top (same message).

@@ -18,5 +18,5 @@ export function elementShape(el: Element): string {
  * is readable as printed (Chrome folds an array argument to "Array(1)").
  */
 export function unreadRowsLog(rows: string[]): string {
-  return ['[highlight-explainer] rows or parts not fully read (structure only, never text):', ...rows].join('\n  ');
+  return ['[gloss-ai] rows or parts not fully read (structure only, never text):', ...rows].join('\n  ');
 }

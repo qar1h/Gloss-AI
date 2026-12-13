@@ -73,7 +73,7 @@ function startIndexPass(): void {
   passInFlight = runIndexPass()
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      console.warn('[highlight-explainer] indexing pass failed:', message);
+      console.warn('[gloss-ai] indexing pass failed:', message);
     })
     .finally(() => {
       passInFlight = null;
@@ -126,7 +126,7 @@ export async function runIndexPass(): Promise<void> {
     if (position === null) {
       if (!warnedBadIds.has(message.id)) {
         warnedBadIds.add(message.id);
-        console.warn(`[highlight-explainer] not indexing a message whose id is not a position: ${JSON.stringify(message.id)}`);
+        console.warn(`[gloss-ai] not indexing a message whose id is not a position: ${JSON.stringify(message.id)}`);
       }
       continue;
     }
@@ -137,13 +137,13 @@ export async function runIndexPass(): Promise<void> {
       const firstSeen = streamingSince.get(key);
       if (firstSeen === undefined) {
         streamingSince.set(key, Date.now());
-        if (settings.debugEnabled) console.log(`[highlight-explainer] skipping message ${message.id} — still streaming`);
+        if (settings.debugEnabled) console.log(`[gloss-ai] skipping message ${message.id} — still streaming`);
         continue;
       }
       if (Date.now() - firstSeen < STREAMING_STUCK_TIMEOUT_MS) continue;
       if (settings.debugEnabled) {
         console.warn(
-          `[highlight-explainer] message ${message.id} has looked like it's streaming for over ${STREAMING_STUCK_TIMEOUT_MS / 1000}s — indexing it anyway`,
+          `[gloss-ai] message ${message.id} has looked like it's streaming for over ${STREAMING_STUCK_TIMEOUT_MS / 1000}s — indexing it anyway`,
         );
       }
     } else {
@@ -316,7 +316,7 @@ async function pruneVectorCacheOnce(): Promise<void> {
   try {
     await pruneVectorCache(Date.now() - VECTOR_CACHE_MAX_AGE_MS);
   } catch (error) {
-    console.warn('[highlight-explainer] could not prune the embedding cache:', error instanceof Error ? error.message : error);
+    console.warn('[gloss-ai] could not prune the embedding cache:', error instanceof Error ? error.message : error);
   }
 }
 
@@ -363,7 +363,7 @@ async function embedPendingChunks(conversationId: string): Promise<void> {
     try {
       cached = await getCachedVectors(keys);
     } catch (error) {
-      console.warn('[highlight-explainer] could not read the embedding cache; embedding this batch:', error instanceof Error ? error.message : error);
+      console.warn('[gloss-ai] could not read the embedding cache; embedding this batch:', error instanceof Error ? error.message : error);
     }
     const hitIndexes = batch.map((_, i) => i).filter((i) => cached.has(keys[i]!));
     await Promise.all(hitIndexes.map((i) => done(batch[i]!, cached.get(keys[i]!)!)));
@@ -379,7 +379,7 @@ async function embedPendingChunks(conversationId: string): Promise<void> {
         try {
           await putCachedVectors(missIndexes.map((i, j) => ({ key: keys[i]!, vector: vectors[j]! })));
         } catch (error) {
-          console.warn('[highlight-explainer] could not write the embedding cache:', error instanceof Error ? error.message : error);
+          console.warn('[gloss-ai] could not write the embedding cache:', error instanceof Error ? error.message : error);
         }
       }
     } catch (error) {
@@ -410,7 +410,7 @@ async function embedPendingChunks(conversationId: string): Promise<void> {
         }),
       );
       console.warn(
-        `[highlight-explainer] failed to embed ${misses.length} chunk(s): ${message}` +
+        `[gloss-ai] failed to embed ${misses.length} chunk(s): ${message}` +
           (exhausted > 0
             ? ` — ${exhausted} of them have now failed ${MAX_EMBED_ATTEMPTS} times and won't be retried until their text or the embedding version changes.`
             : ' — will retry next pass.'),
@@ -470,7 +470,7 @@ async function dumpSearch(conversationId: string, text: string, k: number): Prom
     })),
   );
 
-  console.log(`[highlight-explainer] ${describeCoverageForConsole(await getCoverage(conversationId))}`);
+  console.log(`[gloss-ai] ${describeCoverageForConsole(await getCoverage(conversationId))}`);
 }
 
 /**
@@ -497,7 +497,7 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
   } else {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed || !selection.toString().trim()) {
-      console.warn('[highlight-explainer] select some text in a message first, or pass text: __glossHybrid("text")');
+      console.warn('[gloss-ai] select some text in a message first, or pass text: __glossHybrid("text")');
       return;
     }
     const range = selection.getRangeAt(0);
@@ -513,18 +513,18 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
     queryVector = vector ?? null;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[highlight-explainer] could not embed the query (${message}) — showing BM25 only.`);
+    console.warn(`[gloss-ai] could not embed the query (${message}) — showing BM25 only.`);
   }
 
   const ranking = await hybridSearch(conversationId, queryVector, highlight, effectiveDepth);
 
   console.log(
-    `[highlight-explainer] BM25 query terms: ${ranking.queryTerms.length > 0 ? ranking.queryTerms.join(', ') : 'none — BM25 abstained, embedding only'}`,
+    `[gloss-ai] BM25 query terms: ${ranking.queryTerms.length > 0 ? ranking.queryTerms.join(', ') : 'none — BM25 abstained, embedding only'}`,
   );
-  console.log(`[highlight-explainer] ${describeLists(ranking, effectiveDepth)}`);
+  console.log(`[gloss-ai] ${describeLists(ranking, effectiveDepth)}`);
   console.table(buildDebugRows(ranking, effectiveK, ownMessageIds));
 
-  console.log(`[highlight-explainer] ${describeCoverageForConsole(await getCoverage(conversationId))}`);
+  console.log(`[gloss-ai] ${describeCoverageForConsole(await getCoverage(conversationId))}`);
 }
 
 export function initIndexer(): () => void {
@@ -609,13 +609,13 @@ export function initIndexer(): () => void {
   (window as unknown as { __glossEmbedStats?: () => Promise<void> }).__glossEmbedStats = async () => {
     const result = await getEmbedStats();
     if (!result.ok) {
-      console.log(`[highlight-explainer] no embedding stats: ${result.error}`);
+      console.log(`[gloss-ai] no embedding stats: ${result.error}`);
       return;
     }
     const { stats } = result;
     const minutes = ((Date.now() - result.startedAt) / 60000).toFixed(1);
     console.log(
-      `[highlight-explainer] embedding queue (all tabs), since the offscreen document started ${minutes} min ago; indexing runs ${stats.indexSlice} text(s) per model call, a query goes next:`,
+      `[gloss-ai] embedding queue (all tabs), since the offscreen document started ${minutes} min ago; indexing runs ${stats.indexSlice} text(s) per model call, a query goes next:`,
     );
     console.table(
       (['query', 'index'] as const).map((kind) => ({
@@ -630,7 +630,7 @@ export function initIndexer(): () => void {
       })),
     );
     console.log(
-      `[highlight-explainer] this tab: ${embedCounters.embedded} chunk(s) embedded by the model, ${embedCounters.fromCache} reused from the embedding cache (embedded earlier by another tab or page load).`,
+      `[gloss-ai] this tab: ${embedCounters.embedded} chunk(s) embedded by the model, ${embedCounters.fromCache} reused from the embedding cache (embedded earlier by another tab or page load).`,
     );
   };
 
@@ -640,14 +640,14 @@ export function initIndexer(): () => void {
     const id = adapter.getConversationId();
     const prefix = id ? namespacePrefix(id) : null;
     if (!id || !prefix || !adapter.pageLoadToken) {
-      console.log('[highlight-explainer] this site keeps one index per chat, not one per page load (or there is no chat yet).');
+      console.log('[gloss-ai] this site keeps one index per chat, not one per page load (or there is no chat yet).');
       return;
     }
     const records = await getMessageRecordsByPrefix(prefix);
     const loads = [...new Set(records.map((r) => r.conversationId))];
     const embeddings = (await Promise.all(loads.map((c) => getAllEmbeddings(c)))).flat();
     const open = await openPageLoads(); // note: asking evicts this site's pages from the back/forward cache
-    console.log(`[highlight-explainer] index rows of this chat, per page load (this tab is ${adapter.pageLoadToken}):`);
+    console.log(`[gloss-ai] index rows of this chat, per page load (this tab is ${adapter.pageLoadToken}):`);
     console.table(describeLoads(prefix, records, embeddings, open, adapter.pageLoadToken));
   };
 
@@ -656,7 +656,7 @@ export function initIndexer(): () => void {
       const id = await readableConversation();
       if (!id) return;
       const count = await resetFailedEmbeddings(id);
-      console.log(`[highlight-explainer] cleared ${count} failed embedding(s) — re-indexing now.`);
+      console.log(`[gloss-ai] cleared ${count} failed embedding(s) — re-indexing now.`);
       scheduleIndexPass();
     };
 

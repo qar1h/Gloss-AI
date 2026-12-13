@@ -53,7 +53,7 @@ async function loadExtractor(): Promise<FeatureExtractionPipeline> {
 
 function getExtractor(): Promise<FeatureExtractionPipeline> {
   if (!extractorPromise) {
-    console.log('[highlight-explainer] downloading embedding model (first run)…');
+    console.log('[gloss-ai] downloading embedding model (first run)…');
     extractorPromise = loadExtractor().catch((error: unknown) => {
       // A failed load (e.g. a dropped connection mid-download) would otherwise be cached
       // forever — every later embed call would just re-await this same rejected promise.
@@ -130,7 +130,7 @@ browser.runtime.onMessage.addListener(
     const ms = performance.now() - start;
     rows.push({ batch: size, texts: count, words, ms: Math.round(ms), 'texts/s': Number(((count * 1000) / ms).toFixed(2)), 'ms/text': Math.round(ms / count) });
   }
-  console.log(`[highlight-explainer] embedding benchmark: crossOriginIsolated=${String(globalThis.crossOriginIsolated)}, hardwareConcurrency=${navigator.hardwareConcurrency}`);
+  console.log(`[gloss-ai] embedding benchmark: crossOriginIsolated=${String(globalThis.crossOriginIsolated)}, hardwareConcurrency=${navigator.hardwareConcurrency}`);
   console.table(rows);
   return rows;
 };

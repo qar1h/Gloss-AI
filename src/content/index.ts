@@ -40,7 +40,7 @@ function connectExplainPort(): CallPort {
   const port = browser.runtime.connect({ name: EXPLAIN_PORT_NAME });
   port.onDisconnect.addListener(() => {
     const error = browser.runtime.lastError;
-    if (error) console.warn('[highlight-explainer] explain connection closed:', error.message);
+    if (error) console.warn('[gloss-ai] explain connection closed:', error.message);
   });
   return port;
 }
@@ -53,7 +53,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   const button = await createExplainButton(ctx, () => {
     handleExplainClick().catch((error: unknown) => {
       // Only reachable if reading the page itself throws, before the popup is open.
-      console.warn('[highlight-explainer] could not start an explanation:', error);
+      console.warn('[gloss-ai] could not start an explanation:', error);
     });
   });
   const popup = await createPopup(ctx);

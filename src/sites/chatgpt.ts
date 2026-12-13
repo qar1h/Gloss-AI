@@ -205,7 +205,7 @@ function readSnapshot(): Snapshot | null {
     if (signature !== waitingLogged) {
       // Diagnostic only (never read back to decide anything): which chats the page still shows.
       waitingLogged = signature;
-      console.info('[highlight-explainer] waiting for the page to show chat ' + short(urlChat ?? '(none in the URL)') + '; chats still on the page, per tree:', choice.seen);
+      console.info('[gloss-ai] waiting for the page to show chat ' + short(urlChat ?? '(none in the URL)') + '; chats still on the page, per tree:', choice.seen);
     }
     return null;
   }
@@ -225,7 +225,7 @@ function readSnapshot(): Snapshot | null {
   const observation = sequence.observe(mounted.map((t) => t.dataset.turnKey ?? ''));
   if (observation.reset) {
     console.warn(
-      `[highlight-explainer] the order of this ChatGPT chat changed (${observation.conflict}). The index of this chat was rebuilt from the messages on screen.`,
+      `[gloss-ai] the order of this ChatGPT chat changed (${observation.conflict}). The index of this chat was rebuilt from the messages on screen.`,
     );
   }
 
@@ -518,7 +518,7 @@ export const chatgptAdapter: SiteAdapter = {
     const outside = Array.from(turnEl.querySelectorAll('*')).filter((e) => !bubble || (!bubble.contains(e) && !e.contains(bubble)));
     const names = new Set<string>();
     for (const e of outside) for (const a of Array.from(e.attributes)) if (a.name.startsWith('data-') || a.name === 'role') names.add(a.name);
-    console.info('[highlight-explainer] cannot explain the selected part of the chat:', {
+    console.info('[gloss-ai] cannot explain the selected part of the chat:', {
       why,
       turn: short(turnEl.dataset.turnKey ?? ''),
       state: turnEl.querySelector<HTMLElement>(TURN_STATE)?.dataset.talvtTurnState,

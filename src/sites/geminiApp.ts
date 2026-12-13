@@ -166,7 +166,7 @@ function chooseRoot(conversationId: string): RootChoice {
     const root = unknown[0]!.root;
     if (!uncheckedLogged.has(conversationId) && turnsIn(root).some(isFinished)) {
       uncheckedLogged.add(conversationId);
-      console.warn('[highlight-explainer] Gemini app: finished turns on this page name no chat, so the check that the page shows chat ' + short(conversationId) + ' is off. The page layout may have changed.');
+      console.warn('[gloss-ai] Gemini app: finished turns on this page name no chat, so the check that the page shows chat ' + short(conversationId) + ' is off. The page layout may have changed.');
     }
     return { root, seen };
   }
@@ -208,7 +208,7 @@ function readSnapshot(): Snapshot | null {
     const signature = JSON.stringify([conversationId, choice.seen]);
     if (signature !== waitingLogged) {
       waitingLogged = signature; // diagnostic only, never read back to decide anything
-      console.info('[highlight-explainer] waiting for the page to show chat ' + short(conversationId) + '; chats on the page, per scroller:', choice.seen);
+      console.info('[gloss-ai] waiting for the page to show chat ' + short(conversationId) + '; chats on the page, per scroller:', choice.seen);
     }
     return null;
   }
@@ -239,10 +239,10 @@ function readSnapshot(): Snapshot | null {
   );
   if (observation.reset) {
     console.warn(
-      `[highlight-explainer] the order of this Gemini app chat changed (${observation.conflict}). The index of this chat was rebuilt from the messages on the page.`,
+      `[gloss-ai] the order of this Gemini app chat changed (${observation.conflict}). The index of this chat was rebuilt from the messages on the page.`,
     );
   } else if (observation.restarted) {
-    console.info('[highlight-explainer] this Gemini app chat was replaced from its first message (an edit); its index was rebuilt from the page.');
+    console.info('[gloss-ai] this Gemini app chat was replaced from its first message (an edit); its index was rebuilt from the page.');
   }
 
   const turns: TurnView[] = [];
@@ -520,7 +520,7 @@ export const geminiAppAdapter: SiteAdapter = {
     else why = "I can't read this part of the chat (an unfamiliar message layout). It may be a part of the answer I haven't seen yet.";
 
     // Structure only, never text: enough to capture the layout as a fixture and teach the adapter.
-    console.info('[highlight-explainer] cannot explain the selected part of the chat:', {
+    console.info('[gloss-ai] cannot explain the selected part of the chat:', {
       why,
       turn: short(turnEl.id),
       finished: isFinished(turnEl),

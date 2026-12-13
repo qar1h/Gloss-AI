@@ -44,7 +44,7 @@ const gate = createGenerationGate(async (conversationId) => {
       // never a live tab's rows lost.
       if (!warnedNoLocks) {
         warnedNoLocks = true;
-        console.info('[highlight-explainer] Web Locks are not available here, so earlier page loads\' index rows are kept (unused) rather than risk deleting an open tab\'s.');
+        console.info('[gloss-ai] Web Locks are not available here, so earlier page loads\' index rows are kept (unused) rather than risk deleting an open tab\'s.');
       }
       return;
     }

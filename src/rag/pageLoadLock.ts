@@ -23,7 +23,7 @@ interface LockManagerLike {
 
 function warnUnheld(token: string, why: string): void {
   console.warn(
-    `[highlight-explainer] this page load is running without its page-load lock (${why}), so another tab of this chat may remove its index rows; an Explain then says the index is catching up and it re-indexes. (load ${token})`,
+    `[gloss-ai] this page load is running without its page-load lock (${why}), so another tab of this chat may remove its index rows; an Explain then says the index is catching up and it re-indexes. (load ${token})`,
   );
 }
 

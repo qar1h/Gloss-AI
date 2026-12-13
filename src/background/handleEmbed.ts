@@ -54,7 +54,7 @@ function waitForOffscreenReady(timeoutMs: number): Promise<void> {
       reject(
         new Error(
           'The offscreen document never reported ready. It was likely created but crashed during its own ' +
-            'startup — check its console via chrome://extensions → Highlight Explainer → Inspect views → offscreen.html.',
+            'startup — check its console via chrome://extensions → Gloss-AI → Inspect views → offscreen.html.',
         ),
       );
     }, timeoutMs);
@@ -123,7 +123,7 @@ export async function handleEmbedRequest(texts: string[], priority: EmbedPriorit
     // embed-failure logging) so a real relay failure is visibly attributed to this code path
     // in the background console, distinct from the generic "Unchecked runtime.lastError"
     // line Chrome itself logs for a failed sendMessage independent of this catch.
-    console.warn('[highlight-explainer] embed relay failed:', message);
+    console.warn('[gloss-ai] embed relay failed:', message);
     return { ok: false, error: message };
   }
 }

@@ -22,7 +22,7 @@ export function rawFocalForMessage(message: SiteMessage, highlight: string, para
     ...recent.messages.map((m) => m.id),
   ]);
   if (bad !== null) {
-    console.warn(`[highlight-explainer] not explaining: a message id from this page is not a position: ${JSON.stringify(bad)}`);
+    console.warn(`[gloss-ai] not explaining: a message id from this page is not a position: ${JSON.stringify(bad)}`);
     return null;
   }
 

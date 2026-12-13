@@ -19,7 +19,7 @@ describe('elementShape: what an element is, by structure only', () => {
 describe('unreadRowsLog: the debug line is readable without expanding anything', () => {
   it('one entry per line under the label (live: Chrome showed only "Array(1)")', () => {
     expect(unreadRowsLog(['turn ab: unfamiliar x', 'turn cd (more than one answer)'])).toBe(
-      '[highlight-explainer] rows or parts not fully read (structure only, never text):\n  turn ab: unfamiliar x\n  turn cd (more than one answer)',
+      '[gloss-ai] rows or parts not fully read (structure only, never text):\n  turn ab: unfamiliar x\n  turn cd (more than one answer)',
     );
   });
 });

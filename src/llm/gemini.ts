@@ -132,7 +132,7 @@ export function createGeminiProvider(apiKey: string, modelId: string): LLMProvid
             try {
               payload = JSON.parse(dataLine);
             } catch {
-              console.warn('[highlight-explainer] could not parse a Gemini API SSE data line:', dataLine);
+              console.warn('[gloss-ai] could not parse a Gemini API SSE data line:', dataLine);
               continue;
             }
 
@@ -147,7 +147,7 @@ export function createGeminiProvider(apiKey: string, modelId: string): LLMProvid
             if (reason) {
               blockReason = reason;
             } else {
-              console.warn('[highlight-explainer] Gemini API SSE payload had no recognized text or block reason:', payload);
+              console.warn('[gloss-ai] Gemini API SSE payload had no recognized text or block reason:', payload);
             }
           }
         }

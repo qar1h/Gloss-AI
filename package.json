@@ -1,5 +1,5 @@
 {
-  "name": "highlight-explainer",
+  "name": "gloss-ai",
   "description": "Highlight text in an AI chat answer and get a streamed plain-language explanation, right on the page.",
   "private": true,
   "version": "0.0.0",
