@@ -14,6 +14,8 @@ let win: Record<string, unknown>;
 let popupCss = '';
 
 const rect = { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect;
+const QUOTE = 'a process called refraction';
+const view = (theme: 'light' | 'dark' = 'light', quote = QUOTE) => ({ theme, quote });
 
 beforeAll(async () => {
   const { window, document } = parseHTML('<!doctype html><html><body></body></html>');
@@ -67,7 +69,7 @@ function fire(target: EventTarget, type: string, props: Record<string, unknown> 
 
 /** An open popup whose first explanation has finished. */
 function explained(text = 'The original explanation.'): void {
-  popup.open(rect, handlers(), 'light');
+  popup.open(rect, handlers(), view());
   popup.appendChunk(text);
   popup.markDone();
   popup.setComposer({ visible: true, canSend: true });
@@ -265,7 +267,7 @@ describe('popup — the text box', () => {
   });
 
   it('has no text box without onAsk', () => {
-    popup.open(rect, { onClose: () => undefined }, 'light');
+    popup.open(rect, { onClose: () => undefined }, view());
     popup.setComposer({ visible: true, canSend: true });
     expect((container.querySelector('.popup-composer') as HTMLElement).hidden).toBe(true);
   });
@@ -273,14 +275,14 @@ describe('popup — the text box', () => {
 
 describe('popup — placement', () => {
   it('opening near the bottom of the screen places it above the highlight', () => {
-    popup.open({ top: 740, bottom: 760, left: 50, right: 90, width: 40, height: 20 } as DOMRect, handlers(), 'light');
+    popup.open({ top: 740, bottom: 760, left: 50, right: 90, width: 40, height: 20 } as DOMRect, handlers(), view());
     expect(popupEl().style.bottom).toBe('66px');
     expect(popupEl().style.top).toBe('');
     expect(popupEl().style.maxHeight).toBe('600px');
   });
 
   it('opening with room below places it below', () => {
-    popup.open(rect, handlers(), 'light');
+    popup.open(rect, handlers(), view());
     expect(popupEl().style.top).toBe('26px');
     expect(popupEl().style.bottom).toBe('');
   });
@@ -309,9 +311,255 @@ describe('popup — theme (v12, plan section 9)', () => {
   });
 
   it('open sets the theme it is given on the popup', () => {
-    popup.open(rect, handlers(), 'dark');
+    popup.open(rect, handlers(), view('dark'));
     expect(popupEl().getAttribute('data-theme')).toBe('dark');
-    popup.open(rect, handlers(), 'light');
+    popup.open(rect, handlers(), view('light'));
     expect(popupEl().getAttribute('data-theme')).toBe('light');
+  });
+});
+
+// ---- v12, plan section 12: the popup's structure and the look of each state (pictures 02–07) -----
+
+const quoteEl = () => container.querySelector('.popup-quote') as HTMLElement;
+const badgeEl = () => container.querySelector('.popup-badge') as HTMLElement;
+const contextText = () => container.querySelector('.popup-context-text') as HTMLElement;
+const infoButton = () => container.querySelector('.popup-info') as HTMLButtonElement;
+const contextFull = () => container.querySelector('.popup-context-full') as HTMLElement;
+const caret = () => container.querySelector('.popup-caret');
+
+describe('popup — each state (v12)', () => {
+  it('loading shows 3 placeholder lines and "Reading the chat…"', () => {
+    popup.open(rect, handlers(), view());
+    const skeleton = answers()[0]!.querySelectorAll('.popup-skeleton-line');
+    expect(skeleton).toHaveLength(3);
+    expect(contextText().textContent).toBe('Reading the chat…');
+    expect(infoButton().disabled).toBe(true); // the line's icon, with nothing more to show yet
+    // The first chunk replaces the placeholder.
+    popup.appendChunk('Refraction');
+    expect(answers()[0]!.querySelector('.popup-skeleton-line')).toBeNull();
+    // The lines are drawn: a height, a Soft fill, rounded.
+    expect(rule('.popup-skeleton-line')).toMatch(/height:\s*\d+px/);
+    expect(rule('.popup-skeleton-line')).toMatch(/var\(--gl-soft\)/);
+  });
+
+  it('streaming shows the caret; done removes it', () => {
+    popup.open(rect, handlers(), view());
+    expect(caret()).toBeNull(); // not while loading
+    popup.appendChunk('**Refraction** is the bending');
+    popup.appendChunk(' of light.\n\nIt slows in water');
+    // The caret ends the text: inside the last paragraph, after its words, and adds no text.
+    const last = answers()[0]!.querySelector('p:last-of-type') as HTMLElement;
+    expect(last.lastElementChild?.className).toBe('popup-caret');
+    expect(answers()[0]!.textContent).toContain('Refraction is the bending of light.');
+    expect(answers()[0]!.textContent!.trim().endsWith('It slows in water')).toBe(true);
+    expect(container.querySelectorAll('.popup-caret')).toHaveLength(1);
+    popup.markDone();
+    expect(caret()).toBeNull();
+
+    // A follow-up's answer streams with the caret too, and only the latest answer has it.
+    popup.setComposer({ visible: true, canSend: true });
+    popup.beginFollowUp('why?');
+    popup.appendChunk('Because');
+    expect(answers()[1]!.querySelector('.popup-caret')).not.toBeNull();
+    expect(answers()[0]!.querySelector('.popup-caret')).toBeNull();
+    popup.markDone();
+    expect(caret()).toBeNull();
+
+    // While Simplify waits for its first chunk the old text is greyed with no caret; then it streams.
+    popup.beginRegenerate('simpler');
+    expect(caret()).toBeNull();
+    popup.appendChunk('Simpler');
+    expect(caret()).not.toBeNull();
+    popup.failRegenerate('quota exceeded');
+    expect(caret()).toBeNull();
+
+    expect(rule('.popup-caret')).toMatch(/width:\s*2px/);
+    expect(rule('.popup-caret')).toMatch(/animation:/);
+  });
+
+  it('the quote is the selection text, cut by CSS, set as text', () => {
+    const selected = '<b>a</b> process called\nrefraction';
+    popup.open(rect, handlers(), view('light', selected));
+    popup.appendChunk('Refraction');
+    expect(quoteEl().hidden).toBe(false);
+    expect(quoteEl().textContent).toBe(selected);
+    expect(quoteEl().querySelector('b')).toBeNull();
+    // One line, cut with … by CSS (never by our code), on Surface 2, between header and thread.
+    expect(rule('.popup-quote')).toMatch(/white-space:\s*nowrap/);
+    expect(rule('.popup-quote')).toMatch(/overflow:\s*hidden/);
+    expect(rule('.popup-quote')).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule('.popup-quote')).toMatch(/background:\s*var\(--gl-surface-2\)/);
+    expect(quoteEl().previousElementSibling?.className).toBe('popup-header');
+    expect(quoteEl().nextElementSibling).toBe(thread());
+    // Still there once finished, and through a thread.
+    popup.markDone();
+    popup.beginFollowUp('why?');
+    expect(quoteEl().hidden).toBe(false);
+    // A new open shows the new selection.
+    popup.open(rect, handlers(), view('light', 'another'));
+    popup.appendChunk('x');
+    expect(quoteEl().textContent).toBe('another');
+  });
+
+  it('the quote is absent while loading, on errors and on first run', () => {
+    popup.open(rect, handlers(), view());
+    expect(quoteEl().hidden).toBe(true); // loading
+    popup.showError('Could not prepare the explanation: index unreadable');
+    expect(quoteEl().hidden).toBe(true);
+
+    // A first explanation that failed after it began streaming: the error replaces it, so does the quote.
+    popup.open(rect, handlers(), view());
+    popup.appendChunk('Half');
+    popup.showError('the connection closed');
+    expect(quoteEl().hidden).toBe(true);
+
+    // The first run today (no key yet): the call fails before any text, through showError, as does an
+    // unreadable selection (index.ts). The first-run card itself is Task 7's.
+    popup.open(rect, { onClose: () => undefined }, view());
+    popup.showError('Add your Gemini API key on the options page.');
+    expect(quoteEl().hidden).toBe(true);
+    // And the footer no longer says it is reading the chat.
+    expect(contextText().textContent).not.toBe('Reading the chat…');
+  });
+
+  it('the badge shows the level name; none at level 0', async () => {
+    const { SIMPLICITY_LEVELS } = await import('@/context/levels');
+    expect(SIMPLICITY_LEVELS.map((l) => l.badge)).toEqual(['', 'simpler', 'even simpler', 'simplest']);
+    // The level labels (console report, debug labels) are unchanged.
+    expect(SIMPLICITY_LEVELS.map((l) => l.label)).toEqual(['Explain', 'Explain · simpler', 'Explain · even simpler', 'Explain · simplest']);
+
+    explained();
+    expect(badgeEl().hidden).toBe(true);
+    const title = container.querySelector('.popup-title') as HTMLElement;
+    expect(title.textContent).toBe('Explain');
+    expect(title.nextElementSibling).toBe(badgeEl()); // beside "Explain"
+
+    popup.setLevelBadge('simpler');
+    expect(badgeEl().hidden).toBe(false);
+    expect(badgeEl().textContent).toBe('simpler');
+    popup.setLevelBadge('');
+    expect(badgeEl().hidden).toBe(true);
+
+    // Simplify: the badge changes with the first chunk of the new text, and comes back if it fails.
+    popup.beginRegenerate('simpler');
+    expect(badgeEl().hidden).toBe(true);
+    popup.appendChunk('Simpler text');
+    expect(badgeEl().textContent).toBe('simpler');
+    popup.markDone();
+    popup.beginRegenerate('even simpler');
+    popup.appendChunk('Even simpler');
+    popup.failRegenerate('quota exceeded');
+    expect(badgeEl().textContent).toBe('simpler');
+    expect(title.textContent).toBe('Explain');
+
+    // A new popup starts at level 0.
+    explained();
+    expect(badgeEl().hidden).toBe(true);
+    expect(rule('.popup-badge')).toMatch(/background:\s*var\(--gl-soft\)/);
+  });
+
+  it('questions are Soft bubbles on the right', () => {
+    explained('EXPL');
+    popup.beginFollowUp('Why does light slow down in water?');
+    const question = container.querySelector('.popup-question') as HTMLElement;
+    expect(question.previousElementSibling).toBe(answers()[0]);
+    expect(rule('.popup-question')).toMatch(/background:\s*var\(--gl-soft\)/);
+    expect(rule('.popup-question')).toMatch(/align-self:\s*flex-end/);
+    expect(rule('.popup-question')).toMatch(/border-radius:/);
+    // Answers plain on the left, 12 px between thread items.
+    expect(rule('.popup-thread')).toMatch(/flex-direction:\s*column/);
+    expect(rule('.popup-thread')).toMatch(/gap:\s*12px/);
+    expect(rule('.popup-answer')).not.toMatch(/background/);
+  });
+
+  it('a note replaces the short line; ⓘ shows the full text', () => {
+    explained();
+    const full =
+      'The chat index is still catching up (20 messages on the page are not searchable yet) · 8 excerpts from elsewhere in the chat · 62 messages indexed';
+    popup.setFooter({ short: 'The chat index is still catching up (20 messages on the page are not searchable yet)', full });
+    expect(contextText().textContent).toBe('The chat index is still catching up (20 messages on the page are not searchable yet)');
+    expect(infoButton().disabled).toBe(false);
+    expect(contextFull().hidden).toBe(true);
+    expect(infoButton().getAttribute('aria-expanded')).toBe('false');
+
+    infoButton().click();
+    expect(contextFull().hidden).toBe(false);
+    expect(contextFull().textContent).toBe(full);
+    expect(infoButton().getAttribute('aria-expanded')).toBe('true');
+    infoButton().click();
+    expect(contextFull().hidden).toBe(true);
+
+    // Grey text, not a banner; one line, cut with ….
+    expect(rule('.popup-context-text')).toMatch(/color:\s*var\(--gl-muted\)/);
+    expect(rule('.popup-context-text')).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule('.popup-context-text')).not.toMatch(/background/);
+
+    // Set as text, never HTML; with nothing more to show ⓘ does nothing; empty hides the line.
+    popup.setFooter({ short: '<b>x</b>', full: '<b>x</b>' });
+    expect(contextText().querySelector('b')).toBeNull();
+    expect(infoButton().disabled).toBe(true);
+    popup.setFooter({ short: '', full: '' });
+    expect((container.querySelector('.popup-context') as HTMLElement).hidden).toBe(true);
+
+    // A new popup starts collapsed and reading the chat.
+    popup.setFooter({ short: 'a', full: 'a · b' });
+    infoButton().click();
+    explained();
+    expect(contextFull().hidden).toBe(true);
+    expect(contextText().textContent).toBe('Reading the chat…');
+  });
+
+  it('Simplify is an outlined pill in controlBorder; × is an icon with a tooltip', () => {
+    explained();
+    expect(rule('.popup-simpler')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
+    expect(rule('.popup-simpler')).toMatch(/border-radius:\s*999px/);
+    expect(rule('.popup-simpler')).toMatch(/background:\s*transparent/);
+    expect(rule('.popup-button')).toMatch(/height:\s*28px/);
+    expect(container.querySelector('.popup-simpler')!.classList.contains('popup-button')).toBe(true);
+
+    const close = container.querySelector('.popup-close') as HTMLButtonElement;
+    expect(close.getAttribute('aria-label')).toBe('Close');
+    expect(close.title).toBe('Close');
+    expect(close.querySelector('svg')).not.toBeNull();
+    expect(close.textContent).toBe('');
+    expect(rule('.popup-close')).toMatch(/width:\s*28px/);
+    expect(rule('.popup-close')).toMatch(/height:\s*28px/);
+
+    // Send is a filled pill in Strong, faded while the box is empty.
+    expect(rule('.popup-send')).toMatch(/background:\s*var\(--gl-strong\)/);
+    expect(rule('.popup-send')).toMatch(/color:\s*var\(--gl-strong-text\)/);
+    expect(popupCss).toMatch(/\.popup-input:placeholder-shown \+ \.popup-send\s*\{[^}]*opacity/);
+    // The hover look is a slight background tint.
+    expect(popupCss).toMatch(/\.popup-simpler:hover[^{]*\{[^}]*background:\s*var\(--gl-surface-2\)/);
+
+    // The header: the Gloss mark (decorative), "Explain", the badge, Simplify, ×. No grip yet (Task 9).
+    const header = container.querySelector('.popup-header') as HTMLElement;
+    const mark = header.querySelector('svg') as SVGElement;
+    expect(mark.getAttribute('aria-hidden')).toBe('true');
+    expect(mark.getAttribute('focusable')).toBe('false');
+    expect(header.querySelector('.popup-grip')).toBeNull();
+  });
+
+  it('CSS uses only var(--gl-*)', async () => {
+    // Every custom property used is one of the theme's.
+    for (const m of popupCss.matchAll(/var\((--[\w-]+)/g)) expect(m[1]).toMatch(/^--gl-/);
+    // Every colour-bearing declaration of the popup's own CSS is made of var(--gl-*) and plain keywords.
+    const COLOUR_PROPS = /^(color|background|background-color|background-image|border|border-(top|right|bottom|left)|border-color|outline|outline-color|box-shadow|caret-color|fill|stroke|scrollbar-color|text-decoration-color)$/;
+    const ALLOWED = /^(-?[\d.]+(px|%|em|deg|s|ms)?|solid|none|transparent|currentColor|inherit|inset|linear-gradient|in|srgb)$/i;
+    const { POPUP_STYLE } = await import('./popupStyle');
+    let checked = 0;
+    for (const m of POPUP_STYLE.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)[;}]/g)) {
+      if (!COLOUR_PROPS.test(m[1]!)) continue;
+      checked++;
+      const rest = m[2]!
+        .replace(/var\(--gl-[\w-]+\)/g, ' ')
+        .replace(/color-mix\(/g, ' ')
+        .replace(/[(),]/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+      for (const token of rest) expect(token, `${m[1]}: ${m[2]}`).toMatch(ALLOWED);
+    }
+    expect(checked).toBeGreaterThan(10);
+    expect(popupCss).toContain(POPUP_STYLE);
   });
 });

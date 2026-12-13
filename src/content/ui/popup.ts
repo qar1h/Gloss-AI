@@ -11,122 +11,30 @@
 // the popup always do. Keys, input, clipboard and drop events in the box stop there, so the chat
 // page's own shortcuts, paste handler and drop zone never see them.
 //
-// v12: every colour is a `var(--gl-*)` from theme.ts; `open` sets the popup's `data-theme`.
+// v12 (plan section 12): header (the Gloss mark, "Explain", the level badge, Simplify, ×) / the quote
+// line (what was selected, one line, from the first words of the answer on; never while loading or
+// on an error) / the thread (3 placeholder lines while loading, a caret while text streams) / the
+// footer (a short context line whose ⓘ shows the full v5/v10 note, footerLine.ts; the text box).
+// Every colour is a `var(--gl-*)` from theme.ts (CSS in popupStyle.ts); `open` sets `data-theme`.
+// Model output goes through marked + DOMPurify; every other string goes in with textContent.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { FOLLOW_UP_MAX_CHARS } from '@/context/limits';
 import type { ComposerView, SimplerButtonView } from '../threadState';
+import type { FooterLine } from './footerLine';
+import { glossMark } from './mark';
 import { placePopup } from './placement';
+import { POPUP_STYLE } from './popupStyle';
 import { themeCss, type ThemeName } from './theme';
 
-const STYLE = `
-  .popup {
-    position: fixed;
-    display: none;
-    flex-direction: column;
-    overflow: hidden;
-    z-index: 2147483647;
-    box-sizing: border-box;
-    background: var(--gl-surface);
-    color: var(--gl-text);
-    border: 1px solid var(--gl-border);
-    border-radius: 12px;
-    box-shadow: 0 8px 30px var(--gl-shadow);
-    font-family: system-ui, sans-serif;
-    font-size: 14px;
-    line-height: 1.5;
-  }
-  .popup.visible { display: flex; }
-  .popup-header {
-    flex: none;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--gl-border);
-    font-weight: 600;
-  }
-  .popup-close {
-    border: none;
-    background: transparent;
-    font-size: 16px;
-    line-height: 1;
-    cursor: pointer;
-    color: var(--gl-muted);
-    padding: 2px 6px;
-  }
-  .popup-close:hover { color: var(--gl-text); }
-  .popup-actions { display: flex; align-items: center; gap: 6px; }
-  .popup-simpler, .popup-send {
-    border: 1px solid var(--gl-control-border);
-    border-radius: 999px;
-    background: var(--gl-surface);
-    color: var(--gl-text);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 500;
-    padding: 2px 10px;
-    cursor: pointer;
-  }
-  .popup-simpler:hover:not(:disabled), .popup-send:hover:not(:disabled) { background: var(--gl-surface-2); }
-  .popup-simpler:disabled, .popup-send:disabled { color: var(--gl-muted); border-color: var(--gl-border); cursor: default; }
-  .popup-simpler[hidden], .popup-composer[hidden] { display: none; }
-  .popup-thread {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    position: relative;
-    padding: 12px;
-  }
-  .popup-answer.stale { opacity: 0.45; }
-  .popup-answer > :first-child { margin-top: 0; }
-  .popup-answer > :last-child { margin-bottom: 0; }
-  .popup-question {
-    margin: 14px 0 8px auto;
-    max-width: 85%;
-    width: fit-content;
-    padding: 6px 10px;
-    border-radius: 10px;
-    background: var(--gl-soft);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .popup-footer { flex: none; border-top: 1px solid var(--gl-border); }
-  .popup-note {
-    display: none;
-    padding: 6px 12px;
-    color: var(--gl-muted);
-    font-size: 12px;
-  }
-  .popup-note.visible { display: block; }
-  .popup-composer {
-    display: flex;
-    align-items: flex-end;
-    gap: 6px;
-    padding: 8px 12px 10px;
-  }
-  .popup-input {
-    flex: 1;
-    resize: none;
-    font: inherit;
-    font-size: 13px;
-    padding: 6px 8px;
-    border: 1px solid var(--gl-control-border);
-    border-radius: 8px;
-    max-height: 120px;
-    background: var(--gl-surface-2);
-    color: var(--gl-text);
-  }
-  .popup-input::placeholder { color: var(--gl-muted); }
-  .popup-answer a { color: inherit; }
-  .popup-loading { color: var(--gl-muted); }
-  .popup-error { color: var(--gl-text); margin: 0 0 8px; }
-`;
-
 const THINKING = '<p class="popup-loading">Thinking…</p>';
+const READING_THE_CHAT = 'Reading the chat…';
+const SKELETON_LINES = 3;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** Elements the streaming caret is never put inside. */
+const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT']);
 
 /** Events in the text box that the chat page must never see (its shortcuts, its paste handler, its drop zone). */
 const ISOLATED_INPUT_EVENTS = [
@@ -151,9 +59,16 @@ export interface PopupHandlers {
   onAsk?(question: string): void;
 }
 
+/** What the popup shows besides the answer, read at click time. */
+export interface PopupView {
+  /** Read at every open (theme.ts), so the popup matches the site's current theme. */
+  theme: ThemeName;
+  /** The selection's own text, as the user saw it: the quote line (one line, cut with … by CSS). */
+  quote: string;
+}
+
 export interface PopupHandle {
-  /** `theme`: read at every open (theme.ts), so the popup matches the site's current theme. */
-  open(anchorRect: DOMRect, handlers: PopupHandlers, theme: ThemeName): void;
+  open(anchorRect: DOMRect, handlers: PopupHandlers, view: PopupView): void;
   /** Into the latest answer. */
   appendChunk(text: string): void;
   markDone(): void;
@@ -161,29 +76,78 @@ export interface PopupHandle {
   showError(message: string): void;
   setSimplerButton(view: SimplerButtonView): void;
   setComposer(view: ComposerView): void;
+  /** The small badge beside "Explain" (SIMPLICITY_LEVELS[n].badge). Empty text hides it (level 0). */
+  setLevelBadge(text: string): void;
   /**
    * Simpler is rewriting the latest answer: it stays, greyed, until the first chunk of the new one
-   * replaces it and the header becomes `title`.
+   * replaces it and the badge becomes `badge`.
    */
-  beginRegenerate(title: string): void;
-  /** The rewrite failed: the latest answer and header come back, with the error line right above. */
+  beginRegenerate(badge: string): void;
+  /** The rewrite failed: the latest answer and badge come back, with the error line right above. */
   failRegenerate(message: string): void;
   /** A follow-up was sent: clears the box, appends the question and an answer showing "Thinking…". */
   beginFollowUp(question: string): void;
   /** It failed: the turn is removed, an error line ends the thread, the question goes back in an empty box. */
   failFollowUp(message: string, question: string): void;
-  /** The muted line under the thread saying what the explanation was based on. Empty text hides it. */
-  setContextNote(text: string): void;
+  /**
+   * The context line under the thread (footerLine.ts): `short` on the line, `full` behind its ⓘ.
+   * Both empty hide the line.
+   */
+  setFooter(line: FooterLine): void;
   /** The shadow host, so selections inside our own UI can be ignored. */
   hostElement(): HTMLElement | null;
   close(): void;
 }
 
+/** A small stroked icon in `currentColor`, built with DOM calls. Decorative: its button carries the name. */
+function icon(size: number, shapes: [string, Record<string, string>][]): SVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg') as SVGElement;
+  for (const [name, value] of Object.entries({ viewBox: '0 0 16 16', width: String(size), height: String(size), fill: 'none' })) {
+    svg.setAttribute(name, value);
+  }
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  for (const [tag, attributes] of shapes) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    svg.append(node);
+  }
+  return svg;
+}
+
+const STROKE = { stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round' };
+const closeIcon = (): SVGElement => icon(14, [['path', { d: 'M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5', ...STROKE }]]);
+const infoIcon = (): SVGElement =>
+  icon(16, [
+    ['circle', { cx: '8', cy: '8', r: '6.5', ...STROKE, 'stroke-width': '1.3' }],
+    ['path', { d: 'M8 7.2 V11.2', ...STROKE, 'stroke-width': '1.4' }],
+    ['circle', { cx: '8', cy: '4.9', r: '0.85', fill: 'currentColor' }],
+  ]);
+
+/** The caret goes at the very end of the text: inside the last non-empty element, after its words. */
+function appendCaret(root: HTMLElement): void {
+  let target: Element = root;
+  for (;;) {
+    let last = target.lastChild;
+    while (last && last.nodeType === 3 && !(last.textContent ?? '').trim()) last = last.previousSibling;
+    if (!last || last.nodeType !== 1 || NO_CARET_INSIDE.has((last as Element).tagName.toUpperCase())) break;
+    target = last as Element;
+  }
+  const caret = document.createElement('span');
+  caret.className = 'popup-caret';
+  caret.setAttribute('aria-hidden', 'true');
+  target.append(caret);
+}
+
 export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandle> {
   let popupEl: HTMLDivElement | null = null;
   let threadEl: HTMLDivElement | null = null;
-  let noteEl: HTMLDivElement | null = null;
-  let titleEl: HTMLSpanElement | null = null;
+  let quoteEl: HTMLDivElement | null = null;
+  let badgeEl: HTMLSpanElement | null = null;
+  let contextEl: HTMLDivElement | null = null;
+  let contextTextEl: HTMLSpanElement | null = null;
+  let infoEl: HTMLButtonElement | null = null;
+  let contextFullEl: HTMLDivElement | null = null;
   let simplerEl: HTMLButtonElement | null = null;
   let composerEl: HTMLDivElement | null = null;
   let inputEl: HTMLTextAreaElement | null = null;
@@ -198,20 +162,24 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   /** Once true, an outside click no longer closes the popup. */
   let sticky = false;
   let errorLine: HTMLParagraphElement | null = null;
-  // While Simpler is in flight: what to restore if it fails, and the header for its first chunk.
-  let previous: { buffer: string; title: string } | null = null;
-  let pendingTitle: string | null = null;
+  /** The footer still says "Reading the chat…" (nothing was prepared yet). */
+  let footerLoading = false;
+  // While Simpler is in flight: what to restore if it fails, and the badge for its first chunk.
+  let previous: { buffer: string; badge: string } | null = null;
+  let pendingBadge: string | null = null;
   // While a follow-up is in flight: its elements, and the latest answer to go back to if it fails.
   let pendingTurn: { questionEl: HTMLElement; answerEl: HTMLDivElement; prevAnswerEl: HTMLDivElement | null; prevBuffer: string } | null =
     null;
 
-  function setTitle(text: string): void {
-    if (titleEl) titleEl.textContent = text;
+  function setBadge(text: string): void {
+    if (!badgeEl) return;
+    badgeEl.textContent = text;
+    badgeEl.hidden = text === '';
   }
 
   function clearRegenerate(): void {
     previous = null;
-    pendingTitle = null;
+    pendingBadge = null;
     answerEl?.classList.remove('stale');
   }
 
@@ -234,17 +202,48 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     if (threadEl) threadEl.scrollTop = Number.isFinite(el.offsetTop) ? el.offsetTop : 0;
   }
 
-  function newAnswerElement(): HTMLDivElement {
+  /** The first explanation waits behind 3 placeholder lines; a follow-up's answer says "Thinking…". */
+  function newAnswerElement(waiting: 'skeleton' | 'thinking'): HTMLDivElement {
     const el = document.createElement('div');
     el.className = 'popup-answer';
-    el.innerHTML = THINKING;
+    if (waiting === 'thinking') {
+      el.innerHTML = THINKING;
+    } else {
+      const skeleton = document.createElement('div');
+      skeleton.className = 'popup-skeleton';
+      skeleton.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < SKELETON_LINES; i++) {
+        const line = document.createElement('div');
+        line.className = 'popup-skeleton-line';
+        skeleton.append(line);
+      }
+      el.append(skeleton);
+    }
     return el;
   }
 
-  function render(): void {
+  /** The latest answer from the buffer; `streaming` ends it with the caret. */
+  function render(streaming: boolean): void {
     if (!answerEl) return;
     const html = marked.parse(buffer, { async: false }) as string;
     answerEl.innerHTML = DOMPurify.sanitize(html);
+    if (streaming) appendCaret(answerEl);
+  }
+
+  function setFooterLine(short: string, full: string): void {
+    if (!contextEl || !contextTextEl || !infoEl || !contextFullEl) return;
+    contextEl.hidden = short === '' && full === '';
+    contextTextEl.textContent = short;
+    contextFullEl.textContent = full;
+    // Nothing more behind the ⓘ: it stays as the line's icon, but does nothing.
+    infoEl.disabled = full === '' || full === short;
+    if (infoEl.disabled) setFullShown(false);
+  }
+
+  function setFullShown(shown: boolean): void {
+    if (!infoEl || !contextFullEl) return;
+    contextFullEl.hidden = !shown;
+    infoEl.setAttribute('aria-expanded', String(shown));
   }
 
   function submit(): void {
@@ -294,11 +293,19 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     callback?.();
   }
 
+  function button(className: string, text: string): HTMLButtonElement {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = className;
+    el.textContent = text;
+    return el;
+  }
+
   const ui = await createShadowRootUi(ctx, {
     name: 'highlight-explainer-popup',
     position: 'inline',
     anchor: 'body',
-    css: `${themeCss()}\n${STYLE}`,
+    css: `${themeCss()}\n${POPUP_STYLE}`,
     onMount(container, shadow) {
       hostEl = shadow.host as HTMLElement;
 
@@ -306,41 +313,68 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       popup.className = 'popup';
       popup.setAttribute('data-theme', 'light');
 
+      // Header: mark · "Explain" · badge · Simplify · ×. (The grip comes with dragging, Task 9.)
       const header = document.createElement('div');
       header.className = 'popup-header';
 
+      const mark = glossMark(16);
+      mark.classList.add('popup-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      mark.setAttribute('focusable', 'false');
+
       const title = document.createElement('span');
+      title.className = 'popup-title';
       title.textContent = 'Explain';
 
-      const simpler = document.createElement('button');
-      simpler.type = 'button';
-      simpler.className = 'popup-simpler';
-      simpler.textContent = 'Simplify';
+      const badge = document.createElement('span');
+      badge.className = 'popup-badge';
+      badge.hidden = true;
+
+      const simpler = button('popup-button popup-simpler', 'Simplify');
       simpler.hidden = true;
       simpler.addEventListener('click', () => {
         if (!simpler.disabled) handlers?.onSimpler?.();
       });
 
-      const closeButton = document.createElement('button');
-      closeButton.type = 'button';
-      closeButton.className = 'popup-close';
+      const closeButton = button('popup-close', '');
       closeButton.setAttribute('aria-label', 'Close');
-      closeButton.textContent = '×';
+      closeButton.title = 'Close';
+      closeButton.append(closeIcon());
       closeButton.addEventListener('click', () => close());
 
       const actions = document.createElement('div');
       actions.className = 'popup-actions';
       actions.append(simpler, closeButton);
-      header.append(title, actions);
+      header.append(mark, title, badge, actions);
+
+      const quote = document.createElement('div');
+      quote.className = 'popup-quote';
+      quote.hidden = true;
 
       const threadBox = document.createElement('div');
       threadBox.className = 'popup-thread';
 
+      // Footer: the context line (ⓘ · short text; the full text below it when opened), the text box.
       const footer = document.createElement('div');
       footer.className = 'popup-footer';
 
-      const note = document.createElement('div');
-      note.className = 'popup-note';
+      const context = document.createElement('div');
+      context.className = 'popup-context';
+      const info = button('popup-info', '');
+      info.setAttribute('aria-label', 'What this explanation was based on');
+      info.title = 'What this explanation was based on';
+      info.setAttribute('aria-expanded', 'false');
+      info.append(infoIcon());
+      const contextText = document.createElement('span');
+      contextText.className = 'popup-context-text';
+      context.append(info, contextText);
+
+      const contextFull = document.createElement('div');
+      contextFull.className = 'popup-context-full';
+      contextFull.hidden = true;
+      info.addEventListener('click', () => {
+        if (!info.disabled) setFullShown(contextFull.hidden);
+      });
 
       const composer = document.createElement('div');
       composer.className = 'popup-composer';
@@ -366,22 +400,23 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       });
       for (const type of ISOLATED_INPUT_EVENTS) input.addEventListener(type, (event) => event.stopPropagation());
 
-      const sendButton = document.createElement('button');
-      sendButton.type = 'button';
-      sendButton.className = 'popup-send';
-      sendButton.textContent = 'Send';
+      const sendButton = button('popup-button popup-send', 'Send');
       sendButton.disabled = true;
       sendButton.addEventListener('click', () => submit());
 
       composer.append(input, sendButton);
-      footer.append(note, composer);
-      popup.append(header, threadBox, footer);
+      footer.append(context, contextFull, composer);
+      popup.append(header, quote, threadBox, footer);
       container.append(popup);
 
       popupEl = popup;
       threadEl = threadBox;
-      noteEl = note;
-      titleEl = title;
+      quoteEl = quote;
+      badgeEl = badge;
+      contextEl = context;
+      contextTextEl = contextText;
+      infoEl = info;
+      contextFullEl = contextFull;
       simplerEl = simpler;
       composerEl = composer;
       inputEl = input;
@@ -391,7 +426,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   ui.mount();
 
   return {
-    open(anchorRect: DOMRect, next: PopupHandlers, theme: ThemeName) {
+    open(anchorRect: DOMRect, next: PopupHandlers, view: PopupView) {
       if (!popupEl || !threadEl) return;
 
       // A popup that is still open belongs to an earlier request (e.g. the Explain button was
@@ -400,14 +435,19 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (popupEl.classList.contains('visible')) close();
 
       handlers = next;
-      popupEl.setAttribute('data-theme', theme);
+      popupEl.setAttribute('data-theme', view.theme);
       buffer = '';
       sticky = false;
       canSend = false;
       pendingTurn = null;
       errorLine = null;
       clearRegenerate();
-      setTitle('Explain');
+      setBadge('');
+      if (quoteEl) {
+        // Shown from the first words of the answer on (conflict 7): not while loading, not on an error.
+        quoteEl.textContent = view.quote;
+        quoteEl.hidden = true;
+      }
       if (simplerEl) {
         simplerEl.hidden = true;
         simplerEl.disabled = true;
@@ -426,24 +466,27 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       popupEl.style.bottom = place.bottom === null ? '' : `${place.bottom}px`;
 
       threadEl.replaceChildren();
-      answerEl = newAnswerElement();
+      answerEl = newAnswerElement('skeleton');
       threadEl.append(answerEl);
       threadEl.scrollTop = 0;
-      noteEl?.classList.remove('visible');
+      setFooterLine(READING_THE_CHAT, '');
+      setFullShown(false);
+      footerLoading = true;
       popupEl.classList.add('visible');
       attachGlobalListeners();
     },
 
     appendChunk(text: string) {
-      if (pendingTitle !== null) {
+      if (pendingBadge !== null) {
         // First chunk of a simpler level: it replaces the greyed answer.
         buffer = '';
-        setTitle(pendingTitle);
-        pendingTitle = null;
+        setBadge(pendingBadge);
+        pendingBadge = null;
         answerEl?.classList.remove('stale');
       }
+      if (quoteEl && quoteEl.textContent) quoteEl.hidden = false;
       buffer += text;
-      render();
+      render(true);
     },
 
     markDone() {
@@ -451,6 +494,8 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       pendingTurn = null;
       if (buffer === '' && answerEl) {
         answerEl.innerHTML = '<p class="popup-loading">No explanation was returned.</p>';
+      } else {
+        render(false); // the caret goes
       }
     },
 
@@ -458,6 +503,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (!answerEl) return;
       answerEl.innerHTML = `<p class="popup-error"></p>`;
       answerEl.querySelector('p')!.textContent = message;
+      if (quoteEl) quoteEl.hidden = true;
+      // Nothing was read: the footer must not keep saying it is reading the chat.
+      if (footerLoading) setFooterLine('', '');
+      footerLoading = false;
     },
 
     setSimplerButton(view: SimplerButtonView) {
@@ -476,12 +525,14 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       sendEl.disabled = !view.canSend;
     },
 
-    beginRegenerate(title: string) {
+    setLevelBadge: setBadge,
+
+    beginRegenerate(badge: string) {
       if (!answerEl) return;
       removeErrorLine();
-      previous = { buffer, title: titleEl?.textContent ?? 'Explain' };
-      pendingTitle = title;
-      render();
+      previous = { buffer, badge: badgeEl?.textContent ?? '' };
+      pendingBadge = badge;
+      render(false);
       answerEl.classList.add('stale');
     },
 
@@ -489,10 +540,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (!answerEl) return;
       if (previous) {
         buffer = previous.buffer;
-        setTitle(previous.title);
+        setBadge(previous.badge);
       }
       clearRegenerate();
-      render();
+      render(false);
       // Right above the answer it is about, and scrolled to: below a long answer it would sit off
       // screen and the press would look like it did nothing.
       const line = makeErrorLine(`Couldn't simplify: ${message}`);
@@ -508,7 +559,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       const questionEl = document.createElement('div');
       questionEl.className = 'popup-question';
       questionEl.textContent = question;
-      const nextAnswer = newAnswerElement();
+      const nextAnswer = newAnswerElement('thinking');
       pendingTurn = { questionEl, answerEl: nextAnswer, prevAnswerEl: answerEl, prevBuffer: buffer };
       threadEl.append(questionEl, nextAnswer);
       answerEl = nextAnswer;
@@ -531,10 +582,9 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (inputEl && inputEl.value === '') inputEl.value = question;
     },
 
-    setContextNote(text: string) {
-      if (!noteEl) return;
-      noteEl.textContent = text;
-      noteEl.classList.toggle('visible', text.length > 0);
+    setFooter(line: FooterLine) {
+      footerLoading = false;
+      setFooterLine(line.short, line.full);
     },
 
     hostElement: () => hostEl,

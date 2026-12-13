@@ -91,7 +91,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
       // Not inside a message we can read. Say why, if the site can: a click must not end in silence.
       const why = whyNotExplainable(selection.range);
       if (why) {
-        popup.open(selection.rect, { onClose: () => undefined }, theme);
+        popup.open(selection.rect, { onClose: () => undefined }, { theme, quote: selection.text });
         popup.showError(why);
       }
       return;

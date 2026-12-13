@@ -96,24 +96,33 @@ export function sectionTable(report: PromptReport): Record<string, string | numb
   return report.sections.map((s) => ({ section: s.name, 'est. tokens': s.estTokens }));
 }
 
+/**
+ * The popup's words for a search that failed and added nothing, or null. Named first in the popup's
+ * line, in either mode: an unreadable index leaves nothing to retrieve, which would otherwise look
+ * like a healthy "whole chat included". Also the v12 footer's short line (footerLine.ts).
+ */
+export function searchFailurePart(report: PromptReport): string | null {
+  // When the search ran, say what it did (from the ranking itself, never from the note alone).
+  const keywordOnly = report.search != null && !report.search.queryEmbedded;
+  if (keywordOnly && report.excerptCount === 0) {
+    return report.search!.keywordTerms.length === 0
+      ? 'search by meaning unavailable; the highlight has no words keyword search can use'
+      : report.search!.keywordHits === 0
+        ? 'search by meaning unavailable; keyword search found no matches elsewhere in the chat'
+        : 'search by meaning unavailable; no keyword matches fit';
+  }
+  if (report.retrievalNote && report.excerptCount === 0) return 'retrieval unavailable, nearby messages only';
+  return null;
+}
+
 /** The single muted line under the answer in the popup. */
 export function describeCoveragePopup(report: PromptReport, coverage: Coverage): string {
   const parts: string[] = [];
 
-  // When the search ran, say what it did (from the ranking itself, never from the note alone).
   const keywordOnly = report.search != null && !report.search.queryEmbedded;
-  // A failure is named first, in either mode: an unreadable index leaves nothing to retrieve,
-  // which would otherwise look like a healthy "whole chat included".
-  if (keywordOnly && report.excerptCount === 0) {
-    parts.push(
-      report.search!.keywordTerms.length === 0
-        ? 'search by meaning unavailable; the highlight has no words keyword search can use'
-        : report.search!.keywordHits === 0
-          ? 'search by meaning unavailable; keyword search found no matches elsewhere in the chat'
-          : 'search by meaning unavailable; no keyword matches fit',
-    );
-  } else if (report.retrievalNote && report.excerptCount === 0) {
-    parts.push('retrieval unavailable, nearby messages only');
+  const failure = searchFailurePart(report);
+  if (failure) {
+    parts.push(failure);
   } else if (report.mode === 'full') {
     parts.push('whole indexed chat included');
   } else if (report.excerptCount === 0) {
@@ -158,10 +167,16 @@ export function describeCoveragePopup(report: PromptReport, coverage: Coverage):
  * Simpler on the explanation keep the click-time note exactly.
  */
 export function describeThreadPopup(clickNote: string, thread: ThreadReport | null): string {
-  const dropped = thread?.droppedExchanges.length ?? 0;
-  if (dropped === 0) return clickNote;
-  const part = `${dropped} earlier follow-up${dropped === 1 ? '' : 's'} left out to fit the thread budget`;
+  const part = droppedFollowUpsPart(thread);
+  if (part === null) return clickNote;
   return clickNote ? `${clickNote} · ${part}` : part.charAt(0).toUpperCase() + part.slice(1);
+}
+
+/** "N earlier follow-ups left out to fit the thread budget", or null when none were. */
+export function droppedFollowUpsPart(thread: ThreadReport | null): string | null {
+  const dropped = thread?.droppedExchanges.length ?? 0;
+  if (dropped === 0) return null;
+  return `${dropped} earlier follow-up${dropped === 1 ? '' : 's'} left out to fit the thread budget`;
 }
 
 /** The v3/v4 console wording; the unknown-length reason is general, since it differs by site. */

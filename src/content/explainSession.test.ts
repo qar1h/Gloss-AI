@@ -17,8 +17,10 @@ import { startExplainSession, type ExplainSession, type SessionDeps } from './ex
 
 /** Everything the session did, in order, across the popup, the ports and the recorder. */
 let log: string[];
-/** The theme each popup.open was given. */
-let openedThemes: string[];
+/** The view each popup.open was given. */
+let openedViews: { theme: string; quote: string }[];
+/** Every footer line the session set (the log keeps its full text as `note:`, today's note). */
+let footers: { short: string; full: string }[];
 
 class FakePort implements CallPort {
   posted: ExplainToBackground[] = [];
@@ -49,10 +51,10 @@ class FakePort implements CallPort {
 function fakePopup() {
   let handlers: PopupHandlers | null = null;
   const popup: PopupHandle = {
-    open: (_rect, next, theme) => {
+    open: (_rect, next, view) => {
       handlers = next;
       log.push('open');
-      openedThemes.push(theme);
+      openedViews.push(view);
     },
     appendChunk: (text) => void log.push(`appendChunk:${text}`),
     markDone: () => void log.push('markDone'),
@@ -63,7 +65,11 @@ function fakePopup() {
     failRegenerate: (message) => void log.push(`failRegenerate:${message}`),
     beginFollowUp: (question) => void log.push(`beginFollowUp:${question}`),
     failFollowUp: (message, question) => void log.push(`failFollowUp:${message}|${question}`),
-    setContextNote: (text) => void log.push(`note:${text}`),
+    setFooter: (line) => {
+      footers.push(line);
+      log.push(`note:${line.full}`);
+    },
+    setLevelBadge: (text) => void log.push(`badge:${text}`),
     hostElement: () => null,
     // Like the real popup: closing runs the open session's onClose once.
     close: () => {
@@ -182,7 +188,8 @@ let harness: Harness | null = null;
 beforeEach(() => {
   vi.useFakeTimers();
   log = [];
-  openedThemes = [];
+  openedViews = [];
+  footers = [];
   harness = null;
 });
 
@@ -208,7 +215,17 @@ describe('startExplainSession', () => {
 
   it('opens the popup in the theme read at click time (v12)', () => {
     harness = start({ theme: 'dark' });
-    expect(openedThemes).toEqual(['dark']);
+    expect(openedViews.map((v) => v.theme)).toEqual(['dark']);
+  });
+
+  it('opens with the selection as the quote, and sets the footer line from the prepared prompt (v12)', async () => {
+    harness = start();
+    expect(openedViews.map((v) => v.quote)).toEqual(['pool_pre_ping']);
+    await flush();
+    expect(footers).toEqual([{ short: 'Whole chat · 3 messages indexed', full: 'Whole indexed chat included · 3 messages indexed' }]);
+    harness.ports[0]!.answer('EXPLANATION-TEXT');
+    expect(footers).toHaveLength(2);
+    expect(footers[1]).toEqual(footers[0]);
   });
 
   it('streams chunks into the popup', async () => {
@@ -306,7 +323,7 @@ describe('startExplainSession', () => {
     await flush();
     harness.ports[0]!.answer('OLD-ANSWER');
     harness.popup.simpler();
-    const label = SIMPLICITY_LEVELS[1]!.label;
+    const label = SIMPLICITY_LEVELS[1]!.badge; // v12: the header shows the level as a badge
     expect(log).toContain(`beginRegenerate:${label}`);
     expect(log.indexOf(`beginRegenerate:${label}`)).toBeLessThan(log.lastIndexOf('connect'));
     harness.ports[1]!.fail('quota exceeded');

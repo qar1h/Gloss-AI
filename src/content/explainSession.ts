@@ -3,9 +3,9 @@
 // explanation, and then each Simplify press or follow-up question as one more call. A press
 // re-sends the click-time prompt with a simpler instruction (v9); a follow-up sends that same
 // prompt plus the thread (v10, context/thread.ts). Nothing is re-read from the page or the index,
-// retrieval does not re-run, and the context note keeps its click-time text (plus a count when a
-// follow-up's prompt had to leave earlier follow-ups out). What the thread holds, and which answer
-// Simplify rewrites, is decided by threadState.ts; every call settles once (explainCall.ts).
+// retrieval does not re-run, and the context line (footerLine.ts) keeps its click-time text (plus a
+// count when a follow-up's prompt had to leave earlier follow-ups out). What the thread holds, and
+// which answer Simplify rewrites, is decided by threadState.ts; every call settles once (explainCall.ts).
 //
 // The popup, the port, settings, prepare, the prompt recorder and the clock are injected, so the
 // orderings that matter are tested with fakes (explainSession.test.ts): which failure path a call
@@ -16,7 +16,6 @@ import type { PreparedExplain } from '@/context/gather';
 import { finalizeFocal } from '@/context/focal';
 import { SIMPLICITY_LEVELS } from '@/context/levels';
 import { resolveRecentCount } from '@/context/limits';
-import { describeCoveragePopup, describeThreadPopup } from '@/context/report';
 import { promptAtLevel } from '@/context/simplicity';
 import { followUpPrompt } from '@/context/thread';
 import type { FocalInput, RawFocal } from '@/context/types';
@@ -31,6 +30,7 @@ import {
   type ThreadEvent,
   type ThreadSend,
 } from './threadState';
+import { footerLine } from './ui/footerLine';
 import type { PopupHandle } from './ui/popup';
 import type { ThemeName } from './ui/theme';
 
@@ -106,7 +106,7 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
       onSimpler: () => dispatch({ type: 'press' }),
       onAsk: (question) => dispatch({ type: 'ask', question }),
     },
-    input.theme,
+    { theme: input.theme, quote: input.selectionText },
   );
   popup.setSimplerButton(simplerButtonView(thread));
   popup.setComposer(composerView(thread));
@@ -118,8 +118,8 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
       const prepared = await deps.prepare(input.conversationId, focal, settings);
       if (state.closed) return; // popup was closed while retrieval ran — send nothing
 
-      const clickNote = describeCoveragePopup(prepared.assembled.report, prepared.coverage);
-      popup.setContextNote(clickNote);
+      const clickReport = prepared.assembled.report;
+      popup.setFooter(footerLine(clickReport, prepared.coverage, null));
 
       startRequest = (send) => {
         // Always built from the level-0 prompt of this click, never from the page or the index again.
@@ -128,15 +128,15 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
             ? promptAtLevel(prepared.assembled, send.level)
             : followUpPrompt(prepared.assembled, send.input, send.level);
         if (send.kind === 'follow-up' && !send.regenerate) popup.beginFollowUp(send.input.question);
-        else if (send.level > 0) popup.beginRegenerate(SIMPLICITY_LEVELS[send.level]!.label);
+        else if (send.level > 0) popup.beginRegenerate(SIMPLICITY_LEVELS[send.level]!.badge);
 
         state.call?.cancel(); // the previous call has finished; nothing more may arrive from it
         state.call = startExplainCall(deps.connect, assembled.prompt, {
           onChunk: (text) => popup.appendChunk(text),
           onDone: (text) => {
             popup.markDone();
-            // The note describes the answer now at the bottom: its prompt may have left follow-ups out.
-            popup.setContextNote(describeThreadPopup(clickNote, assembled.report.thread));
+            // The line describes the answer now at the bottom: its prompt may have left follow-ups out.
+            popup.setFooter(footerLine(clickReport, prepared.coverage, assembled.report.thread));
             dispatch({ type: 'done', request: send.request, text });
           },
           onError: (message) => {
