@@ -210,7 +210,8 @@ The click records `getConversationId()`. While the popup is open, the session ch
 
 ### What is wrong now
 
-- `gemini.ts` throws `Gemini API request failed (<status>): <the whole body>`, and the popup shows it as is (a wrong key gives Google's raw JSON; P4 checks whether a bad key is 400 `API_KEY_INVALID` or 401).
+- `gemini.ts` throws `Gemini API request failed (<status>): <the whole body>`, and the popup shows it as is (a wrong key gives Google's raw JSON).
+- **P4 (2026-12-13, `gemini-3.5-flash-lite`):** a wrong key is **400** `INVALID_ARGUMENT` with `details[].reason` `API_KEY_INVALID`; an empty key is **403** `PERMISSION_DENIED` with reason `ACCESS_DENIED`; a model that doesn't exist is **404** `NOT_FOUND` with "models/… is not found" and no `details`. v11's live check B13 saw a **401** for a real-looking wrong key. So one problem arrives under three statuses, and the classifier goes by status **and** reason, never status alone. The three bodies are saved verbatim in `fixtures/gemini-api-errors/` (the user checked them: no project number or account data).
 - Only 429 is retried.
 - `explain-error` carries only a string.
 - Nothing can open the options page.
@@ -219,6 +220,19 @@ The click records `getConversationId()`. While the popup is open, the session ch
 ### Design
 
 - **One pure classifier** (`src/llm/geminiErrors.ts`). It reads the status, Google's `error.status` and `error.details[].reason`, and the thrown error. Kinds: `no-key`, `bad-key`, `quota`, `bad-model`, `bad-request`, `server`, `blocked`, `offline`, `timeout`, `connection-lost`, `no-text`, `unknown`. A non-JSON body is `unknown` and is never shown.
+- **The key rows (from P4), by status and reason:**
+
+  | Response | Kind |
+  |---|---|
+  | 400 with reason `API_KEY_INVALID` | `bad-key` |
+  | 401 (any body; B13) | `bad-key` |
+  | 403 with reason `ACCESS_DENIED` | `bad-key` |
+  | 400 with any other reason, or none | `bad-request` |
+  | 403 with any other reason, or none | `unknown` (a permission problem we haven't seen; details in the console) |
+  | 404 whose message names `models/` | `bad-model` |
+  | 404 otherwise | `unknown` |
+
+  - **`no-key` never comes from a response.** A key that is missing, empty or only spaces is caught before anything is sent, and the first-run card shows (section 8). So an empty key never reaches Google; the 403 row covers a key Google refuses for permission.
 - **The kind travels, the details go to the console.** `explain-error` gains `kind` and `detail`. The background logs the detail, and the tab console logs it again with the `[gloss-ai]` prefix.
 - **The banner (spec, picture 08):** Surface 2 grey, a warning icon, the sentence in bold, and at most one button in the Strong filled style. No colour. No Ask a follow-up button (spec).
 - **Try again** appears only after the first explanation fails. A new thread event `retry` (`unavailable → first`) makes one call. A failed follow-up puts its question back in the box; a failed Simplify is retried by pressing Simplify.
@@ -245,7 +259,8 @@ Button labels follow the spec: "Open settings", "Try again", "Get a free key".
 
 ### Tests
 
-- `geminiErrors.test.ts`: one test per row, using the P4 bodies (scrubbed) and Google's documented 429/5xx shapes; "a non-JSON body is unknown and never shown"; the quota scope is set only when the body names it.
+- `geminiErrors.test.ts`: one test per row, reading the three P4 bodies from `fixtures/gemini-api-errors/` and Google's documented 429/5xx shapes; "400 `API_KEY_INVALID`, 401 and 403 `ACCESS_DENIED` are all `bad-key`"; "400 with another reason is `bad-request`"; "403 with another reason is `unknown`"; "the 404 model body is `bad-model`"; "a non-JSON body is unknown and never shown"; the quota scope is set only when the body names it.
+- `explainSession.test.ts`: "a key that is only spaces shows the first-run card and sends nothing".
 - `gemini.test.ts` (`fetch` stubbed): "retries 503 twice, then server"; "a TypeError while offline is offline"; "a safety stop is blocked".
 - `errorCopy.test.ts`: every kind has its sentence and button; the naming guard covers them.
 - `explainCall.test.ts`: timeout, lost connection and no text arrive as kinds; "whitespace-only is no text" (M4).
@@ -755,26 +770,24 @@ Run by the user in Chrome, window 1102 × 631–687 CSS px, zoom 1.25, all sites
   - **The Gemini app: the range collapses on send** (rect 0 × 0; start container the old `p[data-path-to-node]`, offset 0): the old answer's text nodes are re-rendered. **A second `infinite-scroller` appears;** the old one stays connected but stops scrolling (scrollTop 0, height 1088; the new one at 3785 of 4526).
   - Built into section 4 and Task 10: re-anchoring by message id and text offset after a collapse, and no kept scroller reference.
 
-**P4: not run yet.** Task 7's classifier tests need its bodies.
+**P4 (2026-12-13), the service-worker console, `gemini-3.5-flash-lite`; the bodies hold no project number or account data (checked by the user):**
+- a fake key: 400 `INVALID_ARGUMENT`, `details[0].reason` `API_KEY_INVALID`, "API key not valid. Please pass a valid API key."
+- an empty key: 403 `PERMISSION_DENIED`, reason `ACCESS_DENIED`, "Permission denied on the service."
+- a bad model (`gemini-0-not-a-model`, real key): 404 `NOT_FOUND`, "models/gemini-0-not-a-model is not found for API version v1beta, …", no `details`.
+- Saved verbatim as `fixtures/gemini-api-errors/400-api-key-invalid.json`, `403-empty-key-access-denied.json`, `404-bad-model.json`. With B13's 401, the classifier maps by status and reason (section 5).
 
 **P5 (backgrounds):**
 - ChatGPT: dark, answer `main` rgb(0,0,0); own message bubble rgb(23,62,118). Light: `main` rgb(252,252,252); bubble rgb(232,243,254).
 - the Gemini app: dark, answer body rgb(15,15,15); own message span rgb(23,23,23). Light: body rgb(250,249,249); span rgb(242,240,240).
 - claude.ai: dark, answer `div[data-autoscroll-container]` rgb(25,25,25). Own message: `div[class,style]` with `hsl(none 0% 100% / 0.05)`, a 5 % white overlay. **The first-draft rule picked that and read LIGHT on a dark page: wrong.** Fixed in section 9 (browser parsing plus compositing), and the case is a test.
-- **Still to do:** claude.ai in its light theme.
+- **claude.ai light (2026-12-13):** answer `div[data-autoscroll-container]` rgb(255,255,255). Own message: `div[class,style]` with `hsl(none 0% 4.31373% / 0.05)`, a 5 % near-black overlay over white; composited, it must read **light** (a unit test beside the dark case, section 9). claude.ai's chip in light theme is the same as in dark (`div[data-selection-tooltip]`, fixed, about 44 px above the selection).
 
 **New bug: claude.ai tool-use rows.** Section 14, Task 0b, capture P6.
 
 **P6 (tool-use capture), 2026-12-13:** `claude-tool-use-2.html` (web search and analysis tool, 2 answers) is in `fixtures/`, scanned and read (section 14). **The analysis-tool answer is refused live too, so every tool kind is affected.** Found in the capture: source chips inside the Prose (a second bug, same task). `claude-tool-use.html` (the rainbow chat, two turns) followed the same day, scanned and read (section 14).
 
-**Still needed, and what waits on each:**
 
-| Missing | Needed before |
-|---|---|
-| P4 | Task 7 |
-| P5, claude.ai light | Task 2's live check |
-
-Task 0b and Tasks 1–6 need none of these.
+**Phase 0 is complete (2026-12-13).** Nothing is missing; implementation starts with Task 0b.
 
 ---
 
@@ -800,6 +813,7 @@ The five failure modes most likely to bite, which the items imply but obvious te
 | `src/content/ui/cssColor.ts` | create | `parseCssColor` via a 1 × 1 canvas (browser parsing of every CSS colour syntax). |
 | `src/sites/claude.ts`, `src/sites/claudeExclusions.ts` (+ `claudeToolUse.test.ts`) | modify / create | Multi-body answers with tool rows (section 14). |
 | `fixtures/claude-tool-use*.html` | create | P6 captures. |
+| `fixtures/gemini-api-errors/*.json` | create | P4: the Gemini API's bodies for a wrong key, an empty key and a bad model. |
 | `src/content/ui/mark.ts` (+ test) | create | `glossMark(size)`. |
 | `src/content/ui/popup.ts` (+ test) | modify | Structure, states, banner, card, box modes, drag/resize handles, a11y, motion. |
 | `src/content/ui/popupStyle.ts` | create | The popup's CSS, using only `var(--gl-*)`. |
@@ -915,6 +929,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - `pickTheme: first opaque dark → dark`
   - `alpha-0 layers skipped`
   - `a 5 % white overlay on rgb(25,25,25) is dark (claude.ai, P5)`
+  - `a 5 % near-black overlay (hsl(none 0% 4.31373% / 0.05)) on rgb(255,255,255) is light (claude.ai light, P5)`
   - `P5's colours: ChatGPT bubble rgb(23,62,118) dark, rgb(232,243,254) light; Gemini app span rgb(23,23,23) dark, rgb(242,240,240) light`
   - `a 90 % white layer over black is light (compositing, not skipping)`
   - `all transparent → light, or the setting`
@@ -1222,4 +1237,4 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - **New work (2026-12-13):** 1 theme → section 9, Task 2, P5, V12-T*; 2 drag → section 10, Task 9, V12-D*; 3 follow-up box → section 11, Task 6, V12-U*; 4 restyle → section 12, Tasks 4–5, V12-V*; 5 mark → section 13, Task 3, V12-L1.
 - **Spec picks with no new-work item, built anyway (each "My pick" is a requirement):** resize, keyboard move and snap back (Task 9); ⓘ context details, ↓ New pill, scrollbar/fade (Tasks 4–5); motion, focus, dialog role and live region (Task 5); the theme setting (Task 2). The spec's "later" options (Stop button, text size control) are not built.
 - **Rules:** fixtures for chips (P2, Task 12); the signal rule (Global Constraints); golden test in every task; three sites × light/dark, plus narrow and sheet lines.
-- **Phase 0 (2026-12-13):** D5 final (section 2), the theme rule corrected (section 9), a new bug (section 14, Task 0b), a new decision (D13). D13 answered (A). P6 (one of two files) and P3 (c) in, 2026-12-13: section 14 gained source chips, section 4 gained re-anchoring for the Gemini app's re-render. P1 narrow and `claude-tool-use.html` in later that day. Still open: P4, P5 claude.ai light.
+- **Phase 0 (2026-12-13):** D5 final (section 2), the theme rule corrected (section 9), a new bug (section 14, Task 0b), a new decision (D13). D13 answered (A). P6 (one of two files) and P3 (c) in, 2026-12-13: section 14 gained source chips, section 4 gained re-anchoring for the Gemini app's re-render. P1 narrow and `claude-tool-use.html` in later that day. P4 and P5 claude.ai light in too: Phase 0 complete.
