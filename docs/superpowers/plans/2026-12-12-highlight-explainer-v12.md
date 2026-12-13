@@ -219,7 +219,7 @@ The click records `getConversationId()`. While the popup is open, the session ch
 
 ### Design
 
-- **One pure classifier** (`src/llm/geminiErrors.ts`). It reads the status, Google's `error.status` and `error.details[].reason`, and the thrown error. Kinds: `no-key`, `bad-key`, `quota`, `bad-model`, `bad-request`, `server`, `blocked`, `offline`, `timeout`, `connection-lost`, `no-text`, `unknown`. A non-JSON body is `unknown` and is never shown.
+- **One pure classifier** (`src/llm/geminiErrors.ts`). It reads the status, Google's `error.status` and `error.details[].reason`, and the thrown error. Kinds: `no-key`, `bad-key`, `quota`, `bad-model`, `bad-request`, `server`, `blocked`, `offline`, `timeout`, `connection-lost`, `extension-updated`, `no-text`, `unknown`. A non-JSON body is `unknown` and is never shown.
 - **The key rows (from P4), by status and reason:**
 
   | Response | Kind |
@@ -253,6 +253,7 @@ The click records `getConversationId()`. While the popup is open, the session ch
 | `offline` | Couldn't reach the Gemini API. Check your internet connection. | Try again |
 | `timeout` | The Gemini API took too long to answer. | Try again |
 | `connection-lost` | Lost the connection to the extension. Reload this tab and try again. | none |
+| `extension-updated` | Gloss-AI was updated. Reload this tab to keep using it. | none |
 | `unknown` | Something went wrong calling the Gemini API. Details are in the console. | Try again |
 
 Button labels follow the spec: "Open settings", "Try again", "Get a free key".
@@ -945,8 +946,12 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - Consumes: `TOKENS`, `pickTheme` (Task 2).
 - Produces: `glossMark(size: number): SVGElement`; `ExplainButtonHandle.show(rect: DOMRect, theme: ThemeName)`.
 
-- [ ] **Step 1: Failing tests:** `the mark has no tile`, `fills and strokes are currentColor or none`, `the button is 28 px tall with the mark and "Explain"`, `the button takes the dark look on a dark page`.
-- [ ] **Step 2:** Implement (solid Strong pill, Strong-text words, mark at 16 px).
+- **Added from the Task 2 live run and review (2026-12-14):**
+  - **The Explain button gets a 1 px outline in `controlBorder`.** With a forced theme opposite to the site's (a dark pill on the Gemini app's dark page under forced Light, and the reverse), the solid Strong pill nearly disappeared. The control border is ≥ 3:1 on both surfaces, so the outline keeps it visible on any background.
+  - **The "no colour outside theme.ts" scan is hardened first** (review minor T2-1): it missed `el.style.cssText = 'color: #f00; …'`, a value with an interpolation before the colour (`border: 1px solid ${w} #ccc;`), a value continuing on the next line (`box-shadow:\n  0 0 4px #ccc;`) and a declaration after an inline comment (`/* edge */ color: #ccc;`). All four become must-find cases, the existing false-positive cases (`#id` selectors and the like) stay must-not-find.
+  - **`color-mix` (T2-5):** the scan allows it; the button's hover is restyled here, so decide: either the hover is made from table tokens only, or `color-mix` of two `var(--gl-*)` stays allowed and the plan says so.
+- [ ] **Step 1: Failing tests:** `the mark has no tile`, `fills and strokes are currentColor or none`, `the button is 28 px tall with the mark and "Explain"`, `the button takes the dark look on a dark page`, `the button has a 1 px controlBorder outline in both themes`, `the scan finds a colour in a style string, after an interpolation, on a continued line and after a comment`.
+- [ ] **Step 2:** Implement (solid Strong pill, Strong-text words, mark at 16 px, 1 px controlBorder outline). Live: V12-L1, V12-T9.
 - [ ] **Step 3:** Suite, compile, build. Commit.
 
 ### Task 4: Popup structure and every state's look (new work 4)
@@ -1006,7 +1011,8 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 
 **Interfaces:**
 - Produces:
-  - `type GeminiErrorKind = 'no-key' | 'bad-key' | 'quota' | 'bad-model' | 'bad-request' | 'server' | 'blocked' | 'offline' | 'timeout' | 'connection-lost' | 'no-text' | 'unknown'`;
+  - `type GeminiErrorKind = 'no-key' | 'bad-key' | 'quota' | 'bad-model' | 'bad-request' | 'server' | 'blocked' | 'offline' | 'timeout' | 'connection-lost' | 'extension-updated' | 'no-text' | 'unknown'`;
+  - **`extension-updated` (added 2026-12-14, from the Task 2 live run):** a tab whose content script outlived an extension reload showed "Could not prepare the explanation: Extension context invalidated." Any "Extension context invalidated" error, whether thrown while preparing (storage, `chrome.runtime`) or when connecting, becomes this kind, with the sentence "Gloss-AI was updated. Reload this tab to keep using it." Test: `classifyThrown` maps an `Error('Extension context invalidated.')` to `extension-updated`, and the session shows that sentence when `prepare` or `connect` throws it.
   - `class GeminiApiError extends Error { kind: GeminiErrorKind; detail: string }`;
   - `classifyHttpError(status: number, body: string): { kind: GeminiErrorKind; quotaScope: 'day' | 'minute' | null }`;
   - `classifyThrown(error: unknown, online: boolean): GeminiErrorKind`;
@@ -1120,16 +1126,18 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-B0c: B2, a real `__glossPrompt()` report: the message numbers, question and nearby messages are right.
 
 **Theme (section 9):**
+- **Task 2 live results (2026-12-14):** V12-T1/T2 passed on ChatGPT and the Gemini app, light and dark (light site: dark Explain pill, white popup; dark site: light pill, mid-grey popup). V12-T3 passed on the Gemini app (both forced settings, applied without a tab reload). V12-T5 passed. V12-T6 not tested (no Brave installed): open. V12-T7 moved to Task 7.
 - V12-T1: with the setting on Auto, the popup and the Explain button match the site's light theme.
 - V12-T2: switch the site to dark: the next popup and button are dark.
 - V12-T3: setting Light on a dark site: the popup is light. Setting Dark on a light site: dark.
 - V12-T4: no colour anywhere: only greys (look at every state below). **Run after Task 5:** until Task 5's Strong focus ring lands, Chrome's default (often blue) focus ring shows on focused popup controls.
 - V12-T5: the dark popup is a lighter grey than the page behind it, with a visible outline and no heavy shadow.
 - V12-T6 (from the Task 2 review): in Brave with Shields on (fingerprinting blocking in its default mode, and once in strict mode), Auto still picks the site's theme. Brave perturbs canvas readback, which `parseCssColor` uses; only the look can be wrong.
-- V12-T7: an error (for example a wrong API key) is now grey body text, not red (no accent colour); until Task 4's banners it is told apart only by its wording.
-- V12-T6: the outlines of Simplify, Ask a follow-up, Get a free key and the unfocused follow-up box are clearly visible (the control border); dividers stay soft.
+- V12-T7: an error (for example a wrong API key) is grey, not red (no accent colour). **Checked with Task 7's error banners** (moved there 2026-12-14).
+- V12-T8 (renumbered from a second V12-T6): the outlines of Simplify, Ask a follow-up, Get a free key and the unfocused follow-up box are clearly visible (the control border); dividers stay soft.
 
 **The mark and the Explain button (sections 13, 2):**
+- V12-T9 (Task 3, from the Task 2 live run): the Explain button stays clearly visible in all four combinations: Auto or forced Light on a light page, Auto or forced Dark on a dark page, forced Light on a dark page, forced Dark on a light page (its 1 px control-border outline).
 - V12-L1: the mark (bubble + highlighted line) in the popup header, on the Explain button and on the first-run card, sharp at 100 % and 200 % zoom.
 - V12-B1: the button is a solid pill (dark on light pages, light on dark), 28 px tall, mark + "Explain".
 - V12-B2: one word, three lines: our button and the site's chip both fully visible. [N]
