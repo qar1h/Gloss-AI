@@ -149,6 +149,10 @@ export interface SiteAdapter {
    * selection's own text is then the highlight. Omit it and the selection's text is always used. A
    * browser's selection text of a rendered formula is its glyphs in layout order, which reads as
    * nonsense ("x= 2a −b± b 2 −4ac").
+   *
+   * It may also clean site chrome out of the highlight text: when a selection covers message words
+   * and a part the site's reader leaves out (claude.ai: a source chip or a tool row), the selection's
+   * text without that part. Null when there is nothing to replace.
    */
   getFormulaHighlight?(range: Range): string | null;
 

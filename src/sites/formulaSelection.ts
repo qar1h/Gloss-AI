@@ -60,8 +60,9 @@ function endOf(texts: Text[], container: Node, offset: number): { i: number; at:
   return i === -1 ? null : { i, at: texts[i]!.data.length };
 }
 
-/** The selected part of each text node, in document order. */
-function selectedText(range: SelectionBoundaries): { node: Text; text: string }[] {
+/** The selected part of each text node, in document order. Empty for a partial stand-in Range. */
+export function selectedText(range: SelectionBoundaries): { node: Text; text: string }[] {
+  if (!range.startContainer || !range.endContainer || !range.commonAncestorContainer) return [];
   const texts = textNodesIn(range.commonAncestorContainer);
   const start = startOf(texts, range.startContainer, range.startOffset);
   const end = endOf(texts, range.endContainer, range.endOffset);

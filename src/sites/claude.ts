@@ -27,13 +27,22 @@
 // is read once, from its TeX source, as `$…$` (`$$…$$` for display math), and display math is a
 // block of its own. Before this every formula was read three times and display math was dropped.
 //
+// Tool use (claude-tool-use.html, claude-tool-use-2.html, 2026-12-13; claudeToolUse.test.ts): an
+// answer that used a tool holds tool rows (`[data-testid="TurnStatus"]`: "Searched the web", "Used a
+// tool", a status line) between, and even before, its Proses. Every body (an outer Prose outside
+// every exclusion) is read, in order, as one message; tool rows, source chips (`[data-citations]`,
+// inside a Prose), the screen-reader heading and the action bar are named exclusions
+// (claudeExclusions.ts). A highlight in one gets a reason; text in neither is a structure-only
+// warning. Until v12 such an answer was refused and never indexed.
+//
 // The role comes first from the named component (UserMessage / AssistantMessage), which names it
 // directly, and otherwise from `data-perf-row`, which is on every row whatever its content (an
 // attachment-only question may have no text element). If the two disagree the row is not read.
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
-import { formulaSelected } from './formulaSelection';
+import { formulaSelected, selectedText } from './formulaSelection';
+import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, withoutExcluded } from './claudeExclusions';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
@@ -46,7 +55,6 @@ const FEED_SELECTOR = 'div[role="feed"][data-perf-region="transcript"]';
 const ROW_STATE_SELECTOR = 'article[data-transcript-row][data-perf-row]';
 const USER_MESSAGE = '[data-cds="UserMessage"]';
 const ASSISTANT_MESSAGE = '[data-cds="AssistantMessage"]';
-const PROSE = '[data-cds="Prose"]';
 const USER_TEXT_SELECTOR = `${USER_MESSAGE} [data-testid="user-message"]`;
 const OLD_ASSISTANT_TEXT_SELECTOR = `${PROSE} [data-perf-reply-text]`;
 const DISPLAY_MATH = '.katex-display';
@@ -79,26 +87,15 @@ function namedRole(row: HTMLElement): Role | 'conflict' | null {
   return user ? 'user' : assistant ? 'assistant' : null;
 }
 
-/** Outermost Prose elements of a 2026-12 answer. */
-function prosesOf(answer: Element): Element[] {
-  return Array.from(answer.querySelectorAll(PROSE)).filter((p) => {
-    const outer = p.parentElement?.closest(PROSE);
-    return !outer || !answer.contains(outer);
-  });
-}
-
 /**
- * Why a row can't be read, or null when it can. A 2026-12 answer with more than one Prose has
- * not been seen: reading the first would drop the rest, reading all might take in text that is
- * not the answer, so it is refused (visibly, by explainBlockedReason) until it is captured.
+ * Why a row can't be read, or null when it can. (Until v12 an answer with more than one Prose was
+ * refused here; those are tool-use answers, now read body by body: claudeExclusions.ts.)
  */
-function unreadableBecause(row: HTMLElement): 'role' | 'id' | 'prose' | null {
+function unreadableBecause(row: HTMLElement): 'role' | 'id' | null {
   if (row.dataset.index === undefined) return 'id';
   const named = namedRole(row);
   const perf = perfRole(row);
   if (named === 'conflict' || (named && perf && named !== perf) || (!named && !perf)) return 'role';
-  const answer = row.querySelector(ASSISTANT_MESSAGE);
-  if (answer && prosesOf(answer).length > 1) return 'prose';
   return null;
 }
 
@@ -108,21 +105,52 @@ function roleFromRow(row: HTMLElement): Role | null {
   return named === 'user' || named === 'assistant' ? named : perfRole(row);
 }
 
-/** The element holding a message's text, in whichever layout the row uses. */
-function contentElement(row: HTMLElement, role: Role): HTMLElement | null {
-  if (role === 'user') return row.querySelector<HTMLElement>(USER_TEXT_SELECTOR);
+/**
+ * The elements holding a message's text, in whichever layout the row uses, in document order: the
+ * question's text, an old-layout answer's reply text, or a 2026-12 answer's bodies (one, or one per
+ * stretch of text between tool rows).
+ */
+function contentElements(row: HTMLElement, role: Role): HTMLElement[] {
+  const one = (el: HTMLElement | null): HTMLElement[] => (el ? [el] : []);
+  if (role === 'user') return one(row.querySelector<HTMLElement>(USER_TEXT_SELECTOR));
   const answer = row.querySelector(ASSISTANT_MESSAGE);
-  if (answer) return (prosesOf(answer)[0] as HTMLElement | undefined) ?? null;
-  return row.querySelector<HTMLElement>(OLD_ASSISTANT_TEXT_SELECTOR);
+  if (answer) return bodiesOf(answer) as HTMLElement[];
+  return one(row.querySelector<HTMLElement>(OLD_ASSISTANT_TEXT_SELECTOR));
 }
 
 function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** The change key's text: every body flattened, excluded parts (source chips) left out, as the blocks leave them out. */
 function textOf(row: HTMLElement, role: Role): string {
-  const el = contentElement(row, role);
-  return normalizeWhitespace(el ? readableText(el) : '');
+  return normalizeWhitespace(contentElements(row, role).map((el) => readableText(withoutExcluded(el))).join(' '));
+}
+
+const unreadWarned = new Set<string>();
+
+/**
+ * Text in an answer that is in no body and no named exclusion is not read, and logged once per
+ * shape (tag and attribute names from the text up to the answer, never text). It only drives this
+ * warning: the bodies are read whatever else the answer holds (decision 11).
+ */
+function warnUnreadText(row: HTMLElement): void {
+  const answer = row.querySelector(ASSISTANT_MESSAGE);
+  if (!answer) return;
+  const bodies = bodiesOf(answer);
+  const walker = answer.ownerDocument.createTreeWalker(answer, 4 /* NodeFilter.SHOW_TEXT */);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const parent = n.parentElement;
+    if (!parent || !(n.textContent ?? '').trim() || parent.closest(NON_TEXT_SELECTOR)) continue;
+    if (bodies.some((b) => b.contains(n)) || exclusionAt(n, answer)) continue;
+    const path = pathFrom(parent, answer as HTMLElement).join(' < ');
+    if (unreadWarned.has(path)) continue;
+    unreadWarned.add(path);
+    console.warn('[gloss-ai] claude.ai: an answer holds text outside its bodies and every named exclusion; it is not read. Structure only:', {
+      row: row.dataset.index ?? '(no data-index)',
+      path,
+    });
+  }
 }
 
 /**
@@ -133,10 +161,15 @@ function textOf(row: HTMLElement, role: Role): string {
  * Falls back to the flat text only when the message has no recognised blocks at all.
  */
 function contentOf(row: HTMLElement, role: Role): string {
-  const contentEl = contentElement(row, role);
-  if (!contentEl) return '';
-  const blocks = getBlocks(contentEl);
-  return blocks.length > 0 ? blocksToText(blocks) : normalizeWhitespace(readableText(contentEl));
+  const blocks = blocksOf(row, role);
+  if (blocks.length > 0) return blocksToText(blocks);
+  return textOf(row, role);
+}
+
+/** Every body's blocks, in order, as one message. */
+function blocksOf(row: HTMLElement, role: Role): Block[] {
+  if (role === 'assistant') warnUnreadText(row);
+  return contentElements(row, role).flatMap((el) => getBlocks(el));
 }
 
 /** Attribute names and component names in a row: its structure, never its text. */
@@ -223,13 +256,14 @@ function blockType(el: Element): BlockType {
 
 function blockText(el: Element, type: BlockType): string {
   if (type === 'code') {
-    return readableText(el).replace(/^\n+/, '').replace(/\s+$/, '');
+    return readableText(withoutExcluded(el)).replace(/^\n+/, '').replace(/\s+$/, '');
   }
   if (el.matches(DISPLAY_MATH)) {
     const formula = el.querySelector(FORMULA);
     return formula ? formulaSource(formula) : '';
   }
   const clone = el.cloneNode(true) as Element;
+  clone.querySelectorAll(EXCLUDED_SELECTOR).forEach((x) => x.remove()); // source chips (claudeExclusions.ts)
   clone.querySelectorAll('pre').forEach((pre) => pre.remove());
   writeFormulas(clone);
   stripNonText(clone);
@@ -248,6 +282,8 @@ function getBlocks(messageRoot: HTMLElement): Block[] {
   const candidates = Array.from(messageRoot.querySelectorAll<HTMLElement>(BLOCK_SELECTOR));
   const kept = candidates.filter((el) => {
     if (el.closest(NON_TEXT_SELECTOR)) return false; // e.g. a <p> inside a <template> or <noscript>
+    const excluded = el.closest(EXCLUDED_SELECTOR);
+    if (excluded && messageRoot.contains(excluded)) return false; // e.g. an opened tool row inside a body (not seen)
     if (el.tagName === 'PRE') return true;
     if (el.closest('pre')) return false;
     const ancestorBlock = el.parentElement?.closest(BLOCK_SELECTOR);
@@ -284,10 +320,65 @@ function precedingRun(row: HTMLElement): { rows: HTMLElement[]; endsAtGap: boole
   return { rows: all.slice(1, 1 + run.length), endsAtGap: run.endsAtGap };
 }
 
+function elementOf(node: Node): Element | null {
+  return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+/** The excluded part of an answer (claudeExclusions.ts) that `node` is in, or null. */
+function excludedPartAt(node: Node, row: HTMLElement): ClaudeExclusion | null {
+  const answer = row.querySelector(ASSISTANT_MESSAGE);
+  return answer ? exclusionAt(node, answer) : null;
+}
+
+/** The body of an answer that `node` is in, or null (a question, an old-layout answer, a tool row, …). */
+function bodyAt(node: Node): Element | null {
+  const answer = closestRow(node)?.querySelector(ASSISTANT_MESSAGE);
+  return answer ? (bodiesOf(answer).find((body) => body.contains(node)) ?? null) : null;
+}
+
+/** What a highlight inside an excluded part gets in the popup instead of an explanation. */
+const EXCLUDED_REASONS: Record<string, string> = {
+  'tool row': "This is one of Claude's tool steps, not part of its answer, so I don't explain it.",
+  'source chip': "This is a source link, not part of Claude's answer, so I don't explain it.",
+};
+const EXCLUDED_REASON_DEFAULT =
+  "This is part of the page around Claude's answer (a label, a button or the time), not the answer itself, so there is nothing to explain.";
+
+/**
+ * The selection's text without the text of any excluded part it touches (a source chip, a tool
+ * row, the action bar), or null when it touches none (the browser's own selection text is then
+ * right). Text from different blocks is put on separate lines. Null too when nothing but excluded
+ * text was selected.
+ */
+function selectionWithoutExcluded(range: Range): string | null {
+  const pieces = selectedText(range);
+  if (pieces.length === 0) return null;
+  let touched = false;
+  let out = '';
+  let lastBlock: Element | null | undefined;
+  for (const { node, text } of pieces) {
+    const row = closestRow(node);
+    if (row && excludedPartAt(node, row)) {
+      if (text.trim()) touched = true;
+      continue;
+    }
+    const block = node.parentElement?.closest(BLOCK_SELECTOR) ?? null;
+    if (lastBlock !== undefined && block !== lastBlock) out += '\n';
+    out += text;
+    lastBlock = block;
+  }
+  if (!touched) return null;
+  const cleaned = out.replace(/[ \t]*\n\s*/g, '\n').trim();
+  return cleaned || null;
+}
+
 export const claudeAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
     const row = closestRow(node);
     if (!row) return null;
+    // Inside an excluded part (a tool row, a source chip, the action bar): not the answer, so not
+    // explainable. explainBlockedReason says why.
+    if (excludedPartAt(node, row)) return null;
     const role = roleFromRow(row);
     const id = row.dataset.index;
     if (!role || id === undefined) return null;
@@ -307,17 +398,21 @@ export const claudeAdapter: SiteAdapter = {
   },
 
   getParagraphAround(range: Range): string {
-    const block = closestRow(range.commonAncestorContainer)
-      ? (range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-          ? (range.commonAncestorContainer as Element)
-          : range.commonAncestorContainer.parentElement
-        )?.closest(BLOCK_SELECTOR)
-      : null;
+    let block = closestRow(range.commonAncestorContainer) ? elementOf(range.commonAncestorContainer)?.closest(BLOCK_SELECTOR) : null;
+    // A selection across two bodies of a tool-use answer (or from a body into a tool row): the
+    // paragraph is the block where it starts, so no tool-row text gets into it.
+    if (!block && range.startContainer && range.endContainer) {
+      const startBody = bodyAt(range.startContainer);
+      if (startBody && startBody !== bodyAt(range.endContainer)) {
+        const startBlock = elementOf(range.startContainer)?.closest(BLOCK_SELECTOR);
+        if (startBlock && startBody.contains(startBlock)) block = startBlock;
+      }
+    }
     // Same per-block text the chunker uses: a code block keeps its newlines (a flattened
     // one-line "paragraph" would not even match the selection's own line breaks). Display math
     // inside a paragraph or list item is part of that block, as getBlocks indexes it.
     const indexed = block?.matches(DISPLAY_MATH) ? (block.parentElement?.closest(BLOCK_SELECTOR) ?? block) : block;
-    return indexed ? blockText(indexed, blockType(indexed)) : normalizeWhitespace(range.toString());
+    return indexed ? blockText(indexed, blockType(indexed)) : normalizeWhitespace(selectionWithoutExcluded(range) ?? range.toString());
   },
 
   getUserQuestionFor(assistantMessageId: string): QuestionLookup {
@@ -410,21 +505,19 @@ export const claudeAdapter: SiteAdapter = {
   getMessageBlocks(el: HTMLElement): Block[] {
     const role = roleFromRow(el);
     if (!role) return [];
-    const contentEl = contentElement(el, role);
-    return contentEl ? getBlocks(contentEl) : [];
+    return blocksOf(el, role);
   },
 
   explainBlockedReason(node: Node): string | null {
     if (!claudeAdapter.getConversationId()) return 'Open a saved chat to use Explain: this page has no chat yet.';
     const row = closestRow(node);
     if (!row) return 'This text is not part of a chat message, so there is nothing to explain.';
+    const excluded = excludedPartAt(node, row);
+    if (excluded) return EXCLUDED_REASONS[excluded.name] ?? EXCLUDED_REASON_DEFAULT;
     const because = unreadableBecause(row);
     if (because === null) return null; // readable: nothing to explain away
 
-    const why =
-      because === 'prose'
-        ? "I can't read this answer: it has more than one text body, a layout I haven't seen yet."
-        : "I can't read this part of the chat: claude.ai's message layout may have changed (an unfamiliar message layout).";
+    const why = "I can't read this part of the chat: claude.ai's message layout may have changed (an unfamiliar message layout).";
     // Structure only, never text: enough to capture the layout as a fixture and teach the adapter.
     const start = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
     console.info('[gloss-ai] cannot explain the selected part of the chat:', {
@@ -438,7 +531,10 @@ export const claudeAdapter: SiteAdapter = {
 
   getFormulaHighlight(range: Range): string | null {
     const formula = formulaSelected(range, formulaRootAt);
-    return formula ? formulaSource(formula) : null;
+    if (formula) return formulaSource(formula);
+    // Not one formula: the selection's own text, unless it touches an excluded part (a source chip,
+    // a tool row), whose text is then dropped from the highlight (null when it touches none).
+    return selectionWithoutExcluded(range);
   },
 
   getUnrecognizedRowIds(): string[] {

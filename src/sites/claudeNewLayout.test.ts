@@ -128,7 +128,9 @@ describe('claude adapter, 2026-12 layout', () => {
   });
 });
 
-describe('an answer with more than one Prose (not seen yet) is refused, not read in part', () => {
+// Until v12 this layout was refused ("more than one text body"). v12 Task 0b captured it (tool-use
+// answers, claudeToolUse.test.ts): every body is read, in order, so this test now pins that.
+describe('an answer with more than one Prose is read body by body, not refused', () => {
   function withSecondProse(): Document {
     const doc = loadDom(FIXTURE, '/chat/two-prose');
     const answer = row(doc, 3).querySelector('[data-cds="AssistantMessage"]')!;
@@ -139,16 +141,17 @@ describe('an answer with more than one Prose (not seen yet) is refused, not read
     return doc;
   }
 
-  it('is not a message, is listed as unrecognised, and the click says why', () => {
+  it('is a message, both bodies are read in order, and its neighbours include it', () => {
+    const firstBodyOnly = adapter.getMessageContent(row(loadDom(FIXTURE, '/chat/two-prose'), 3));
     const doc = withSecondProse();
-    vi.spyOn(console, 'info').mockImplementation(() => {});
-    expect(adapter.getAllMessages().map((m) => m.id)).toEqual(['0', '1', '2', '4', '5', '6', '7']);
-    expect(adapter.getUnrecognizedRowIds()).toEqual([`3: ${elementShape(row(doc, 3))}`]);
+    expect(adapter.getAllMessages().map((m) => m.id)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7']);
+    expect(adapter.getUnrecognizedRowIds()).toEqual([]);
     const p = row(doc, 3).querySelector('[data-cds="Prose"] p')!;
-    expect(adapter.getMessageForNode(p.firstChild!)).toBeNull();
-    expect(adapter.explainBlockedReason?.(p.firstChild!)).toMatch(/more than one text body/);
-    // Its neighbours leave it out (incomplete, never misplaced: every id is still its own position).
-    expect(adapter.getRecentMessages('4', 2).messages.map((m) => m.id)).toEqual(['1', '2']);
+    expect(adapter.getMessageForNode(p.firstChild!)?.id).toBe('3');
+    expect(adapter.explainBlockedReason?.(p.firstChild!)).toBeNull();
+    const content = adapter.getMessageContent(row(doc, 3));
+    expect(content).toBe(`${firstBodyOnly}\n\nSECOND BODY`);
+    expect(adapter.getRecentMessages('4', 2).messages.map((m) => m.id)).toEqual(['2', '3']);
     expect(adapter.getUserQuestionFor('5').message?.id).toBe('4');
   });
 });
