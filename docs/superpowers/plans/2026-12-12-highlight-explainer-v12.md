@@ -87,6 +87,7 @@ Where the spec disagrees with itself, with the earlier plan or with CLAUDE.md, a
 
 - **v10 live check L3 (T3) was partial:** some placements still overflow; which edge, and when, was never written down.
 - **Narrow windows (2026-12-12):** at about 555–600 px the popup covered most of the answer: `width = min(460, viewport.width - 32)` is 83 % of a 555 px window, up to 600 px tall.
+- **P1 in a narrow window (2026-12-13, 635 × 618, dark): no overflow, but cramped.** The Gemini app: a middle line (selection top about 250) opened below, 460 × 333, header 44, thread 170, footer 119, so the thread showed about 5 lines; a bottom line opened above, 460 × 467, thread 303. ChatGPT: a middle line (selection top about 277) opened below, 460 × 307, thread 144, about 4 lines. At this width the popup covered the Gemini app's top bar and most of its composer. The header and footer take 163 px whatever the window size; the hidden follow-up box (section 11) is what shrinks the footer.
 - **Candidate causes, from reading the code (P1 tells them apart):**
   1. The footer clips itself when the room is near `MIN_USABLE_HEIGHT` (160 px).
   2. `window.innerWidth/innerHeight` include the scrollbar.
@@ -103,7 +104,7 @@ Where the spec disagrees with itself, with the earlier plan or with CLAUDE.md, a
 - **Fixes in every mode:**
   - the anchor rect is read at click time;
   - `clientWidth/clientHeight` are used (no scrollbar);
-  - the minimum height on a side is the measured header + footer + 80 px, so the footer is never clipped;
+  - the minimum height on a side is the measured header + footer + `MIN_THREAD_HEIGHT` (80 px, a named constant), so the footer is never clipped and the thread always gets at least that much. The footer is measured as it is at open, with the follow-up box hidden;
   - the popup is placed again on `resize` and `visualViewport` `resize`, at most once per frame.
 
 ### Tests
@@ -117,8 +118,9 @@ Where the spec disagrees with itself, with the earlier plan or with CLAUDE.md, a
   - "the footer is never clipped";
   - "client width, not inner width";
   - "a 360 × 400 window keeps the whole popup on screen";
+  - "P1's narrow cases (635 × 618; the Gemini app, selection top 250; ChatGPT, selection top 277): the popup is 70 % of 635 (444.5 px) wide and goes below, and the thread gets the room left after the measured header and footer, never less than `MIN_THREAD_HEIGHT`" (one case per site, from P1's numbers);
   - v10's cases kept.
-- Live: V12-P1 to V12-P7.
+- Live: V12-P1 to V12-P8.
 
 ---
 
@@ -483,13 +485,16 @@ claude.ai answers that contain tool-use rows ("Settling where … should go", "U
 - The tool row holds a visible title row (`div[data-cds-row][role="group"]`) and a hidden live region (`span[role="status"][aria-live]`) repeating the same text. Both are inside `TurnStatus`, so one exclusion covers both.
 - The analysis tool's row is closed (`data-closed`) and holds only its title; its code is not in the DOM. **The rule must not depend on `data-closed` or any other view state** (an opened row would otherwise add its code to the answer; the same reason as the Gemini app's code the model ran).
 - **Not in your notes, found in the capture:** the web answer's source chips ("sciencedaily.com +3", a page title "+2", "science.nasa.gov") sit **inside the Prose**, at the end of a paragraph: `span[data-not-prose][data-citations] > … > a`. Today's reader would read them into the sentence (the ChatGPT citation-pill bug of v11, now on claude.ai). **Anchor on `[data-citations]`, not on `data-not-prose`:** `claude-conversation-2026-12.html` has `div[data-not-prose]` around its code blocks, which are answer content.
-- **Still missing: `claude-tool-use.html`** (the rainbow chat; being saved again, Chrome blocked the second download). It will hold two turns: the rainbow answer with "Settling where …" and "Used a tool", and a plain follow-up answer ("Now summarise that in five bullet points.") with no tool row. Its status row is the one kind not yet seen in a file; the plain answer is a check that an ordinary answer beside a tool answer reads as before.
+- **`claude-tool-use.html` (the rainbow chat, 2026-12-13), two turns:**
+  - the rainbow answer: the "Claude responded" heading, a `TurnStatus` row "Settling where the rainbow explanation should go", a Prose, a second `TurnStatus` row "Used a tool", a second Prose, the action bar. **A tool row can come before the first Prose.** Both rows have the same shape as the web and analysis rows (title row plus hidden live region, `data-closed`, `data-state="done"`), so the one `TurnStatus` exclusion covers every kind seen so far;
+  - the plain follow-up ("Now summarise that in five bullet points."): one Prose, no tool row.
+  - No text outside the named parts in either answer.
 
 ### What is built (selectors only from the P6 capture; none are guessed)
 
 - **Read every outer Prose of the answer, in document order**, each exactly as today, and join their blocks into one message. A Prose inside a tool row is not read.
 - **Exclusions are named data entries** (selector, reason, fixture), the way `geminiAppBlocks.ts` does it:
-  - `[data-testid="TurnStatus"]`: "a tool step, not the answer" (`claude-tool-use-2.html`; `claude-tool-use.html` once captured). A status or thinking line such as "Settling where … should go" is left out for the same reason the Gemini app's thinking is: it is the model's working, not its answer.
+  - `[data-testid="TurnStatus"]`: "a tool step, not the answer" (`claude-tool-use.html`, `claude-tool-use-2.html`). A status or thinking line such as "Settling where … should go" is left out for the same reason the Gemini app's thinking is: it is the model's working, not its answer.
   - `[data-citations]` inside a Prose: "a source link, not part of the answer's words" (`claude-tool-use-2.html`).
   - `h3[data-find-omitted]`: the hidden "Claude responded" summary, a screen-reader heading. It already sits outside every Prose, so it was never read; it is named so the accounting test accounts for it.
   - `[data-testid="message-actions"]`: the action bar (outside every Prose; named for the same reason).
@@ -503,7 +508,7 @@ claude.ai answers that contain tool-use rows ("Settling where … should go", "U
 ### Tests
 
 - `claudeToolUse.test.ts` (P6 fixtures):
-  - "an answer with tool rows reads every body in order, no tool-row text";
+  - "an answer with tool rows reads every body in order, no tool-row text" (both fixtures, including the rainbow answer whose first row comes before any Prose);
   - "the accounting test covers every text node";
   - "a highlight in a tool row gets the reason";
   - "the answer is recognised (role assistant, id from data-index), so it is indexed and can be a nearby message";
@@ -520,7 +525,7 @@ claude.ai answers that contain tool-use rows ("Settling where … should go", "U
 
 ## Optional extras (still NOT in scope)
 
-Stop button while streaming (spec "c can come later"); A− / A+ text size in settings (spec "b can come later"); copy button; a keyboard shortcut or right-click menu for Explain; Chrome side-panel mode; options page in dark mode; remembering the popup's size or spot.
+Keeping the popup inside the chat column, off the site's top bar and composer (seen in P1's narrow run on the Gemini app; it would need each site's column element from a fixture, and it competes with the room a narrow window has); stop button while streaming (spec "c can come later"); A− / A+ text size in settings (spec "b can come later"); copy button; a keyboard shortcut or right-click menu for Explain; Chrome side-panel mode; options page in dark mode; remembering the popup's size or spot.
 
 ---
 
@@ -730,7 +735,13 @@ Run by the user in Chrome, window 1102 × 631–687 CSS px, zoom 1.25, all sites
 - The Gemini app, a line near the bottom (selection top 473): left 385, top 8, 460 × 459; thread 295 (scrolls), footer 119; `maxHeight` 458.8; overflow 0.
 - claude.ai: only the "more than one text body" refusal popup could open (section 14): 109 px tall, above the selection, overflow 0.
 - **What this means for T3:** the original overflow remains unexplained. The header (44) + footer (119) = 163 px is large, so candidate cause 1 (a short popup clipping its footer) stays the most likely. Section 1's fixes are kept as planned: a measured minimum height, client size, click-time anchor, re-placing on resize and zoom. The hidden follow-up box (section 11) also shrinks the footer.
-- **Still to do:** the narrow-window run.
+- **Narrow window (2026-12-13), the Gemini app, 635 × 618 CSS px, zoom 1.25, dark:**
+  - a middle line (selection top about 250): below the selection, left 24, top 277, 460 × 333; header 44, thread 170, footer 119; `maxHeight` 333.3 px; overflow 0. Cramped: the thread shows about 5 lines.
+  - a bottom line (selection top about 480): above, left 24, top 8, 460 × 467; thread 303; `maxHeight` 467.1; overflow 0.
+  - The popup covers the top bar and most of the composer at this width. Not an overflow; it supports the hidden follow-up box and the named thread minimum (section 1, V12-P8). Keeping the popup inside the chat column is an optional extra, out of scope (your decision, 2026-12-13).
+- **Narrow window, ChatGPT (2026-12-13), 635 × 618, dark:**
+  - a middle line (selection top about 277): below, left 26, top 303, 460 × 307; header 44, thread 144, footer 119; `maxHeight` 307.4 px; overflow 0. Only about 4 lines of thread visible.
+  - a bottom line (selection top about 422): above, left 26, top 87, 460 × 328; thread 164 (the content was shorter than the room); `maxHeight` 407.0; overflow 0.
 
 **P2 (chips): see section 2's table.** Fixtures saved. The Gemini app's was trimmed on 2026-12-13 to the `highlight-to-ask-menu` element; the cdk overlay container around it was dropped. All three were scanned: no email, name, avatar URL or key. The only "token-like" strings are two Angular class names. Visible text is only the chips' own labels. They stay untracked until you have looked at them once (Task 12 step 1).
 
@@ -754,18 +765,16 @@ Run by the user in Chrome, window 1102 × 631–687 CSS px, zoom 1.25, all sites
 
 **New bug: claude.ai tool-use rows.** Section 14, Task 0b, capture P6.
 
-**P6 (tool-use capture), 2026-12-13:** `claude-tool-use-2.html` (web search and analysis tool, 2 answers) is in `fixtures/`, scanned and read (section 14). **The analysis-tool answer is refused live too, so every tool kind is affected.** Found in the capture: source chips inside the Prose (a second bug, same task). `claude-tool-use.html` (the rainbow chat) is not on disk.
+**P6 (tool-use capture), 2026-12-13:** `claude-tool-use-2.html` (web search and analysis tool, 2 answers) is in `fixtures/`, scanned and read (section 14). **The analysis-tool answer is refused live too, so every tool kind is affected.** Found in the capture: source chips inside the Prose (a second bug, same task). `claude-tool-use.html` (the rainbow chat, two turns) followed the same day, scanned and read (section 14).
 
 **Still needed, and what waits on each:**
 
 | Missing | Needed before |
 |---|---|
-| `claude-tool-use.html` re-saved (the rainbow chat) | Task 0b (the other file is in) |
 | P4 | Task 7 |
-| P1, narrow window | Task 8's live check (the unit tests cover narrow) |
 | P5, claude.ai light | Task 2's live check |
 
-Tasks 1–6 need none of these.
+Task 0b and Tasks 1–6 need none of these.
 
 ---
 
@@ -857,7 +866,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 
 - [ ] **Step 1:** Scan the P6 fixtures (email, name, avatar URLs, token-shaped strings); you look once; then they are tracked. Read the tool rows' structure and write the exclusion entries from it. **No selector is written from the description alone.**
   - `claude-tool-use-2.html`: **scanned 2026-12-13, clean** (no email, name, image or avatar; the only ids are four message `data-turn-key` uuids, as in the tracked `claude-conversation-2026-12.html`; the three URLs are the public news sources it cited). Structure read: section 14, "What the P6 capture shows".
-  - `claude-tool-use.html`: **not on disk yet** (being saved again; two turns, see section 14). Scanned and read the same way before Step 2. Add a test: "the plain answer after a tool answer reads byte for byte as a single-Prose answer".
+  - `claude-tool-use.html`: **scanned 2026-12-13, clean** (no email, name, URL, image or avatar; the only ids are four message uuids). Structure read: section 14. Add a test: "the plain answer after a tool answer reads byte for byte as a single-Prose answer".
 - [ ] **Step 2: Failing tests:** section 14's list.
 - [ ] **Step 3:** Implement: `unreadableBecause` no longer returns `'prose'` for several bodies; the content, blocks, paragraph and streaming paths read `bodiesOf`; a highlight in an exclusion gets the reason; text outside both is a structure-only warning.
 - [ ] **Step 4:** Suite (golden and the existing claude.ai tests unchanged), compile, build. Live B1/B2 on claude.ai and V12-C1 to V12-C8. Commit.
@@ -1144,6 +1153,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-P5: a highlight at the right edge: nothing under the scrollbar.
 - V12-P6: a tiny window (~400 px tall): the whole popup on screen.
 - V12-P7: resize and zoom with a popup open: it stays on screen.
+- V12-P8: [N] about 635 × 618, a line in the middle of the screen: the thread shows more than P1 saw (the Gemini app 5 lines, ChatGPT 4; the follow-up box is hidden at open), and the footer is whole.
 
 **Drag (section 10):**
 - V12-D1: drag by the header: an open hand, then a closed hand; the popup moves.
@@ -1212,4 +1222,4 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - **New work (2026-12-13):** 1 theme → section 9, Task 2, P5, V12-T*; 2 drag → section 10, Task 9, V12-D*; 3 follow-up box → section 11, Task 6, V12-U*; 4 restyle → section 12, Tasks 4–5, V12-V*; 5 mark → section 13, Task 3, V12-L1.
 - **Spec picks with no new-work item, built anyway (each "My pick" is a requirement):** resize, keyboard move and snap back (Task 9); ⓘ context details, ↓ New pill, scrollbar/fade (Tasks 4–5); motion, focus, dialog role and live region (Task 5); the theme setting (Task 2). The spec's "later" options (Stop button, text size control) are not built.
 - **Rules:** fixtures for chips (P2, Task 12); the signal rule (Global Constraints); golden test in every task; three sites × light/dark, plus narrow and sheet lines.
-- **Phase 0 (2026-12-13):** D5 final (section 2), the theme rule corrected (section 9), a new bug (section 14, Task 0b), a new decision (D13). D13 answered (A). P6 (one of two files) and P3 (c) in, 2026-12-13: section 14 gained source chips, section 4 gained re-anchoring for the Gemini app's re-render. Still open: `claude-tool-use.html`, P4, P1 narrow, P5 claude.ai light.
+- **Phase 0 (2026-12-13):** D5 final (section 2), the theme rule corrected (section 9), a new bug (section 14, Task 0b), a new decision (D13). D13 answered (A). P6 (one of two files) and P3 (c) in, 2026-12-13: section 14 gained source chips, section 4 gained re-anchoring for the Gemini app's re-render. P1 narrow and `claude-tool-use.html` in later that day. Still open: P4, P5 claude.ai light.
