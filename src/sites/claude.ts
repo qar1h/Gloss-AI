@@ -349,10 +349,25 @@ const EXCLUDED_REASON_DEFAULT =
  * row, the action bar), or null when it touches none (the browser's own selection text is then
  * right). Text from different blocks is put on separate lines. Null too when nothing but excluded
  * text was selected.
+ *
+ * Written as the reader writes it (failure-mode item 8): text inside style/script/template is
+ * skipped, and a KaTeX formula, which holds its text three times (MathML, TeX annotation, glyphs),
+ * is written once. A formula whose glyphs are all selected is its TeX source (`formulaSource`:
+ * `$…$`, `$$…$$`). A partly covered one keeps only the glyphs that were selected, never its MathML
+ * or TeX: the TeX of a part of a formula can't be cut out of the whole, and the visible glyphs are
+ * what the user actually selected (the browser's own selection text, minus the hidden copies).
  */
 function selectionWithoutExcluded(range: Range): string | null {
   const pieces = selectedText(range);
   if (pieces.length === 0) return null;
+  const wholeNodes = new Set<Node>(pieces.filter((p) => p.text === p.node.data).map((p) => p.node));
+  const fullyCovered = (formula: Element): boolean => {
+    const glyphs = formula.querySelector(FORMULA_GLYPHS) ?? formula;
+    const walker = formula.ownerDocument.createTreeWalker(glyphs, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? '').trim() && !wholeNodes.has(n)) return false;
+    return true;
+  };
+  const written = new Set<Element>();
   let touched = false;
   let out = '';
   let lastBlock: Element | null | undefined;
@@ -362,9 +377,21 @@ function selectionWithoutExcluded(range: Range): string | null {
       if (text.trim()) touched = true;
       continue;
     }
+    if (node.parentElement?.closest(NON_TEXT_SELECTOR)) continue;
+    let piece = text;
+    const formula = formulaRootAt(node);
+    if (formula) {
+      if (fullyCovered(formula)) {
+        if (written.has(formula)) continue;
+        written.add(formula);
+        piece = formulaSource(formula);
+      } else if (!node.parentElement?.closest(FORMULA_GLYPHS)) {
+        continue; // a partly covered formula's MathML or TeX annotation
+      }
+    }
     const block = node.parentElement?.closest(BLOCK_SELECTOR) ?? null;
     if (lastBlock !== undefined && block !== lastBlock) out += '\n';
-    out += text;
+    out += piece;
     lastBlock = block;
   }
   if (!touched) return null;

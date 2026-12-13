@@ -316,6 +316,85 @@ describe('claude.ai: source chips', () => {
   });
 });
 
+describe('claude.ai: a cleaned highlight writes each formula once, as its TeX (fix round 1)', () => {
+  // A selection that touches an exclusion is rebuilt from its text nodes. A KaTeX formula holds its
+  // text three times (MathML, the TeX annotation, the glyphs), so that rebuild must write it once,
+  // as the reader does, and must skip style/script text: failure-mode item 8, in the highlight.
+  const MATH = read('claude-math.html');
+  const CHIP_HTML =
+    '<span data-not-prose="" data-citations=""><span data-copy-unwrap=""><a href=""><span dir="auto"><span>example-source.org</span><span>+1</span></span></a></span></span>';
+  const INLINE_TEX = '$a^2 + b^2 = c^2$';
+  const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+
+  function mathParagraphWithChip(): { doc: Document; p: Element } {
+    const doc = loadDom(MATH, '/chat/math');
+    const p = row(doc, 1).querySelector(`${PROSE} p`)!;
+    p.insertAdjacentHTML('beforeend', CHIP_HTML);
+    return { doc, p };
+  }
+
+  it('(a) a formula paragraph ending in a chip: the formula once, as TeX, and no chip text', () => {
+    const { p } = mathParagraphWithChip();
+    const t = textsIn(p);
+    const highlight = adapter.getFormulaHighlight(over(t[0]!, t.at(-1)!))!;
+    expect(highlight).not.toBeNull();
+    expect(count(highlight, INLINE_TEX)).toBe(1);
+    expect(highlight).not.toContain('a2+b2');
+    expect(count(highlight, 'a^2')).toBe(1);
+    expect(highlight).not.toContain('example-source.org');
+    expect(highlight).toContain('The Pythagorean theorem,');
+    expect(highlight).toContain('to its longest side.');
+  });
+
+  it('(a2) a partly covered formula keeps only its selected glyphs: no MathML, no TeX source', () => {
+    // The chip goes BEFORE the formula, and the selection ends inside the formula's glyphs, so its
+    // MathML and TeX annotation are wholly inside the selection while its glyphs are not.
+    const doc = loadDom(MATH, '/chat/math');
+    const p = row(doc, 1).querySelector(`${PROSE} p`)!;
+    const firstText = textsIn(p)[0]!;
+    const holder = doc.createElement('span');
+    holder.innerHTML = CHIP_HTML;
+    firstText.parentNode!.insertBefore(holder.firstElementChild!, firstText.nextSibling);
+    const glyphs = textsIn(p.querySelector('.katex .katex-html')!);
+    const highlight = adapter.getFormulaHighlight(over(firstText, glyphs.at(-2)!))!;
+    expect(highlight).not.toBeNull();
+    expect(highlight).not.toContain('^'); // the TeX annotation is not read
+    expect(highlight).not.toContain('$'); // nor written as a whole formula
+    expect(highlight).not.toContain('example-source.org');
+    const selected = glyphs.slice(0, -1).map((g) => g.data).join('').replace(/\s+/g, '');
+    const flat = highlight.replace(/\s+/g, '');
+    expect(flat).toBe(`${firstText.data.replace(/\s+/g, '')}${selected}`); // the MathML is not read either
+  });
+
+  it('(b) a selection across two bodies where the first body holds a formula: the formula once, as TeX', () => {
+    const katexHtml = parseHTML(MATH).document.querySelector('[data-cds="Prose"] p .katex')!.outerHTML;
+    const doc = loadDom(TOOL);
+    const [first, second] = outerBodies(answerOf(row(doc, 1)));
+    const lastP = Array.from(first!.querySelectorAll('p')).at(-1)!;
+    lastP.insertAdjacentHTML('beforeend', ` ${katexHtml} after the formula.`);
+    const heading = second!.querySelector('h3')!;
+    const highlight = adapter.getFormulaHighlight(over(textsIn(lastP)[0]!, textsIn(heading).at(-1)!))!;
+    expect(highlight).not.toBeNull();
+    expect(count(highlight, INLINE_TEX)).toBe(1);
+    expect(count(highlight, 'a^2')).toBe(1);
+    expect(highlight).not.toContain('a2+b2');
+    expect(highlight).not.toContain('Used a tool');
+    expect(highlight).toContain('after the formula.');
+  });
+
+  it('(c) style and script text inside the selection is not in the highlight', () => {
+    const doc = loadDom(TOOL2);
+    const chip = row(doc, 1).querySelector(CHIP)!;
+    const p = chip.closest('p')!;
+    chip.insertAdjacentHTML('beforebegin', '<style>.zz-hidden { color: red }</style><script>var zzSecret = 1;</script>');
+    const highlight = adapter.getFormulaHighlight(over(textsIn(p)[0]!, textsIn(chip).at(-1)!))!;
+    expect(highlight).not.toBeNull();
+    expect(highlight).not.toContain('zz-hidden');
+    expect(highlight).not.toContain('zzSecret');
+    expect(highlight).not.toContain('sciencedaily.com');
+  });
+});
+
 describe('claude.ai: data-not-prose is not an exclusion', () => {
   it('div[data-not-prose] around a code block is still read (claude-conversation-2026-12.html)', () => {
     const doc = loadDom(CONV);
