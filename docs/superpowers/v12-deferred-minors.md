@@ -38,3 +38,16 @@
   - T1-3: index.ts discards the returned ExplainSession; close() has no production caller yet (later tasks need it).
   - T1-4: with debug on, "prompt sent to the Gemini API" now prints after the request is posted; mention in the live smoke.
 - Task 1: complete (commits 65d496f..1ae8db2, review clean).
+
+## Task 2, the theme (review of 6386342..d30abd7): approved, no Critical/Important
+- Browser check run by the implementer in real Chrome 158: all 5 inputs within ±2; `hsl(none 0% 4.31373% / 0.05)` reads 20 vs 11 per channel from premultiplied 8-bit storage (harmless).
+- Implementer deviations accepted: no focus ring yet (Task 5's); the error line uses --gl-text (no red); 1 px Border edge + box-sizing; text box/placeholder/links coloured from tokens; Explain button hover = color-mix(strong 85%, surface).
+- Live: V12-T4 moved after Task 5 (default focus ring); new V12-T6 (Brave canvas farbling on Auto) and V12-T7 (errors are grey text until Task 4).
+- Minors:
+  - T2-1 (CARRIED INTO TASK 3, because Tasks 3–5 write CSS and the scan is the only "no accent colour" guard): the colour-literal scan misses `el.style.cssText = 'color: #f00; …'`, `border: 1px solid ${w} #ccc;`, a value continuing on the next line (`box-shadow:\n 0 0 4px #ccc;`), and a declaration after an inline comment. Harden it (flag every #hex token except in selector position / quoted '#id') and add these four as must-find cases. `{ fg: '#ccc' }` is reported twice (harmless).
+  - T2-2: the background chain is read on every un-debounced selectionchange; stop at the first a === 1 layer and memoise parseCssColor by string.
+  - T2-3: the walk stops at shadow-root boundaries; a transparent html/body with `color-scheme: dark` reads light. Not seen in P5; look only. Add a comment.
+  - T2-4: storage.ts and options main.ts import ThemeSetting/resolveThemeSetting from @/content/ui/theme; they'd sit better beside Settings.
+  - T2-5: color-mix is allowed by the scan; the hover colour is outside the table. Decide in Task 3 (it restyles the button).
+  - T2-6: errors look like body text until Task 4 (V12-T7).
+- Task 2: complete (commits 6386342..d30abd7, review clean).

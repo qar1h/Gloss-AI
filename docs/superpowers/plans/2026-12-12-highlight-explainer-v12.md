@@ -1123,8 +1123,10 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-T1: with the setting on Auto, the popup and the Explain button match the site's light theme.
 - V12-T2: switch the site to dark: the next popup and button are dark.
 - V12-T3: setting Light on a dark site: the popup is light. Setting Dark on a light site: dark.
-- V12-T4: no colour anywhere: only greys (look at every state below).
+- V12-T4: no colour anywhere: only greys (look at every state below). **Run after Task 5:** until Task 5's Strong focus ring lands, Chrome's default (often blue) focus ring shows on focused popup controls.
 - V12-T5: the dark popup is a lighter grey than the page behind it, with a visible outline and no heavy shadow.
+- V12-T6 (from the Task 2 review): in Brave with Shields on (fingerprinting blocking in its default mode, and once in strict mode), Auto still picks the site's theme. Brave perturbs canvas readback, which `parseCssColor` uses; only the look can be wrong.
+- V12-T7: an error (for example a wrong API key) is now grey body text, not red (no accent colour); until Task 4's banners it is told apart only by its wording.
 - V12-T6: the outlines of Simplify, Ask a follow-up, Get a free key and the unfocused follow-up box are clearly visible (the control border); dividers stay soft.
 
 **The mark and the Explain button (sections 13, 2):**
