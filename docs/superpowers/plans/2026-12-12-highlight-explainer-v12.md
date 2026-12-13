@@ -1158,6 +1158,8 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-V4: after Simplify: the level badge ("simpler"); at the simplest level Simplify is greyed.
 - V12-V5: a thread: your question in a grey bubble on the right, the answer on the left.
 - V12-V6: a note (for example index catching up) replaces the footer line; ⓘ shows the full text.
+- V12-V6a (Task 4 fix, decided 2026-12-14): on ChatGPT, edit an earlier message (so the page-wide "this chat changed earlier on this page" note is set), then jump with the scrollbar to a part of the chat not connected to the indexed part and Explain there: the short line shows this click's warning (only nearby messages were used), not the "changed earlier" note, and the ⓘ button reads "ⓘ +1 more"; clicking "+1 more" opens the full text, which still holds both. A click with no warning shows no "+N more".
+- V12-V6b: a highlight whose question is not loaded (claude.ai, scrolled so the question row is unmounted, if reachable) shows "the question … isn't loaded" on the short line.
 - V12-V7: a long answer: the thin scrollbar on hover, the fade at the bottom.
 - V12-V8: scroll up while streaming: the "↓ New" pill appears; clicking it goes down.
 - V12-V9: open and close: a quick fade (and a small grow on open).
