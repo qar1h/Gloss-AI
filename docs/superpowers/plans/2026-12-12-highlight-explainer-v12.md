@@ -1,0 +1,1019 @@
+# v12: Popup UI Improvements — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (chosen 2026-12-13: a fresh implementer and a fresh reviewer per task) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The popup gets the final v12 design: a grey-only light/dark theme that matches the chat site, a header you can drag by, the Gloss-AI logo C mark, a quote of what you highlighted, a follow-up box that appears only when you ask, calm loading and streaming states, plain-language error banners and a first-run card. It also opens beside the answer when there is room, never runs off screen, follows the highlighted text when the page scrolls, closes on an in-app chat switch, keeps the Explain button clear of each site's own selection chip, and sends whole formulas as TeX inside mixed selections.
+
+**Architecture:** Every behaviour is a pure decision function with unit tests (theme, placement, drag bounds, follow-on-scroll, chat switch, error kind, error copy, button placement, highlight text, footer line), and a thin layer of wiring calls it. The per-click wiring moves out of `src/content/index.ts` into a tested session module first (D8). Colours live in one token module, written into the shadow roots as CSS variables, so no colour appears anywhere else in the code. The only site-specific change is reading each site's selection chip, from captured fixtures.
+
+**Tech Stack:** TypeScript (strict), WXT, vitest + linkedom, Playwright (interactive probes only). No new dependency.
+
+**Spec:**
+- `CLAUDE.md` → "v12: Popup UI improvements" (the backlog and the T3 notes).
+- **`docs/superpowers/v12-ui-spec/2026-12-13-v12-popup-ui-design.md` and `v12-ui-images/` (the final UI spec).** Every "My pick" and "Decided" line in it is a requirement. Where its table and its pictures differ, see "Conflicts with the spec".
+- The v10 plan's "Final review" deferred minors (`docs/superpowers/plans/2026-10-19-highlight-explainer-v10.md`).
+- The user's answers of 2026-12-13 (D1–D12 and the new work items 1–5).
+
+## Global Constraints
+
+- Build only v12. v1–v11 behaviour stays the same everywhere this plan does not change it on purpose.
+- No new dependency. No new permission. "Open settings" goes through the background worker. The theme setting is one new `chrome.storage.local` key (`local:theme`); no existing key, IndexedDB name or Web Lock name changes.
+- **All site selectors live in `src/sites/`, read from captured fixtures, never guessed.** The selection chips are captured first (Phase 0, P2).
+- **A site signal that might misfire may only drive a note or the look, never content.** Applied here: a chip selector only moves our button. The page-background reading only picks light or dark. A chat-switch signal only closes the popup.
+- **No accent colour anywhere** (spec, "Decided"). Every colour comes from the token table in `src/content/ui/theme.ts`; a test fails if any other file in `src/content/ui/` contains a colour literal.
+- Model output still goes through `marked` + `DOMPurify`. Every error sentence, label, quote and raw detail goes in with `textContent`. **Raw API responses never appear in the popup**, only in the console.
+- User-visible strings say "the Gemini API" (our LLM) or "the Gemini app" (the site), never bare "Gemini" (guarded by `src/naming.test.ts`).
+- Prompt assembly, retrieval and indexing are unchanged, except the highlight text of a mixed formula selection (item 6).
+- One Gemini call per press: Try again is one call, sent only on a press.
+- The untuned values (k = 8, the 6000 budget, the 180-word ceiling, the 3000 thread budget, 2 nearby messages) are not touched.
+- **Every task ends with the full suite green, including `src/sites/claude.golden.test.ts` unchanged (B1/B2 golden).** Tests run from PowerShell: `npm test` (through Git Bash vitest fails with "reading 'config'"), `npm run compile` and `npm run build` (the build ends with the noncharacter check).
+- After every extension reload, reload the chat tab before testing (stale content script).
+- Fixtures: throwaway chats only, saved by download (no editor), untracked until scanned for personal data.
+
+## Decisions (answered 2026-12-13)
+
+| # | Decision | Answer |
+|---|---|---|
+| D1 | Where the popup opens | **C**: beside the answer when the margin has room, else below the highlight (above when below has no room) |
+| D2 | Narrow windows | **A below 720 px** (70 % of the width), **B below 480 px** (sheet docked to the bottom, or to the top when the highlight is in the bottom half; no drag) |
+| D3 | When the page scrolls | **A**: the popup follows the highlight. Once the highlight is off screen, a fresh popup closes and a kept one docks to the edge. A **moved** popup stays put and never closes on scroll (spec). |
+| D4 | In-app chat switch | **A**: always close, even when kept or moved |
+| D5 | Explain button vs the site's chip | **A**: today's spot, moved only when a chip is measured there (final form after P2) |
+| D6 | Error wording | my picks (section 5), adjusted where the spec's pictures fix the text |
+| D7 | First run | **A + C**: the first-run card, and the options page in its own tab |
+| D8 | Session module | accepted |
+| D9 | v10 leftovers | accepted: M1, M2, M4, M5, M8, M9 |
+| D10 | Retry 500/503 | accepted, at most 2 retries |
+| D11 | Options page in a tab | accepted |
+| D12 | Partly covered formula | **A**: its selected text stays raw; whole formulas are replaced |
+| Exec | Execution | a fresh implementer + a fresh reviewer per task |
+
+## Conflicts with the spec (resolved 2026-12-13)
+
+Where the spec disagrees with itself, with the earlier plan or with CLAUDE.md, and which way the plan goes. **All approved on 2026-12-13, with three changes by the user: 1 (Simplify is the outlined pill), 15 (the logo files moved) and 17 (a control-border colour).**
+
+1. **Simplify's look:** the spec's table says "plain text button, outline on hover", but every picture shows an outlined pill. **Decided (user): the outlined pill from the pictures,** outlined in the control border (conflict 17).
+2. **Simplify on the error popup:** picture 08 shows Simplify in the header of a failed first explanation, but there is nothing to simplify there. Today (v9, checked live) it is hidden. **The plan keeps it hidden.**
+3. **Loading state:** picture 02 shows Simplify enabled-looking. **The plan shows it greyed with its tooltip,** as today, and as the spec says for the simplest level.
+4. **The Send arrow:** the spec says it "stays faded until you type", but picture 06 (box open, empty, after one question) shows it filled. **The plan follows the text:** faded whenever the box is empty.
+5. **Max height in narrow windows:** the earlier plan's D2 A capped the height at 45 % of the window; the spec says 60 % (never more than 560 px) everywhere. **The plan follows the spec: 60 %.** The sheet (below 480 px) has no height in the spec; **the plan keeps 40 %** of the window.
+6. **Width:** the earlier plan used 460 px; the spec says 420 px. **420 px.**
+7. **The quote line:** the spec's pick (b) is "one line under the header" (always), and your note says "visible once moved". Pictures 03–07 and 10–11 show it always; 02 (loading), 08 (error) and 09 (first run) don't. **The plan shows it from streaming on, in every state that has an answer, moved or not; not while loading, on an error or on the first-run card.** It shows the selection's own text as you saw it (cut with …), not the TeX sent for a formula.
+8. **Escape and the new follow-up box.** Today Escape in the box closes the whole popup (draft lost). The spec says an empty box closes on Escape and a box with text stays open. **The plan:**
+   - Escape in an empty box that was never sent from: closes the box, not the popup.
+   - Escape in a box with text: does nothing (the draft is kept).
+   - Escape in an empty box after you have sent a question: closes the popup, since the box now stays open for good.
+   - Escape anywhere else in the popup: closes the popup (unchanged).
+9. **Errors with no fixing action.** The spec says an error banner has "one button that fixes the problem", but `blocked` and `connection-lost` have nothing a button can fix. **The plan shows those banners with no button.** For connection-lost, the sentence says to reload the tab, rather than giving the popup a button that reloads your chat page.
+10. **Where a failed follow-up or failed Simplify shows its banner.** The spec puts error banners at the top of the body. A failed follow-up's banner at the top of a long thread would be off screen, which v9 found makes a press look ignored. **The plan:** the first explanation's error at the top of the body (as in picture 08); a failed Simplify's banner right above the answer it was about; a failed follow-up's banner at the end of the thread, scrolled to. All three use the same banner style.
+11. **Is a moved popup kept for outside clicks?** The spec says a moved popup "never closes on its own when the page scrolls", but doesn't mention clicks elsewhere on the page. **The plan treats moving as keeping** (like typing in v10): outside clicks and page Escapes don't close it. D4 still closes it on a chat switch, as you said.
+12. **Resizing (spec pick b).** The spec doesn't say whether a resized popup still follows its highlight. **The plan:** resizing alone doesn't stop following, and it doesn't make the popup kept. The size lasts until the popup closes (not remembered). Minimum 280 × 200 px; maximum the window minus 8 px margins. No resize handle on the sheet.
+13. **Theme detection** (spec pick a) reads "the page's background colour". **The plan reads the first non-transparent background** on the way from the highlighted text up to `<html>`. That's generic, with no site selector. Phase 0 P5 checks it on all three sites in both of their themes before it's trusted. The setting's Auto means "match the site"; Light and Dark force a mode.
+14. **The Explain button's position:** picture 01 shows it below the selection's middle, while D5 A keeps today's spot (below the selection's start). **The plan follows D5;** P2 may move it.
+15. **The logo files (done 2026-12-13):** option C's files now sit directly in `public/icon/` (`gloss.svg`, `gloss-light.svg`, `icon-16/32/48/128.png`), and `public/icon/Gloss-AI-logo/` (options A and B) is deleted, so neither is shipped or committed. WXT doesn't discover icons named `icon/icon-<size>.png`, so `wxt.config.ts` lists them for `icons` and `action.default_icon` (the built manifest was checked). **The mark copies the path data of `public/icon/gloss.svg` into code** (`src/content/ui/mark.ts`): the speech bubble and the highlighted line, without the rounded tile, in `currentColor`. So nothing is fetched at runtime.
+16. **Web Store listing and README** (the spec's "Name and logo" section): CLAUDE.md's hard constraint still says no Web Store publishing, and the repo has no README. **Nothing in v12 touches either;** they belong to publishing prep.
+17. **Border contrast.** Every text pair in the spec's palette passes 4.5:1 (the lowest is dark muted text on Surface 2, 5.27:1). The spec's Border grey is only 1.43:1 (light) and 1.68:1 (dark) on Surface. **Decided (user): a new `controlBorder` token** outlines everything you click or type in (the Simplify pill, the Ask a follow-up pill, the Get a free key pill, the follow-up box when not focused), and it must reach **at least 3:1 against both Surface and Surface 2** in its mode:
+    - light `#878C93`: 3.39:1 on `#FFFFFF`, 3.10:1 on `#F4F5F7` (the user's value);
+    - dark `#808387`: 3.66:1 on `#2B2C31`, 3.11:1 on `#36373D`. Chosen the same way: the lightest neutral grey, with the palette's slight cool tint, that clears 3:1 on both dark surfaces with the same small margin as light.
+
+    The soft Border stays for dividers and the popup's edge. The contrast test **fails** if `controlBorder` drops under 3:1 on either surface.
+
+---
+
+## 1. Popup positioning (the deferred T3 item; D1 C, D2 A/B)
+
+### What is wrong now
+
+- **v10 live check L3 (T3) was partial:** some placements still overflow; which edge, and when, was never written down.
+- **Narrow windows (2026-12-12):** at about 555–600 px the popup covered most of the answer: `width = min(460, viewport.width - 32)` is 83 % of a 555 px window, up to 600 px tall.
+- **Candidate causes, from reading the code (P1 tells them apart):**
+  1. The footer clips itself when the room is near `MIN_USABLE_HEIGHT` (160 px).
+  2. `window.innerWidth/innerHeight` include the scrollbar.
+  3. The popup is placed once, at open (no resize, zoom or pinch).
+  4. The anchor rect is from the last selection change, not the click.
+
+### What is built
+
+- **Size (spec):** 420 px wide; max height 60 % of the window, never more than 560 px; corners 12 px; padding 16 px.
+- **D1 C:** beside the answer (right side first, then left) when the margin next to the message element is at least 420 px + 2 × 8 px, level with the highlight. The message's rect comes from the element the adapter already returns, so no new selector is needed. Otherwise below the highlight's last line, or above it when below has less than the popup's minimum height.
+- **D2:**
+  - Below 720 px: width `max(280, 70 %)` of the window, same rules.
+  - Below 480 px: a sheet the full width minus 8 px margins, 40 % of the window's height, docked to the bottom edge, or to the top when the highlight is in the bottom half. No drag grip, no resize.
+- **Fixes in every mode:**
+  - the anchor rect is read at click time;
+  - `clientWidth/clientHeight` are used (no scrollbar);
+  - the minimum height on a side is the measured header + footer + 80 px, so the footer is never clipped;
+  - the popup is placed again on `resize` and `visualViewport` `resize`, at most once per frame.
+
+### Tests
+
+- Unit (`placement.test.ts`):
+  - "beside the answer when the margin fits 420 px";
+  - "below when it doesn't";
+  - "a 555 × 800 window gives a 389 px popup";
+  - "below 480 px it is a sheet, at the top when the highlight is in the bottom half";
+  - "max height is 60 % and never above 560";
+  - "the footer is never clipped";
+  - "client width, not inner width";
+  - "a 360 × 400 window keeps the whole popup on screen";
+  - v10's cases kept.
+- Live: V12-P1 to V12-P7.
+
+---
+
+## 2. The Explain button and each site's selection chip (D5 A)
+
+### What is wrong now
+
+The Gemini app's "Ask Gemini", ChatGPT's "Ask ChatGPT" / "Comment" and claude.ai's "Reply" / "Read aloud" appear on a selection. Our button always goes 6 px under the selection's start, so one sometimes covers the other (v11 live test). **No fixture shows any chip** (the "Read aloud" in `claude-conversation-2026-12.html` is the message action bar), so P2 measures where each chip appears and when.
+
+### What is built
+
+- `SiteAdapter.getSelectionChipRects?()`: each site's selector, from the P2 capture.
+- Pure `placeExplainButton` tries, in order: below the start, below the end, above the start, above the end. It takes the first spot that overlaps no chip and stays on screen. If a selector stops matching, the button falls back to today's spot.
+- The button checks again at the delays P2 measured after mouseup.
+- The chip can only move our button.
+- **The button's new look (spec):** a solid pill in the Strong colour with the Gloss mark and "Explain", 28 px tall, following the site's theme (Task 3).
+
+### Tests
+
+- Unit (`buttonPlacement.test.ts`): "no chip → today's spot"; "a chip there → the next free spot"; "all blocked → today's spot"; "stays on screen at each edge".
+- Per adapter, against the P2 fixture: "finds the chip" and "every existing fixture finds none".
+- Live: V12-B1 to V12-B4.
+
+---
+
+## 3. Close the popup on an in-app chat switch (D4 A)
+
+The click records `getConversationId()`. While the popup is open, the session checks it every 500 ms, the poll the indexer already uses. **A switch is: the id is now a different, non-null value.** Null is never a switch: the Gemini app has no chat for a moment mid-switch, and a new chat page has no id. A brand-new ChatGPT chat keeps its `local-<uuid>~<load>` id until a reload.
+
+**D4 A: on a switch the popup closes, whatever its state (fresh, kept, moved, mid-answer), and its call is cancelled.**
+
+- Unit (`chatSwitch.test.ts`): "a different id is a switch", "null in between is not", "the same id after null is not", "a `local-` id that stays is not".
+- Session: "a switch closes a kept and a moved popup and cancels the call".
+- Live: V12-S1 to V12-S3.
+
+---
+
+## 4. Scrolling (D3 A, with the spec's "moved stays put")
+
+**P3 establishes first:** which element scrolls on each site, whether the kept `Range` survives (re-render, claude.ai unmounting rows), and how each site scrolls by itself. A `scroll` listener on `document` in the capture phase hears every element's scroll.
+
+**Behaviour, by popup state:**
+
+| State | Highlight on screen | Highlight off screen |
+|---|---|---|
+| fresh (nothing typed, not moved) | follows, keeps its side, no lag (spec) | closes |
+| kept (typed or asked, not moved) | follows | docks to the edge it went off, follows again when it returns |
+| moved (dragged or moved by keyboard) | stays put | stays put |
+| sheet (< 480 px) | stays docked | stays docked |
+
+- Double-clicking the header puts a moved popup back next to its highlight, and it follows again (spec).
+- Scrolls smaller than 2 px are ignored.
+- A collapsed or disconnected range counts as off screen, never as a jump to (0, 0).
+- Updates run at most once per frame.
+
+- Unit (`follow.test.ts`, `followAnchor(anchor, viewport, state) → FollowAction`): one test per table cell; "a collapsed or zero rect counts as off screen"; "a kept or moved popup is never closed by a scroll".
+- Playwright (Task 10 step 1): scrolling inside the popup's thread does not reach `document`.
+- Live: V12-F1 to V12-F7.
+
+---
+
+## 5. Friendly error messages (D6, D10, D11)
+
+### What is wrong now
+
+- `gemini.ts` throws `Gemini API request failed (<status>): <the whole body>`, and the popup shows it as is (a wrong key gives Google's raw JSON; P4 checks whether a bad key is 400 `API_KEY_INVALID` or 401).
+- Only 429 is retried.
+- `explain-error` carries only a string.
+- Nothing can open the options page.
+- A failed first explanation leaves nothing to do.
+
+### Design
+
+- **One pure classifier** (`src/llm/geminiErrors.ts`). It reads the status, Google's `error.status` and `error.details[].reason`, and the thrown error. Kinds: `no-key`, `bad-key`, `quota`, `bad-model`, `bad-request`, `server`, `blocked`, `offline`, `timeout`, `connection-lost`, `no-text`, `unknown`. A non-JSON body is `unknown` and is never shown.
+- **The kind travels, the details go to the console.** `explain-error` gains `kind` and `detail`. The background logs the detail, and the tab console logs it again with the `[gloss-ai]` prefix.
+- **The banner (spec, picture 08):** Surface 2 grey, a warning icon, the sentence in bold, and at most one button in the Strong filled style. No colour. No Ask a follow-up button (spec).
+- **Try again** appears only after the first explanation fails. A new thread event `retry` (`unavailable → first`) makes one call. A failed follow-up puts its question back in the box; a failed Simplify is retried by pressing Simplify.
+- **D10:** 500 and 503 are retried like 429, at most 2 times, then the error is `server`.
+- **D11:** `<meta name="manifest.open_in_tab" content="true" />` in the options page.
+
+### D6: the wording (my picks; the bad-key row is fixed by picture 08)
+
+| Kind | Sentence | Button |
+|---|---|---|
+| `no-key` | the first-run card (section 8) | Open settings + Get a free key |
+| `bad-key` | The Gemini API rejected the key. Paste a fresh key from Google AI Studio in settings. | Open settings |
+| `quota` | Too many requests to the Gemini API. Try again in a minute; if it keeps happening, today's free quota may be used up. (When the body names the limit: "…the Gemini API's per-minute limit…" / "…today's free quota is used up.") | Try again |
+| `bad-model` | The Gemini API doesn't know the model set in settings. Pick a current one. | Open settings |
+| `bad-request` | The Gemini API couldn't handle this request. Details are in the console. | Try again |
+| `server` | The Gemini API is having trouble right now. Try again in a moment. | Try again |
+| `blocked` | The Gemini API declined to explain this passage (its safety filter). | none |
+| `offline` | Couldn't reach the Gemini API. Check your internet connection. | Try again |
+| `timeout` | The Gemini API took too long to answer. | Try again |
+| `connection-lost` | Lost the connection to the extension. Reload this tab and try again. | none |
+| `unknown` | Something went wrong calling the Gemini API. Details are in the console. | Try again |
+
+Button labels follow the spec: "Open settings", "Try again", "Get a free key".
+
+### Tests
+
+- `geminiErrors.test.ts`: one test per row, using the P4 bodies (scrubbed) and Google's documented 429/5xx shapes; "a non-JSON body is unknown and never shown"; the quota scope is set only when the body names it.
+- `gemini.test.ts` (`fetch` stubbed): "retries 503 twice, then server"; "a TypeError while offline is offline"; "a safety stop is blocked".
+- `errorCopy.test.ts`: every kind has its sentence and button; the naming guard covers them.
+- `explainCall.test.ts`: timeout, lost connection and no text arrive as kinds; "whitespace-only is no text" (M4).
+- `threadState.test.ts`: "retry from unavailable sends level 0 once".
+- `popup.test.ts`: "the banner's sentence and button are text, never HTML"; "the error banner has no Ask a follow-up button".
+- Live: V12-E1 to V12-E7.
+
+---
+
+## 6. Mixed formula selection (D12 A)
+
+`highlightWithFormulas(range, formulaOf, formulaSource): string | null` in `formulaSelection.ts`:
+
+- A formula is **wholly covered** when every one of its text nodes is selected in full.
+- The output is the selected text in document order, with each wholly covered formula replaced once by its source as the reader writes it (`$…$`, or `$$…$$` for display math).
+- A partly covered formula keeps its selected text raw.
+- `style`/`script`/`noscript`/`template` text is skipped, and whitespace runs are collapsed to one space.
+- With no whole formula it returns `null`, and the selection's own text is sent.
+- Each adapter's `getFormulaHighlight` tries the single-formula rule first (unchanged), then this one.
+- It uses only each site's existing, fixture-tested formula reader.
+
+Tests, against `claude-math.html`, `gemini-app-math.html`, `gemini-app-formula.html` and `chatgpt-code-math-table.html`:
+- "word + whole inline formula + word" (once per site);
+- "two whole formulas";
+- "a whole display formula → `$$…$$`";
+- "a partly covered formula stays raw, whole ones are replaced";
+- "no whole formula → null";
+- "the result is found inside `getParagraphAround`'s text".
+
+Live: V12-M1 to V12-M3.
+
+---
+
+## 7. Leftovers from the v10 review (D9)
+
+| # | Issue | Where |
+|---|---|---|
+| M1 | Escape during IME composition closes the popup | Task 14 |
+| M2 | A draft typed during a failed first explanation is lost | Task 7 (survives Try again) |
+| M4 | A whitespace-only answer counts as an answer | Task 7 |
+| M5 | `__glossLastPrompt()` can show a prompt whose send failed to connect | Task 1 |
+| M8 | Keys on the popup's buttons reach the page | Task 14 |
+| M9 | The show/hold sync in `index.ts` has no tests | Task 1 |
+
+M3 and M6 are not in v12. M7 is item 3. **V12-T9** re-checks the "N earlier follow-ups left out" note live.
+
+---
+
+## 8. First run (D7 A + C), picture 09
+
+With no key saved, the click checks the key before retrieval and shows a card centred in the body:
+- the Gloss mark;
+- **"To explain text, add a free Gemini API key."** in bold;
+- "It takes about a minute, and the free tier costs nothing." in muted text;
+- **Open settings** (filled Strong) and **Get a free key** (outlined; a link to Google AI Studio's API-key page, checked live before shipping).
+
+The header has no Simplify. There is no Ask a follow-up button and no quote. Nothing is sent. Indexing goes on as usual (it is local).
+
+- Session test: "no key → the first-run card; `prepare` is not called".
+- Live: V12-K1, V12-K2.
+
+---
+
+## 9. Theme: grey-only light and dark (new work 1; spec "Theme and colours")
+
+- **Tokens** (`src/content/ui/theme.ts`), exactly the spec's table:
+
+  | Token | Light | Dark |
+  |---|---|---|
+  | `surface` | `#FFFFFF` | `#2B2C31` |
+  | `surface2` | `#F4F5F7` | `#36373D` |
+  | `border` | `#D5D8DD` | `#4C4E55` |
+  | `controlBorder` | `#878C93` | `#808387` |
+  | `text` | `#1B1C1E` | `#ECECEE` |
+  | `muted` | `#5E6268` | `#A9ADB4` |
+  | `strong` | `#1B1C1E` (words white) | `#ECECEE` (words `#1B1C1E`) |
+  | `soft` | `#EAEBEE` | `#3C3D43` |
+
+  They are written as CSS custom properties (`--gl-surface`, …) on the shadow root's popup and button, under a `data-theme="light|dark"` attribute.
+- **Standing apart (spec c):** a 1 px Border outline in both modes, a shadow in light mode only, and the lighter surface in dark mode.
+- **Two outline colours (conflict 17):** `border` (soft) for dividers and the popup's edge; `controlBorder` for the outline of anything you click or type in (outlined pills, the unfocused follow-up box). A focused control uses the Strong focus ring.
+- **Choosing the mode (spec a + override):**
+  - The setting `theme: 'auto' | 'light' | 'dark'` is new, on the options page (default `auto`).
+  - Auto reads the first non-transparent `background-color` on the way from the highlighted text up to `<html>`, and picks dark when its relative luminance is below 0.5 (pure `pickTheme(colors, setting)`).
+  - It is read again at every open, so the popup always matches the site's current theme.
+  - The Explain button uses the same rule (spec: it "follows the site's theme like the popup").
+- **No accent colour:** a test scans `src/content/ui/*.ts` and fails on any colour literal outside `theme.ts`.
+- **Contrast test (`theme.test.ts`), using the WCAG formula, in both modes:**
+  - text, muted and strong-words pairs on their backgrounds (surface, surface2, soft) are ≥ 4.5:1;
+  - the focus ring (Strong) on Surface is ≥ 3:1;
+  - `controlBorder` ≥ 3:1 on both Surface and Surface 2 (the test fails below 3:1);
+  - the soft Border's ratio is recorded, not required (it only draws dividers and the popup's edge).
+
+Live: V12-T1 to V12-T5.
+
+---
+
+## 10. Drag, keyboard move, snap back and resize (new work 2; spec "Header and dragging")
+
+- **Grab:**
+  - the whole header, with a six-dot grip at its left as the hint;
+  - text in the header can't be selected;
+  - the cursor is an open hand, and a closed hand while dragging;
+  - a drag starts after 4 px of movement, so a click (on Simplify, ×) is never a drag.
+- **Bounds:** fully inside the window, 8 px from every edge, while dragging and after any window resize (pure `clampToViewport`).
+- **After a drag:**
+  - the popup is **moved**: it stays put, stops following, never closes on scroll;
+  - it counts as kept for outside clicks and page Escapes (conflict 11);
+  - it still closes on a chat switch (D4 A);
+  - the quote line stays visible, so you still see what it explains.
+- **Back:** double-clicking the header snaps it next to its highlight (D1 rules), and it follows again.
+- **Keyboard (spec c):**
+  - the grip is focusable ("Move" as its accessible name);
+  - arrow keys move the popup 16 px when the grip has focus;
+  - Enter or a double-click puts it back.
+- **Resize (spec b):** a bottom-right corner handle, min 280 × 200 px, max the window minus margins, not remembered (conflict 12).
+- **Sheet (below 480 px):** no grip, no drag, no resize (spec a).
+- **Next popup:** opens next to its own highlight as normal (spec a).
+
+Tests:
+- `drag.test.ts` (pure): "under 4 px is a click"; "clamped 8 px inside"; "a window resize pulls it back"; "arrow keys move 16 px"; "a sheet never drags".
+- `popup.test.ts`: "a drag marks it moved"; "double-click restores following"; "resize min/max".
+- `follow.test.ts`: the moved rows.
+- Live: V12-D1 to V12-D9.
+
+---
+
+## 11. The follow-up box, hidden until asked (new work 3; spec "Follow-up box hidden until you ask for it")
+
+| Popup state | Footer shows |
+|---|---|
+| loading, streaming | the context line only (no button, no box) |
+| answer finished, nothing asked | the context line + **Ask a follow-up** (outlined pill, speech-bubble icon, right end of the row) |
+| button clicked (or Enter/Space on it, or **/** while the popup has focus) | the rounded box (grows to 4 lines), focused, with a Strong outline and a Send arrow inside, faded until you type (conflict 4) |
+| box open, empty, never sent: Esc or a click elsewhere in the popup | the box closes; the button comes back |
+| box open with text: Esc or a click elsewhere | the box stays open, the text is kept |
+| after a question was sent | the box stays open for the rest of this popup |
+| error banner, first-run card | no button, no box |
+| Simplify pressed | unchanged; Simplify never opens the box |
+
+- The placeholder stays "Ask a follow-up question…" (spec a).
+- `threadState.composerView` gains the mode `hidden | button | box`, driven by a new popup-local flag `boxOpened` that is set on open and never cleared after a send.
+
+Tests:
+- `threadState.test.ts` / `popup.test.ts`: one test per table row;
+- "/ opens the box only when the popup has focus";
+- "the arrow is faded while the box is empty";
+- "Esc in an empty box closes the box, not the popup" (conflict 8);
+- "a draft survives Esc".
+
+Live: V12-U1 to V12-U8.
+
+---
+
+## 12. The look of every popup state (new work 4; spec pictures 02–11, "Body", "Footer", "Motion and accessibility")
+
+- **Structure:**
+  - header (grip · mark · "Explain" · level badge · Simplify · ×);
+  - the quote line (Surface 2, one line, cut with …, conflict 7);
+  - the body;
+  - the footer (context line · Ask a follow-up / box).
+- **Type and size (spec):**
+  - system font, body 15 px at 1.55, inner padding 16 px;
+  - buttons 28 px tall; × is an icon button with a tooltip;
+  - Simplify is an outlined pill in `controlBorder` (conflict 1), Ask a follow-up and Get a free key too;
+  - Send, Try again and Open settings are filled pills in Strong;
+  - the hover look is a slight background tint.
+- **States:**
+  - **Loading (02):** 3 grey placeholder lines that shimmer, still under reduce-motion. The footer says "Reading the chat…".
+  - **Streaming (03):** the text grows with a thin blinking caret at its end, which is removed on done.
+  - **Finished (04):** the caret goes, and Ask a follow-up appears.
+  - **After Simplify (05):** a small badge beside "Explain" shows the level ("simpler", "even simpler", "simplest"; a new `badge` field in `SIMPLICITY_LEVELS`, the existing level labels unchanged). At the simplest level Simplify is greyed.
+  - **Thread (06):** your questions sit in Soft-grey bubbles on the right, answers plain on the left, 12 px apart.
+  - **Info note (07):** a note replaces the context line's text (spec a: grey text, not a banner).
+  - **Error (08), first run (09):** sections 5 and 8.
+  - **Dragging (10):** section 10.
+  - **Sheet (11):** section 1.
+- **Context line (spec b):** a short line plus an ⓘ button that shows the full text today's note holds.
+  - Pure `footerLine(report, coverage, thread)` → `{ short, full }`.
+  - `short` is the first note if there is one (index catching up, order note, warming up, follow-ups left out), else "Whole chat · N messages indexed" or "N excerpts · M messages indexed".
+  - `full` is today's complete text, unchanged.
+- **Body details (spec):**
+  - key terms bold as written;
+  - code in monospace on a Surface 2 block;
+  - a thin scrollbar that shows on hover, and a fade at the bottom edge when there is more;
+  - if new text arrives while you have scrolled up, the view stays put and a "↓ New" pill appears, which scrolls down on click.
+- **Motion (spec):**
+  - opening is a fade plus a slight grow (150 ms), closing a fade (100 ms);
+  - following has no lag;
+  - with reduce-motion on there is no motion at all (shimmer still, caret steady).
+- **Accessibility (spec):**
+  - `role="dialog"`, named "Explanation";
+  - the streamed answer sits in a polite live region;
+  - a 2 px focus ring in Strong;
+  - a fresh popup leaves focus on the page; once you click into it, focus moves into the popup and returns to the page on close;
+  - every target is at least 24 × 24 px.
+
+Tests:
+- `popup.test.ts`: one test per state (classes and elements present: skeleton, caret, badge text, bubble side, banner, card); "the quote is text, never HTML"; "the ↓ New pill shows only when scrolled up".
+- `footerLine.test.ts`.
+- "reduce-motion removes the animations" (style check).
+- "role and live region present".
+- Live: V12-V1 to V12-V12, each in light and dark.
+
+---
+
+## 13. The Gloss mark (new work 5)
+
+`src/content/ui/mark.ts` exports `glossMark(size: number): SVGElement`. It is built from the path data of `public/icon/gloss.svg` **without the tile `<rect>`**:
+- the bubble outline;
+- the highlight bar at 0.32 opacity;
+- the highlighted line;
+- the second line at 0.55 opacity.
+
+It uses `fill`/`stroke="currentColor"` and is created with DOM calls, not `innerHTML`. It is used in the popup header (16 px), on the Explain button (16 px) and on the first-run card (32 px). It replaces the highlighter mark the mock-ups still draw (spec note).
+
+- Tests: "the mark has no tile rect"; "every fill and stroke is currentColor or none"; "it takes the colour of its parent".
+- Live: V12-L1 (all three places, light and dark, 100 % and 200 % zoom).
+
+---
+
+## Optional extras (still NOT in scope)
+
+Stop button while streaming (spec "c can come later"); A− / A+ text size in settings (spec "b can come later"); copy button; a keyboard shortcut or right-click menu for Explain; Chrome side-panel mode; options page in dark mode; remembering the popup's size or spot.
+
+---
+
+## Phase 0: live probes (you; text-free; about 25 minutes)
+
+Paste each helper into the DevTools console of the chat tab (the **"Gloss-AI"** context or "top" both work: the popup's shadow root is open). They print tag names, attribute names, site UI labels and numbers, never chat or selected text. Use throwaway chats for anything saved. P1–P4 are unchanged from the first draft; P5 is new, for the theme.
+
+### P1: why the popup overflows (item 1)
+
+Open a popup where it runs off screen (and, separately, in the ~560 px window), then run:
+
+```js
+// Gloss v12 popup probe: numbers only.
+(() => {
+  const popup = document.querySelector('highlight-explainer-popup')?.shadowRoot?.querySelector('.popup');
+  if (!popup) return console.warn('open a popup first');
+  const r = popup.getBoundingClientRect();
+  const cw = document.documentElement.clientWidth, ch = document.documentElement.clientHeight;
+  const h = (s) => Math.round(popup.querySelector(s)?.getBoundingClientRect().height ?? -1);
+  console.table({
+    window: { w: innerWidth, h: innerHeight, scrollbarW: innerWidth - cw, scrollbarH: innerHeight - ch, zoom: devicePixelRatio, pinch: visualViewport?.scale },
+    popup: { left: Math.round(r.left), top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+    overflow: { left: Math.max(0, -r.left), top: Math.max(0, -r.top), right: Math.max(0, Math.round(r.right - cw)), bottom: Math.max(0, Math.round(r.bottom - ch)) },
+    parts: { header: h('.popup-header'), thread: h('.popup-thread'), footer: h('.popup-footer'), clipped: popup.scrollHeight - popup.clientHeight, maxHeight: popup.style.maxHeight },
+  });
+})();
+```
+
+Also note in words: where the highlight was, which edge overflowed, whether the window was resized or zoomed after opening, whether a thread had grown.
+
+### P2: each site's selection chip (item 2)
+
+```js
+// Gloss v12 chip probe. Run it, go back to the page, select text in an answer within the delay, wait for
+// the site's chip, keep still. Prints what appeared near the selection after mouseup, and where.
+window.__glossChipProbe = (delaySec = 6) => {
+  const changed = new Map();
+  let up = performance.now();
+  const onUp = () => { up = performance.now(); changed.clear(); };
+  document.addEventListener('mouseup', onUp, true);
+  const mo = new MutationObserver((recs) => {
+    const t = Math.round(performance.now() - up);
+    for (const r of recs) {
+      if (r.type === 'attributes') changed.set(r.target, t);
+      for (const n of r.addedNodes) if (n instanceof Element) changed.set(n, t);
+    }
+  });
+  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'data-state', 'aria-hidden'] });
+  console.log(`select text now; reading in ${delaySec} s`);
+  setTimeout(() => {
+    mo.disconnect();
+    document.removeEventListener('mouseup', onUp, true);
+    const sel = getSelection();
+    if (!sel || sel.isCollapsed) return console.warn('no selection when the probe read the page');
+    const range = sel.getRangeAt(0);
+    const s = range.getBoundingClientRect();
+    const lines = [...range.getClientRects()];
+    const end = lines[lines.length - 1] ?? s;
+    const appearedAt = (el) => { for (let e = el; e; e = e.parentElement) if (changed.has(e)) return { root: e, t: changed.get(e) }; return null; };
+    const found = new Map();
+    for (let y = s.top - 160; y <= s.bottom + 160; y += 6)
+      for (let x = s.left - 160; x <= s.right + 160; x += 6)
+        for (const el of document.elementsFromPoint(x, y)) {
+          if (el.closest('highlight-explainer-button, highlight-explainer-popup') || range.intersectsNode(el)) continue;
+          const a = appearedAt(el);
+          if (a && !found.has(a.root)) found.set(a.root, a.t);
+        }
+    window.__glossChips = [...found.keys()];
+    console.table(window.__glossChips.map((el, i) => {
+      const r = el.getBoundingClientRect();
+      const label = (e) => ['aria-label', 'data-testid', 'title'].map((k) => e.getAttribute(k)).filter(Boolean).join(' | ');
+      return {
+        i, el: `${el.tagName.toLowerCase()}[${el.getAttributeNames().join(',')}]`,
+        labels: [el, ...el.querySelectorAll('[aria-label],[data-testid],[title]')].map(label).filter(Boolean).join(' / '),
+        position: getComputedStyle(el).position, appearedMsAfterMouseup: found.get(el),
+        fromSelLeft: Math.round(r.left - s.left), fromSelTop: Math.round(r.top - s.top), fromSelBottom: Math.round(r.top - s.bottom),
+        fromEndRight: Math.round(r.left - end.right), w: Math.round(r.width), h: Math.round(r.height),
+        selLines: lines.length,
+      };
+    }));
+  }, delaySec * 1000);
+};
+// Save candidate i (from the table) as a fixture, byte for byte, without <script>/<style>.
+window.__glossChipSave = (i, name) => {
+  const el = window.__glossChips?.[i];
+  if (!el) return console.warn('run __glossChipProbe first');
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll('script, style').forEach((n) => n.remove());
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([`<!-- gloss chip fixture, ${new Date().toISOString()} -->\n${clone.outerHTML}`], { type: 'text/html' }));
+  a.download = `${name}.html`;
+  a.click();
+};
+```
+
+Per site, in a throwaway chat:
+- a one-word, a one-line and a three-line selection;
+- one near the top of the window and one near the bottom;
+- in a normal and a ~560 px window;
+- **in the site's light and dark theme.**
+
+Paste me the tables. Save one chip per site: `__glossChipSave(i, 'claude-chip')`, `'chatgpt-chip'`, `'gemini-app-chip'`, into `fixtures/`, untracked. Also say whether the chip sits inside the conversation area or at the end of `<body>`.
+
+### P3: scrolling and the kept range (item 4)
+
+```js
+// Gloss v12 scroll probe: which elements scroll, and does a kept range survive.
+window.__glossScrollProbe = (sec = 8) => {
+  const hits = new Map();
+  const on = (e) => { const t = e.target; const k = t === document ? 'document' : `${t.tagName.toLowerCase()}[${t.getAttributeNames().join(',')}]`; hits.set(k, (hits.get(k) ?? 0) + 1); };
+  document.addEventListener('scroll', on, { capture: true, passive: true });
+  console.log(`scroll the chat now (${sec} s)`);
+  setTimeout(() => { document.removeEventListener('scroll', on, true); console.table([...hits].map(([el, n]) => ({ el, n }))); }, sec * 1000);
+};
+window.__glossKeepRange = () => { const s = getSelection(); window.__glossKept = s && !s.isCollapsed ? s.getRangeAt(0).cloneRange() : null; console.log(window.__glossKept ? 'kept' : 'select text first'); };
+window.__glossCheckRange = () => {
+  const r = window.__glossKept; if (!r) return console.warn('nothing kept');
+  const b = r.getBoundingClientRect();
+  console.log({ startConnected: r.startContainer.isConnected, endConnected: r.endContainer.isConnected, collapsed: r.collapsed, rect: [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)] });
+};
+```
+
+Per site:
+- `__glossScrollProbe()` while scrolling the chat;
+- `__glossKeepRange()` on a selection, then `__glossCheckRange()` after:
+  - (a) a small scroll;
+  - (b) scrolling far away and back (claude.ai: a long chat);
+  - (c) sending a message so an answer streams below;
+  - (d) on claude.ai, noting whether the page scrolls by itself while streaming.
+
+### P4: what the Gemini API returns for a bad key and a bad model (item 5)
+
+In the **service worker** console (chrome://extensions → Gloss-AI → "service worker"). The first call uses a **fake** key; the third reads your saved key and never prints it.
+
+```js
+const url = (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:streamGenerateContent?alt=sse`;
+const body = JSON.stringify({ contents: [{ parts: [{ text: 'hi' }] }] });
+const { apiKey } = await chrome.storage.local.get('apiKey');
+for (const [label, key, model] of [['fake key', 'AIzaFAKE0000000000000000000000000000000', 'gemini-3.5-flash-lite'], ['empty key', '', 'gemini-3.5-flash-lite'], ['bad model', apiKey, 'gemini-0-not-a-model']]) {
+  const r = await fetch(url(model), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body });
+  console.log(label, r.status, await r.text());
+}
+```
+
+Before pasting, blank any project number or anything account-shaped; the bodies become test data.
+
+### P5 (new): the page background each site shows (item 9, theme detection)
+
+Select text in an answer, then run this. It prints colours and tag/attribute names only.
+
+```js
+// Gloss v12 theme probe: the backgrounds from the selection up to <html>, and what Auto would pick.
+(() => {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed) return console.warn('select text in an answer first');
+  const rows = [];
+  for (let el = sel.anchorNode.parentElement; el; el = el.parentElement) {
+    const bg = getComputedStyle(el).backgroundColor;
+    rows.push({ el: `${el.tagName.toLowerCase()}[${el.getAttributeNames().join(',')}]`, bg });
+  }
+  const first = rows.find((r) => !/rgba\(.*,\s*0\)$|transparent/.test(r.bg));
+  console.table(rows);
+  console.log('first opaque background:', first?.bg ?? 'none (falls back to the setting / light)');
+})();
+```
+
+Run it on each site **in its light theme and in its dark theme** (each site's own theme switch), in an answer and in one of your own messages. Tell me if "first opaque background" ever looks wrong for the theme you are in.
+
+**Stop after Phase 0.** I write the results into this plan, finalise D5 from P2 and the theme rule from P5, and commit the plan (with your approval) before Task 1.
+
+---
+
+## Review Focus
+
+The five failure modes most likely to bite, which the items imply but obvious tests miss:
+
+1. **A scroll the user didn't cause** (a site's auto-scroll while streaming, its jump after sending) closes or throws the popup around. Expected: a fresh popup follows; kept and moved popups never close on a scroll. Pinned by `follow.test.ts` "a kept or moved popup is never closed by a scroll" (Task 10), and live V12-F4.
+2. **A drag that starts on a header button.** Pressing Simplify or × and moving the mouse slightly would drag the popup or swallow the click. Expected: under 4 px is a click, and a press on a button never starts a drag. Pinned by `drag.test.ts` "under 4 px is a click" and `popup.test.ts` "a press on Simplify or × never starts a drag" (Task 9).
+3. **The theme read from the wrong layer.** A transparent page, or a site whose background sits on a fixed layer outside the selection's ancestors, makes Auto pick light on a dark page. Expected: when nothing opaque is found, the popup uses the setting, else light; a wrong guess only changes the look. Pinned by `theme.test.ts` "all transparent → the fallback" (Task 2), P5, and live V12-T2.
+4. **An Escape or a click-away that loses a draft** under the new box rules. Expected: text in the box is never discarded by Escape or by a click elsewhere in the popup. Pinned by `popup.test.ts` "a draft survives Esc and a click elsewhere" (Task 6).
+5. **A very small window** (360 × 400), or one resized while a moved popup sits near its edge. Expected: the whole popup stays on screen, footer included. Pinned by `placement.test.ts` "a 360 × 400 window keeps the whole popup on screen" (Task 8) and `drag.test.ts` "a window resize pulls it back" (Task 9).
+
+---
+
+## File Structure
+
+| File | Change | Responsibility |
+|---|---|---|
+| `src/content/explainSession.ts` (+ test) | create | One click's popup session: prepare, send, Simplify, follow-ups, retry, first run, switch, follow, drag state. Popup, port, settings, prepare and clock injected. |
+| `src/content/index.ts` | modify | Reads the selection and the page, starts a session. |
+| `src/content/ui/theme.ts` (+ test) | create | Tokens, `pickTheme`, `themeCss`, the contrast formula. Pure. |
+| `src/content/ui/mark.ts` (+ test) | create | `glossMark(size)`. |
+| `src/content/ui/popup.ts` (+ test) | modify | Structure, states, banner, card, box modes, drag/resize handles, a11y, motion. |
+| `src/content/ui/popupStyle.ts` | create | The popup's CSS, using only `var(--gl-*)`. |
+| `src/content/ui/footerLine.ts` (+ test) | create | `footerLine` → `{ short, full }`. Pure. |
+| `src/content/ui/drag.ts` (+ test) | create | Drag threshold, `clampToViewport`, keyboard move, resize limits. Pure. |
+| `src/content/ui/placement.ts` (+ test) | modify | D1 C, D2 A/B, spec sizes, measured chrome, client size. |
+| `src/content/ui/follow.ts` (+ test) | create | `followAnchor`, pure. |
+| `src/content/chatSwitch.ts` (+ test) | create | `isChatSwitch`, pure. |
+| `src/content/ui/buttonPlacement.ts` (+ test) | create | `placeExplainButton`, pure. |
+| `src/content/ui/explainButton.ts` (+ test) | modify | New look, theme, mark, chips. |
+| `src/content/threadState.ts` (+ test) | modify | `retry`; composer mode `hidden / button / box`. |
+| `src/content/explainCall.ts` (+ test) | modify | Failures as kinds; whitespace-only = no text. |
+| `src/content/errorCopy.ts` (+ test) | create | Kind → sentence + button. |
+| `src/context/levels.ts` | modify | `badge` field per level (labels unchanged). |
+| `src/llm/geminiErrors.ts` (+ test), `src/llm/gemini.ts` (+ new test) | create / modify | Classifier; typed errors; 5xx retries. |
+| `src/messaging/types.ts`, `src/background/handleExplain.ts`, `src/entrypoints/background.ts` | modify | `kind` + `detail`; open the options page. |
+| `src/options/storage.ts`, `src/entrypoints/options/index.html`, `main.ts` | modify | `theme` setting (`local:theme`); `open_in_tab`. |
+| `src/sites/types.ts`, `claude.ts`, `chatgpt.ts`, `geminiApp.ts` (+ tests) | modify | `getSelectionChipRects?()`; `getFormulaHighlight` uses the mixed rule. |
+| `src/sites/formulaSelection.ts` (+ test) | modify | `highlightWithFormulas`. |
+| `fixtures/*-chip.html`, `src/llm/__fixtures__/*.json` | create | P2 captures, P4 bodies (scrubbed). |
+
+---
+
+## Tasks
+
+Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:subagent-driven-development). Each task: failing tests first, then code, then `npm test` (PowerShell, **including the unchanged golden test**), `npm run compile`, `npm run build`, then one commit; the reviewer checks the task against this plan and the spec pictures it names before the next task starts.
+
+| # | Task | Items | Depends on |
+|---|---|---|---|
+| 0 | Phase 0 probes P1–P5, plan finalised | all | — |
+| 1 | Session module | D8, M5, M9 | 0 |
+| 2 | Theme tokens, detection, setting, contrast tests | 9 | 1 |
+| 3 | Gloss mark; Explain button restyle | 13, 2 (look) | 2 |
+| 4 | Popup structure and every state's look | 12 | 2, 3 |
+| 5 | Motion, scrolling details, accessibility | 12 | 4 |
+| 6 | Follow-up box hidden until asked | 11 | 4 |
+| 7 | Error kinds, banners, first-run card, open settings | 5, 8, M2, M4 | 4, 6 |
+| 8 | Placement | 1 | 4 |
+| 9 | Drag, keyboard move, snap back, resize | 10 | 8 |
+| 10 | Follow on scroll | 4 | 8, 9 |
+| 11 | Close on chat switch | 3 | 1 |
+| 12 | Explain button vs chips | 2 | 3, P2 |
+| 13 | Mixed formula selection | 6 | — |
+| 14 | v10 leftovers M1, M8 (with the new Escape rules) | 7 | 6 |
+| 15 | Independent whole-branch review | — | 1–14 |
+| 16 | Live checklist (you) and docs | — | 15 |
+
+### Task 0: Phase 0 (you) and finalising the plan
+
+- [ ] P1–P5 run; results pasted.
+- [ ] I write "Phase 0 results" here, finalise D5 (P2) and the theme rule (P5), and confirm the conflicts list with you. **Stop for your OK, then commit the plan.**
+
+### Task 1: The session module (D8, M5, M9)
+
+**Files:** create `src/content/explainSession.ts` (+ test); modify `src/content/index.ts`.
+
+**Interfaces:**
+- Produces: `startExplainSession(deps: SessionDeps, input: { raw: RawFocal; range: Range; selectionText: string; conversationId: string | null }): ExplainSession`, where:
+  - `SessionDeps = { popup: PopupHandle; connect: () => CallPort; getSettings: () => Promise<Settings>; prepare: (conversationId: string | null, focal: FocalInput, settings: Settings) => Promise<PreparedExplain>; record: (p: PreparedExplain, label: string | null) => void; now: () => number }`;
+  - `ExplainSession = { close(): void }`.
+- Later tasks add to it.
+
+- [ ] **Step 1: Failing tests** (a fake popup records its calls; a fake port):
+  - `a level-0 failure shows the error and leaves Simplify hidden`
+  - `a failed follow-up puts its question back and removes the turn`
+  - `a failed Simplify restores the old answer`
+  - `markDone runs before the thread advances`
+  - `closing mid-prepare sends nothing`
+  - `the prompt is recorded only after the call connected` (M5)
+- [ ] **Step 2:** Move the body of `handleExplainClick` after `readRawFocal` into the session. Behaviour is unchanged, except M5.
+- [ ] **Step 3:** Full suite (golden unchanged), compile, build. Live smoke: one Explain, one Simplify, one follow-up on claude.ai. Commit.
+
+### Task 2: Theme (new work 1)
+
+**Interfaces:**
+- Produces:
+  - `type ThemeName = 'light' | 'dark'`;
+  - `type ThemeSetting = 'auto' | 'light' | 'dark'`;
+  - `TOKENS: Record<ThemeName, Record<'surface' | 'surface2' | 'border' | 'controlBorder' | 'text' | 'muted' | 'strong' | 'strongText' | 'soft', string>>` (the spec's values; `strongText` is `#FFFFFF` / `#1B1C1E`);
+  - `pickTheme(backgrounds: string[], setting: ThemeSetting): ThemeName` (backgrounds from the highlight upward);
+  - `themeCss(): string` (both modes, as `[data-theme=…]` blocks of `--gl-*`);
+  - `contrastRatio(a: string, b: string): number`;
+  - `Settings.theme: ThemeSetting` (`local:theme`, fallback `'auto'`).
+
+- [ ] **Step 1: Failing tests:**
+  - `TOKENS match the spec table`
+  - `every text pair ≥ 4.5:1 in both modes`
+  - `focus ring ≥ 3:1`
+  - `controlBorder ≥ 3:1 on Surface and Surface 2 in both modes` (fails below 3:1)
+  - `outlined pills and the unfocused box use controlBorder; dividers and the popup edge use border`
+  - `soft border ratio recorded`
+  - `pickTheme: first opaque dark → dark`
+  - `rgba(…,0) and transparent skipped`
+  - `all transparent → light, or the setting`
+  - `setting light/dark wins over the page`
+  - `no colour literal in src/content/ui outside theme.ts`
+  - `options page saves and loads theme`
+- [ ] **Step 2:** Implement; the options page gets a "Popup theme: Auto (match the site) / Light / Dark" select.
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 3: The Gloss mark and the Explain button's look (new work 5; item 2's look)
+
+**Interfaces:**
+- Consumes: `TOKENS`, `pickTheme` (Task 2).
+- Produces: `glossMark(size: number): SVGElement`; `ExplainButtonHandle.show(rect: DOMRect, theme: ThemeName)`.
+
+- [ ] **Step 1: Failing tests:** `the mark has no tile`, `fills and strokes are currentColor or none`, `the button is 28 px tall with the mark and "Explain"`, `the button takes the dark look on a dark page`.
+- [ ] **Step 2:** Implement (solid Strong pill, Strong-text words, mark at 16 px).
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 4: Popup structure and every state's look (new work 4)
+
+**Interfaces:**
+- Consumes: Tasks 2 and 3.
+- Produces:
+  - `PopupHandle.open(anchorRect: DOMRect, handlers: PopupHandlers, view: { theme: ThemeName; quote: string })`;
+  - `PopupHandle.setLevelBadge(text: string)`;
+  - `PopupHandle.setFooter(line: { short: string; full: string })` (replaces `setContextNote`);
+  - `footerLine(report: PromptReport, coverage: Coverage, thread: ThreadReport | null): { short: string; full: string }`;
+  - `SIMPLICITY_LEVELS[n].badge`.
+
+- [ ] **Step 1: Failing tests** (`popup.test.ts`, `footerLine.test.ts`):
+  - `loading shows 3 placeholder lines and "Reading the chat…"`
+  - `streaming shows the caret; done removes it`
+  - `the quote is the selection text, cut by CSS, set as text`
+  - `the quote is absent while loading, on errors and on first run`
+  - `the badge shows the level name; none at level 0`
+  - `questions are Soft bubbles on the right`
+  - `a note replaces the short line; ⓘ shows the full text`
+  - `the full text equals today's note exactly`
+  - `Simplify is an outlined pill in controlBorder; × is an icon with a tooltip`
+  - `CSS uses only var(--gl-*)`
+- [ ] **Step 2:** Implement `popupStyle.ts` and the new DOM (sizes from section 12).
+- [ ] **Step 3:** Compare each state against pictures 02–07 in both themes (Playwright screenshot of a hand-built page; nothing checked in). Suite, compile, build. Commit.
+
+### Task 5: Motion, scrolling details, accessibility (new work 4)
+
+- [ ] **Step 1: Failing tests:**
+  - `open fades and grows 150 ms; close fades 100 ms`
+  - `reduce-motion: no animation, still shimmer, steady caret`
+  - `the ↓ New pill appears only when scrolled up during streaming, and scrolls down on click`
+  - `bottom fade only when there is more`
+  - `role=dialog named Explanation; answer in a polite live region`
+  - `focus stays on the page for a fresh popup; returns to the page on close after clicking in`
+  - `every button ≥ 24 × 24`
+- [ ] **Step 2:** Implement.
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 6: Follow-up box hidden until asked (new work 3)
+
+**Interfaces:**
+- Produces: `ComposerView = { mode: 'hidden' | 'button' | 'box'; canSend: boolean }`, and `composerView(state: ThreadState, ui: { boxOpened: boolean; sentAny: boolean })`.
+
+- [ ] **Step 1: Failing tests:** one per row of section 11's table, plus:
+  - `/ opens the box only when the popup has focus`
+  - `Esc in an empty box closes the box, not the popup`
+  - `Esc in an empty box after a send closes the popup`
+  - `a draft survives Esc and a click elsewhere`
+  - `the arrow is faded while empty`
+  - `Enter on the button opens the box with focus`
+- [ ] **Step 2:** Implement in `threadState.ts` and `popup.ts`.
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 7: Errors, banners, first run, open settings (items 5, 8; D6, D7, D10, D11; M2, M4)
+
+**Interfaces:**
+- Produces:
+  - `type GeminiErrorKind = 'no-key' | 'bad-key' | 'quota' | 'bad-model' | 'bad-request' | 'server' | 'blocked' | 'offline' | 'timeout' | 'connection-lost' | 'no-text' | 'unknown'`;
+  - `class GeminiApiError extends Error { kind: GeminiErrorKind; detail: string }`;
+  - `classifyHttpError(status: number, body: string): { kind: GeminiErrorKind; quotaScope: 'day' | 'minute' | null }`;
+  - `classifyThrown(error: unknown, online: boolean): GeminiErrorKind`;
+  - `errorCopy(kind: GeminiErrorKind, quotaScope: 'day' | 'minute' | null): { sentence: string; action: 'open-settings' | 'retry' | null }`;
+  - `explain-error = { type, requestId, kind, detail }`;
+  - `OpenOptionsRequest = { type: 'gloss-open-options' }`;
+  - `ThreadEvent` gains `{ type: 'retry' }`;
+  - `PopupHandle.showErrorBanner(sentence: string, action: { label: string; run(): void } | null, where: 'top' | 'above-answer' | 'thread-end')`;
+  - `PopupHandle.showFirstRun(onOpenSettings: () => void, keyUrl: string)`.
+
+- [ ] **Step 1: Failing tests:** section 5's list, plus section 8's session test, plus `Try again after a failed first explanation keeps a draft` (M2).
+- [ ] **Step 2:** Implement in this order: classifier, provider, messaging + background (open-options listener), copy, call, thread, popup, session. Add the `open_in_tab` meta.
+- [ ] **Step 3:** Suite, compile, build; check that the built `manifest.json` has `"open_in_tab": true`. Commit.
+
+### Task 8: Placement (item 1; D1 C, D2 A/B)
+
+**Interfaces:**
+- Produces:
+  - `placePopup(anchor: { rect: Rect; lastLine: Rect; message: Rect | null }, viewport: { width: number; height: number }, chrome: { header: number; footer: number }): Placement`;
+  - `Placement = { mode: 'side' | 'below' | 'above' | 'sheet' | 'overlay'; left: number; width: number; top: number | null; bottom: number | null; maxHeight: number }`;
+  - `POPUP_WIDTH = 420`, `MAX_HEIGHT_FRACTION = 0.6`, `MAX_HEIGHT = 560`, `NARROW_WIDTH = 720`, `SHEET_WIDTH = 480`, `SHEET_HEIGHT_FRACTION = 0.4`.
+
+- [ ] **Step 1: Failing tests:** section 1's list.
+- [ ] **Step 2:** Implement, including click-time anchor, client size, and re-place on resize/zoom.
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 9: Drag, keyboard move, snap back, resize (new work 2)
+
+**Interfaces:**
+- Consumes: `placePopup` (Task 8).
+- Produces:
+  - `DRAG_THRESHOLD = 4`, `KEY_STEP = 16`, `EDGE_MARGIN = 8`, `MIN_SIZE = { width: 280, height: 200 }`;
+  - `clampToViewport(box: Rect, viewport): Rect`;
+  - `isDrag(dx: number, dy: number): boolean`;
+  - `PopupHandle.onMoved(listener: () => void)`;
+  - `PopupHandle.snapBack()`.
+
+- [ ] **Step 1: Failing tests:** section 10's list, plus `a press on Simplify or × never starts a drag` (Review Focus 2).
+- [ ] **Step 2:** Implement with pointer events and pointer capture on the header. Header text can't be selected; the cursor is a grab/grabbing hand; the corner handle resizes.
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 10: Follow on scroll (item 4; D3 A)
+
+**Interfaces:**
+- Consumes: `placePopup`, the moved flag (Task 9).
+- Produces:
+  - `followAnchor(anchor: Rect | null, viewport, state: { kept: boolean; moved: boolean; sheet: boolean; side: 'side' | 'below' | 'above' }): FollowAction`;
+  - `FollowAction = { kind: 'place'; placement: Placement } | { kind: 'close' } | { kind: 'dock'; edge: 'top' | 'bottom' } | { kind: 'stay' }`;
+  - `PopupHandle.reposition(action: FollowAction)`.
+
+- [ ] **Step 1:** Browser check (Playwright, a hand-built page): does a `document` capture `scroll` listener hear an inner element's scroll, and does it NOT hear a scroll inside the popup's shadow root? Record the result here. If the second part fails, filter on our host.
+- [ ] **Step 2: Failing tests:** section 4's table.
+- [ ] **Step 3:** Implement (capture, passive, at most once per frame, ignore under 2 px). Suite, compile, build. Commit.
+
+### Task 11: Close on chat switch (item 3; D4 A)
+
+**Interfaces:**
+- Produces: `isChatSwitch(clickId: string | null, currentId: string | null): boolean`.
+
+- [ ] **Step 1: Failing tests:** section 3's list.
+- [ ] **Step 2:** Implement the 500 ms check inside the session.
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 12: The Explain button vs chips (item 2; D5 A)
+
+**Interfaces:**
+- Produces:
+  - `SiteAdapter.getSelectionChipRects?(): DOMRect[]` (its doc says it may only move our button);
+  - `placeExplainButton(selection: { rect: Rect; lastLine: Rect }, chips: Rect[], viewport, button: { width: number; height: number }): { left: number; top: number }`.
+
+- [ ] **Step 1:** Scan the P2 fixtures for personal data; you look at them once; then they are tracked.
+- [ ] **Step 2: Failing tests:** section 2's list.
+- [ ] **Step 3:** Implement; the button checks again at P2's delays. Suite (golden unchanged), compile, build. Commit.
+
+### Task 13: Mixed formula selection (item 6; D12 A)
+
+**Interfaces:**
+- Produces: `highlightWithFormulas(range: SelectionBoundaries, formulaOf: (node: Node) => Element | null, formulaSource: (formula: Element) => string): string | null`.
+
+- [ ] **Step 1: Failing tests:** section 6's list.
+- [ ] **Step 2:** Implement; each adapter tries the single-formula rule first, then this.
+- [ ] **Step 3:** Suite (golden unchanged), compile, build. Commit.
+
+### Task 14: v10 leftovers M1, M8
+
+- [ ] **Step 1: Failing tests:**
+  - `Escape during IME composition does not close the popup or the box`
+  - `Space and Enter on Simplify, Send, × and Ask a follow-up do not reach the page`
+  - `Escape on a popup button still closes the popup`
+- [ ] **Step 2:** One `keydown`/`keyup` listener on the popup root handles Escape (with section 11's box rules) and stops propagation.
+- [ ] **Step 3:** Suite, compile, build. Commit.
+
+### Task 15: Independent review
+
+- [ ] A fresh reviewer reads the whole branch against this plan and the spec pictures. Findings are fixed test-first and recorded here.
+
+### Task 16: Live checklist (you) and docs
+
+- [ ] You run the checklist below. Results go here, and CLAUDE.md "Current status" is updated after your OK.
+
+---
+
+## Live checklist (you)
+
+**Unless a line says otherwise, run each line on claude.ai (C), ChatGPT (G) and the Gemini app (A), in the site's light theme and its dark theme, in a wide window (≥ 1200 px).** Lines marked [N] also run in a narrow window (~560 px), and lines marked [S] under 480 px. Each place to look is its own line.
+
+**Baseline (every version):**
+- V12-B0a: B1, Explain gives a correct explanation.
+- V12-B0b: `__glossSearch`, `__glossHybrid` and `__glossPrompt` print as before.
+- V12-B0c: B2, a real `__glossPrompt()` report: the message numbers, question and nearby messages are right.
+
+**Theme (section 9):**
+- V12-T1: with the setting on Auto, the popup and the Explain button match the site's light theme.
+- V12-T2: switch the site to dark: the next popup and button are dark.
+- V12-T3: setting Light on a dark site: the popup is light. Setting Dark on a light site: dark.
+- V12-T4: no colour anywhere: only greys (look at every state below).
+- V12-T5: the dark popup is a lighter grey than the page behind it, with a visible outline and no heavy shadow.
+- V12-T6: the outlines of Simplify, Ask a follow-up, Get a free key and the unfocused follow-up box are clearly visible (the control border); dividers stay soft.
+
+**The mark and the Explain button (sections 13, 2):**
+- V12-L1: the mark (bubble + highlighted line) in the popup header, on the Explain button and on the first-run card, sharp at 100 % and 200 % zoom.
+- V12-B1: the button is a solid pill (dark on light pages, light on dark), 28 px tall, mark + "Explain".
+- V12-B2: one word, three lines: our button and the site's chip both fully visible. [N]
+- V12-B3: near the top and the bottom of the window: both visible.
+- V12-B4: after the chip appears late, our button is not under it.
+
+**Every state (section 12):**
+- V12-V1: loading: 3 grey lines, "Reading the chat…", Simplify greyed, no button or box.
+- V12-V2: streaming: the caret at the end; no Ask a follow-up.
+- V12-V3: finished: the quote line, the answer, "Ask a follow-up" at the right of the footer.
+- V12-V4: after Simplify: the level badge ("simpler"); at the simplest level Simplify is greyed.
+- V12-V5: a thread: your question in a grey bubble on the right, the answer on the left.
+- V12-V6: a note (for example index catching up) replaces the footer line; ⓘ shows the full text.
+- V12-V7: a long answer: the thin scrollbar on hover, the fade at the bottom.
+- V12-V8: scroll up while streaming: the "↓ New" pill appears; clicking it goes down.
+- V12-V9: open and close: a quick fade (and a small grow on open).
+- V12-V10: Windows reduce-motion on: no animation at all, the placeholder lines still.
+- V12-V11: Tab through the popup: a visible 2 px focus ring on each control.
+- V12-V12: a fresh popup leaves the caret in the chat's own box; after clicking into the popup and closing it, focus is back on the page.
+
+**Follow-up box (section 11):**
+- V12-U1: no box while loading or streaming.
+- V12-U2: the button appears when the answer finishes.
+- V12-U3: clicking it shows the box, focused, with a dark (or light) outline; the arrow is faded.
+- V12-U4: Esc in the empty box brings the button back; the popup stays.
+- V12-U5: type something, Esc and click elsewhere in the popup: the text stays.
+- V12-U6: after sending, the box stays open.
+- V12-U7: **/** with the popup focused opens the box.
+- V12-U8: no button on an error banner or the first-run card.
+
+**Placement (section 1):**
+- V12-P1: a wide window: the popup opens beside the answer, level with the highlight.
+- V12-P2: [N] the popup is 70 % of the width, below the highlight, fully on screen.
+- V12-P3: [S] a sheet at the bottom; with the highlight in the bottom half, at the top; no grip.
+- V12-P4: a highlight near the bottom and near the top edge: fully on screen, footer visible.
+- V12-P5: a highlight at the right edge: nothing under the scrollbar.
+- V12-P6: a tiny window (~400 px tall): the whole popup on screen.
+- V12-P7: resize and zoom with a popup open: it stays on screen.
+
+**Drag (section 10):**
+- V12-D1: drag by the header: an open hand, then a closed hand; the popup moves.
+- V12-D2: it cannot leave the window (8 px margin).
+- V12-D3: a click on Simplify or × still works (no accidental drag).
+- V12-D4: once moved, scroll the page: the popup stays put and does not close.
+- V12-D5: once moved, the quote line still shows what it explains.
+- V12-D6: double-click the header: it goes back next to the highlight and follows again.
+- V12-D7: Tab to the grip, arrow keys move it 16 px; Enter puts it back.
+- V12-D8: resize from the bottom-right corner; it stops at 280 × 200 and at the window edge.
+- V12-D9: [S] no drag and no resize on the sheet.
+
+**Scrolling (section 4):**
+- V12-F1: a fresh popup follows a small scroll, keeping its side, with no lag.
+- V12-F2: a fresh popup closes when its highlight scrolls off.
+- V12-F3: a kept popup docks to the edge when its highlight scrolls off.
+- V12-F4: while a new answer streams and the site scrolls itself, nothing closes that shouldn't.
+- V12-F5: (C) a long chat, scroll far away and back: no jump to a corner.
+- V12-F6: scrolling inside the popup's thread doesn't move the popup.
+- V12-F7: scroll back after docking: it follows again.
+
+**Chat switch (section 3):**
+- V12-S1: a fresh popup, switch chats in the sidebar: it closes.
+- V12-S2: a kept popup (a follow-up asked), switch: it closes.
+- V12-S3: a moved popup, switch: it closes.
+
+**Errors (section 5); the popup and the console are separate lines:**
+- V12-E1a: a wrong key: the grey banner, the warning icon, the bold sentence, Open settings.
+- V12-E1b: the tab console shows the raw detail, with the `[gloss-ai]` prefix.
+- V12-E2: Open settings opens the options page in a tab.
+- V12-E3: a wrong model id: the bad-model sentence.
+- V12-E4: offline: the offline sentence; back online, Try again works (one call).
+- V12-E5: Simplify and a follow-up failing: the banner by the item; the question goes back in the box.
+- V12-E6: no raw JSON anywhere in the popup.
+- V12-E7: banners in dark mode: grey, no colour, readable.
+
+**Formulas (section 6), reading `__glossPrompt()`'s `<highlight>`:**
+- V12-M1: word + whole inline formula + word: `$…$` between the words.
+- V12-M2: a selection starting inside a formula: that formula raw, whole ones replaced.
+- V12-M3: a whole formula alone: still its TeX.
+
+**First run and leftovers:**
+- V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).
+- V12-K2: Get a free key opens Google AI Studio's key page.
+- V12-L2: Japanese/Chinese IME: Escape while composing closes neither the box nor the popup.
+- V12-L3: Space on Simplify does not scroll the page.
+- V12-T9: (on a long thread) the "N earlier follow-ups left out" note appears (as the footer's short line).
+
+---
+
+## Self-review notes
+
+- **Request coverage (2026-12-12):** item 1 → section 1, Task 8, P1, V12-P*; item 2 → section 2, Tasks 3 + 12, P2, V12-B*; item 3 → section 3, Task 11, V12-S*; item 4 → section 4, Task 10, P3, V12-F*; item 5 → section 5, Task 7, P4, V12-E*; item 6 → section 6, Task 13, V12-M*; item 7 → section 7, Tasks 1, 7, 14; first run → section 8, Task 7, V12-K*.
+- **New work (2026-12-13):** 1 theme → section 9, Task 2, P5, V12-T*; 2 drag → section 10, Task 9, V12-D*; 3 follow-up box → section 11, Task 6, V12-U*; 4 restyle → section 12, Tasks 4–5, V12-V*; 5 mark → section 13, Task 3, V12-L1.
+- **Spec picks with no new-work item, built anyway (each "My pick" is a requirement):** resize, keyboard move and snap back (Task 9); ⓘ context details, ↓ New pill, scrollbar/fade (Tasks 4–5); motion, focus, dialog role and live region (Task 5); the theme setting (Task 2). The spec's "later" options (Stop button, text size control) are not built.
+- **Rules:** fixtures for chips (P2, Task 12); the signal rule (Global Constraints); golden test in every task; three sites × light/dark, plus narrow and sheet lines.
+- **Open until Phase 0 and your answer:** D5's final form (P2); the theme rule (P5); the 17 conflicts above.
