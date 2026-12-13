@@ -5,6 +5,7 @@
 // show, so it follows the site's theme like the popup.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
+import { glossMark } from './mark';
 import { themeCss, type ThemeName } from './theme';
 
 const STYLE = `
@@ -12,12 +13,15 @@ const STYLE = `
     position: fixed;
     display: none;
     z-index: 2147483647;
+    box-sizing: border-box;
+    height: 28px;
+    gap: 6px;
+    padding: 0 12px;
     font-family: system-ui, sans-serif;
     font-size: 13px;
     font-weight: 600;
     line-height: 1;
-    padding: 6px 10px;
-    border: none;
+    border: 1px solid var(--gl-control-border);
     border-radius: 999px;
     background: var(--gl-strong);
     color: var(--gl-strong-text);
@@ -28,7 +32,11 @@ const STYLE = `
     background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface));
   }
   .explain-button.visible {
-    display: block;
+    display: inline-flex;
+    align-items: center;
+  }
+  .explain-button svg {
+    flex: none;
   }
 `;
 
@@ -57,7 +65,11 @@ export async function createExplainButton(
       button.type = 'button';
       button.className = 'explain-button';
       button.setAttribute('data-theme', 'light');
-      button.textContent = 'Explain';
+      // The mark is decoration: the accessible name stays "Explain".
+      const mark = glossMark(16);
+      mark.setAttribute('aria-hidden', 'true');
+      mark.setAttribute('focusable', 'false');
+      button.append(mark, 'Explain');
       // Without this, the browser collapses the page's text selection on mousedown
       // (because the button sits outside the selected range), which would wipe the
       // selection before the click handler below ever runs.

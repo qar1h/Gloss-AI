@@ -186,21 +186,53 @@ const HEX = /(?<![&\w])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![\
 // prettier-ignore
 const NAMED = ['aliceblue','antiquewhite','aqua','aquamarine','azure','beige','bisque','black','blanchedalmond','blue','blueviolet','brown','burlywood','cadetblue','chartreuse','chocolate','coral','cornflowerblue','cornsilk','crimson','cyan','darkblue','darkcyan','darkgoldenrod','darkgray','darkgreen','darkgrey','darkkhaki','darkmagenta','darkolivegreen','darkorange','darkorchid','darkred','darksalmon','darkseagreen','darkslateblue','darkslategray','darkslategrey','darkturquoise','darkviolet','deeppink','deepskyblue','dimgray','dimgrey','dodgerblue','firebrick','floralwhite','forestgreen','fuchsia','gainsboro','ghostwhite','gold','goldenrod','gray','green','greenyellow','grey','honeydew','hotpink','indianred','indigo','ivory','khaki','lavender','lavenderblush','lawngreen','lemonchiffon','lightblue','lightcoral','lightcyan','lightgoldenrodyellow','lightgray','lightgreen','lightgrey','lightpink','lightsalmon','lightseagreen','lightskyblue','lightslategray','lightslategrey','lightsteelblue','lightyellow','lime','limegreen','linen','magenta','maroon','mediumaquamarine','mediumblue','mediumorchid','mediumpurple','mediumseagreen','mediumslateblue','mediumspringgreen','mediumturquoise','mediumvioletred','midnightblue','mintcream','mistyrose','moccasin','navajowhite','navy','oldlace','olive','olivedrab','orange','orangered','orchid','palegoldenrod','palegreen','paleturquoise','palevioletred','papayawhip','peachpuff','peru','pink','plum','powderblue','purple','rebeccapurple','red','rosybrown','royalblue','saddlebrown','salmon','sandybrown','seagreen','seashell','sienna','silver','skyblue','slateblue','slategray','slategrey','snow','springgreen','steelblue','tan','teal','thistle','tomato','turquoise','violet','wheat','white','whitesmoke','yellow','yellowgreen'];
 const NAMED_WORD = new RegExp(`\\b(?:${NAMED.join('|')})\\b`, 'gi');
-// A CSS declaration (`prop: value`) starting a line or following `{` / `;`, ended by `;`, `}` or the
-// line's end, never by `{` (so `a:hover #face {` is a selector, not a value).
-const DECLARATION = /(?:^|[{;])[ \t]*(-{0,2}[a-z][a-z-]*)[ \t]*:[ \t]*([^;{}\n]*)(?=[;}\n]|$)/gim;
+// The start of a CSS declaration (`prop:`): at a line start or after `{`, `;`, a quote, a backtick or
+// the end of a comment, so a declaration inside a style string or after `/* edge */` is seen too.
+const DECLARATION_START = /(?:^|[{;'"`]|\*\/)[ \t]*-{0,2}[a-z][a-z-]*[ \t]*:/gim;
 const QUOTED = /(['"`])([^'"`\n]*)\1/g;
+
+/**
+ * The value that follows a declaration's `:`, or null when what follows is a selector.
+ * It ends at `;`, `}`, a quote or a backtick, or at the end of the line; a `${...}` interpolation is
+ * skipped over; it carries on to the next line only when nothing is written yet or the line ended in
+ * a comma (`box-shadow:\n  0 0 4px #ccc;`). A `{` ends it as a selector (`a:hover #face {`).
+ */
+function declarationValue(source: string, from: number): string | null {
+  let value = '';
+  for (let i = from; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === '$' && source[i + 1] === '{') {
+      const close = source.indexOf('}', i);
+      if (close < 0) break;
+      value += ' ';
+      i = close;
+    } else if (ch === '{') {
+      return null;
+    } else if (ch === ';' || ch === '}' || ch === "'" || ch === '"' || ch === '`') {
+      break;
+    } else if (ch === '\n') {
+      const t = value.trim();
+      if (t !== '' && !t.endsWith(',')) break;
+      value += ' ';
+    } else {
+      value += ch;
+    }
+  }
+  return value;
+}
 
 /**
  * Every colour literal in `source`: a colour function anywhere; a hex or named colour inside a CSS
  * declaration's value, or as a whole quoted string (`el.style.color = 'red'`). `transparent`,
  * `currentColor`, `inherit` and friends are not colours here. Comments in prose and `#id`
- * selectors are not flagged.
+ * selectors are not flagged. `color-mix(...)` is allowed exactly when every colour in it is a
+ * `var(--gl-*)`: a literal inside it is found like any other.
  */
 function findColourLiterals(source: string): string[] {
   const found = [...source.matchAll(FUNCTIONS)].map((m) => m[0]);
-  for (const m of source.matchAll(DECLARATION)) {
-    const value = m[2]!;
+  for (const m of source.matchAll(DECLARATION_START)) {
+    const value = declarationValue(source, m.index! + m[0].length);
+    if (value === null) continue;
     found.push(...[...value.matchAll(HEX)].map((h) => h[0]), ...[...value.matchAll(NAMED_WORD)].map((n) => n[0]));
   }
   for (const m of source.matchAll(QUOTED)) {
@@ -232,6 +264,31 @@ describe('theme — no colour outside theme.ts', () => {
     expect(findColourLiterals('const x = &#123;')).toEqual([]);
   });
 
+  it('the scan finds a colour in a style string, after an interpolation, on a continued line and after a comment', () => {
+    // review minor T2-1: each of these four slipped past the first scanner.
+    expect(findColourLiterals("el.style.cssText = 'color: #f00; background: #fff';")).toEqual(['#f00', '#fff']);
+    expect(findColourLiterals('const s = `border: 1px solid ${w} #ccc;`;')).toEqual(['#ccc']);
+    expect(findColourLiterals('const s = `border: ${a}px solid ${w.x} red;`;')).toEqual(['red']);
+    expect(findColourLiterals('box-shadow:\n  0 0 4px #ccc;')).toEqual(['#ccc']);
+    expect(findColourLiterals('x { box-shadow:\n    0 0 4px rgb(0 0 0),\n    0 0 1px white; }')).toEqual(['rgb(', 'white']);
+    expect(findColourLiterals('/* edge */ color: #ccc;')).toEqual(['#ccc']);
+    expect(findColourLiterals('x { /* edge */ border: 1px solid navy }')).toEqual(['navy']);
+  });
+
+  it('color-mix is allowed only when every colour in it is a --gl- variable', () => {
+    expect(findColourLiterals('background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface));')).toEqual([]);
+    expect(findColourLiterals('background: color-mix(in srgb, #fff 50%, var(--gl-surface));')).toEqual(['#fff']);
+    expect(findColourLiterals('background: color-mix(in srgb, var(--gl-strong) 50%, red);')).toEqual(['red']);
+    expect(findColourLiterals('background: color-mix(in srgb, rgb(0 0 0) 50%, var(--gl-surface));')).toEqual(['rgb(']);
+  });
+
+  it('the scan does not flag selectors, prose, a ternary or a multi-line selector list', () => {
+    expect(findColourLiterals('a:hover #bead,\n#face { margin: 0 }')).toEqual([]);
+    expect(findColourLiterals("el.className = open ? 'a' : 'b';\nconst note = 'Note: see below';")).toEqual([]);
+    expect(findColourLiterals('/* a white pill */ .x { margin: 0 }')).toEqual([]);
+    expect(findColourLiterals('x { margin:\n  0 6px; }\n#chat { margin: 0 }')).toEqual([]);
+  });
+
   it('no colour literal in src/content/ui outside theme.ts', () => {
     const dir = fileURLToPath(new URL('.', import.meta.url));
     const files = readdirSync(dir).filter(
@@ -239,6 +296,7 @@ describe('theme — no colour outside theme.ts', () => {
     );
     expect(files).toContain('popup.ts');
     expect(files).toContain('explainButton.ts');
+    expect(files).toContain('mark.ts');
     const offenders = files.flatMap((name) =>
       findColourLiterals(readFileSync(`${dir}/${name}`, 'utf8')).map((literal) => `${name}: ${literal}`),
     );

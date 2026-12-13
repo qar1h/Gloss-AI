@@ -354,7 +354,7 @@ The header has no Simplify. There is no Ask a follow-up button and no quote. Not
   - If nothing opaque is found, the fallback is light (or the setting).
   - It is read again at every open, so the popup always matches the site's current theme.
   - The Explain button uses the same rule (spec: it "follows the site's theme like the popup").
-- **No accent colour:** a test scans `src/content/ui/*.ts` and fails on any colour literal outside `theme.ts`.
+- **No accent colour:** a test scans `src/content/ui/*.ts` and fails on any colour literal outside `theme.ts`. `color-mix(...)` is allowed when every colour in it is a `var(--gl-*)` (the Explain button's hover); a literal inside it is flagged like any other.
 - **Contrast test (`theme.test.ts`), using the WCAG formula, in both modes:**
   - text, muted and strong-words pairs on their backgrounds (surface, surface2, soft) are ≥ 4.5:1;
   - the focus ring (Strong) on Surface is ≥ 3:1;

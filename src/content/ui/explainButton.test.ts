@@ -85,3 +85,68 @@ describe('the button follows the theme (v12, plan section 9)', () => {
     expect(el.getAttribute('data-theme')).toBe('light');
   });
 });
+
+describe('the button look (v12, plan section 13, spec item 2)', () => {
+  /** The declarations of the first rule whose selector is exactly `selector`. */
+  const rule = (selector: string): string => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const body = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm').exec(buttonCss)?.[1];
+    expect(body, selector).toBeDefined();
+    return body!;
+  };
+
+  it('the button is 28 px tall with the mark and "Explain"', () => {
+    const css = rule('.explain-button');
+    expect(css).toMatch(/\bheight:\s*28px;/);
+    expect(css).toMatch(/box-sizing:\s*border-box;/);
+    const el = container.querySelector('.explain-button')!;
+    // The mark first (16 px, decorative), then the word; the accessible name stays "Explain".
+    const svg = el.querySelector('svg')!;
+    expect(svg).not.toBeNull();
+    expect(svg.getAttribute('width')).toBe('16');
+    expect(svg.getAttribute('height')).toBe('16');
+    expect(svg.getAttribute('aria-hidden')).toBe('true');
+    expect(svg.getAttribute('focusable')).toBe('false');
+    expect(el.firstElementChild).toBe(svg);
+    expect(el.textContent).toBe('Explain');
+    expect(el.getAttribute('aria-label')).toBeNull();
+  });
+
+  it('is a solid Strong pill with Strong-text words', () => {
+    const css = rule('.explain-button');
+    expect(css).toMatch(/background:\s*var\(--gl-strong\);/);
+    expect(css).toMatch(/\bcolor:\s*var\(--gl-strong-text\);/);
+    expect(css).toMatch(/border-radius:\s*999px;/);
+  });
+
+  it('the button takes the dark look on a dark page', async () => {
+    const { TOKENS } = await import('./theme');
+    const el = container.querySelector('.explain-button')!;
+    button.show(rect, 'dark');
+    expect(el.getAttribute('data-theme')).toBe('dark');
+    // Same rule, different variables: the dark block makes the pill light with dark words.
+    const dark = new RegExp('\\[data-theme="dark"\\]\\s*\\{([^}]*)\\}').exec(buttonCss)![1]!;
+    expect(dark).toContain(`--gl-strong: ${TOKENS.dark.strong};`);
+    expect(dark).toContain(`--gl-strong-text: ${TOKENS.dark.strongText};`);
+    expect(TOKENS.dark.strong).not.toBe(TOKENS.light.strong);
+  });
+
+  it('the button has a 1 px controlBorder outline in both themes', async () => {
+    const { TOKENS } = await import('./theme');
+    expect(rule('.explain-button')).toMatch(/border:\s*1px solid var\(--gl-control-border\);/);
+    for (const mode of ['light', 'dark'] as const) {
+      const block = new RegExp(`\\[data-theme="${mode}"\\]\\s*\\{([^}]*)\\}`).exec(buttonCss)![1]!;
+      expect(block).toContain(`--gl-control-border: ${TOKENS[mode].controlBorder};`);
+    }
+  });
+
+  it('hover is made from table tokens only', () => {
+    expect(rule('.explain-button:hover')).toContain('color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface))');
+  });
+
+  it('shows as a flex row so the mark sits before the word, and stays hidden until shown', () => {
+    expect(rule('.explain-button')).toMatch(/display:\s*none;/);
+    expect(rule('.explain-button.visible')).toMatch(/display:\s*inline-flex;/);
+    expect(rule('.explain-button.visible')).toMatch(/align-items:\s*center;/);
+  });
+});
