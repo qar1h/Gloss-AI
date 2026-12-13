@@ -51,3 +51,18 @@
   - T2-5: color-mix is allowed by the scan; the hover colour is outside the table. Decide in Task 3 (it restyles the button).
   - T2-6: errors look like body text until Task 4 (V12-T7).
 - Task 2: complete (commits 6386342..d30abd7, review clean).
+
+## Task 3, mark + Explain button + hardened scan (review of 2b48b6f..e0b43a5): approved, no Critical/Important
+- Visual check by the implementer (Playwright, scratch page with the real CSS and mark): 28 px (56 at 2x), 1 px outline, 16 px mark, token colours; forced-opposite combos clearly visible. The reviewer viewed the 200 % screenshot. Live V12-L1 and V12-T9 pending.
+- Minors:
+  - T3-1: remaining scan escapes (hex/named colours only; rgb() etc. are caught anywhere): a value continued over lines without a trailing comma; a quote inside a value (`url("…") #fff`); a `${…}` containing `}`. Name the multi-line limit in the declarationValue comment.
+  - T3-2: scan false positive on prose `Word: <colour word>` in a quoted string (e.g. aria-label 'Close: red cross'). Fails loudly; Tasks 4–7 add user-visible strings, so watch for it.
+  - T3-3: mark.test checks rect attributes one at a time, not per-rect sets; no stroke-width check.
+  - T3-4: glossMark is not aria-hidden by default; Tasks 4 (header) and 7 (first-run card) must set aria-hidden + focusable=false, or move it into the mark. CARRY INTO TASK 4.
+  - T3-5: button tests read CSS text, not computed size (linkedom); 28 px rests on the CSS + the Playwright check.
+- Task 3: complete (commits 2b48b6f..e0b43a5, review clean).
+
+## Question from the Task 2 live run: Explain button hidden after Escape + re-selecting the same words (ChatGPT)
+- Not a deliberate rule. The button is shown only on a `selectionchange`; Escape (and the Explain click) hide it. If the selection is unchanged, nothing brings it back.
+- Most likely cause (inferred from the code, not reproduced): Escape closed the popup but left the words selected; pressing inside an existing selection and dragging starts Chrome's drag-and-drop of the selected text instead of a new selection, so no `selectionchange` fires. Clicking elsewhere collapses the selection, and a new drag works.
+- Candidate fix (awaiting the user's decision; not built): on `mouseup`/`keyup`, when there is a non-empty selection, the button is hidden and no popup is open, show the button again. A mouse press after Escape signals intent, so Escape still dismisses until the user acts.
