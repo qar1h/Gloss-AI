@@ -26,7 +26,11 @@ import {
 import type { Block } from '../rag/types';
 
 const FIXTURES = resolve(__dirname, '../../fixtures');
-const FIXTURE_NAMES = readdirSync(FIXTURES).filter((f) => /^gemini-app-.*\.html$/.test(f)).sort();
+// Chat captures only. `gemini-app-chip.html` (v12, P2) is the site's selection chip overlay, not a
+// chat: it holds no turns, and the chip tests read it on their own.
+const FIXTURE_NAMES = readdirSync(FIXTURES)
+  .filter((f) => /^gemini-app-.*\.html$/.test(f) && !f.endsWith('-chip.html'))
+  .sort();
 
 function parse(html: string): Document {
   return parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
