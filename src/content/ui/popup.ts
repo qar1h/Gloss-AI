@@ -304,7 +304,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       const simpler = document.createElement('button');
       simpler.type = 'button';
       simpler.className = 'popup-simpler';
-      simpler.textContent = 'Simpler';
+      simpler.textContent = 'Simplify';
       simpler.hidden = true;
       simpler.addEventListener('click', () => {
         if (!simpler.disabled) handlers?.onSimpler?.();

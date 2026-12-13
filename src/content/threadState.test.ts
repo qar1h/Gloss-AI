@@ -31,7 +31,7 @@ describe('threadReduce — Simpler (ported from v9)', () => {
     expect(simplerButtonView(initialThreadState())).toEqual({
       visible: true,
       enabled: false,
-      label: 'Simpler',
+      label: 'Simplify',
       title: 'Available when this explanation finishes',
     });
   });
@@ -44,7 +44,7 @@ describe('threadReduce — Simpler (ported from v9)', () => {
     expect(simplerButtonView(run([done(0)]).state)).toEqual({
       visible: true,
       enabled: true,
-      label: 'Simpler',
+      label: 'Simplify',
       title: 'Explain this again, more simply',
     });
     const { state, sends } = run([done(0), press]);
@@ -62,7 +62,7 @@ describe('threadReduce — Simpler (ported from v9)', () => {
     expect(state.level).toBe(1);
     expect(state.phase).toBe('idle');
     expect(state.turns).toEqual([{ question: null, answer: 'simpler' }]);
-    expect(simplerButtonView(state)).toMatchObject({ enabled: true, label: 'Simpler' });
+    expect(simplerButtonView(state)).toMatchObject({ enabled: true, label: 'Simplify' });
   });
 
   it('pressing through every level ends at Simplest', () => {
@@ -71,7 +71,7 @@ describe('threadReduce — Simpler (ported from v9)', () => {
     expect(simplerButtonView(state)).toEqual({
       visible: true,
       enabled: false,
-      label: 'Simplest',
+      label: 'Simplify',
       title: 'This is already the simplest version',
     });
   });
@@ -251,7 +251,7 @@ describe('views', () => {
     expect(simplerButtonView(run([done(0), ask('q')]).state)).toEqual({
       visible: true,
       enabled: false,
-      label: 'Simpler',
+      label: 'Simplify',
       title: 'Available when this answer finishes',
     });
   });

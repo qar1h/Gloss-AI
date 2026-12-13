@@ -155,17 +155,17 @@ export function threadReduce(state: ThreadState, event: ThreadEvent): { state: T
 export function simplerButtonView(state: ThreadState): SimplerButtonView {
   switch (state.phase) {
     case 'first':
-      return { visible: true, enabled: false, label: 'Simpler', title: 'Available when this explanation finishes' };
+      return { visible: true, enabled: false, label: 'Simplify', title: 'Available when this explanation finishes' };
     case 'asking':
-      return { visible: true, enabled: false, label: 'Simpler', title: 'Available when this answer finishes' };
+      return { visible: true, enabled: false, label: 'Simplify', title: 'Available when this answer finishes' };
     case 'regenerating':
       return { visible: true, enabled: false, label: 'Simplifying…', title: '' };
     case 'unavailable':
-      return { visible: false, enabled: false, label: 'Simpler', title: '' };
+      return { visible: false, enabled: false, label: 'Simplify', title: '' };
     case 'idle':
       return state.level >= MAX_SIMPLICITY_LEVEL
-        ? { visible: true, enabled: false, label: 'Simplest', title: 'This is already the simplest version' }
-        : { visible: true, enabled: true, label: 'Simpler', title: 'Explain this again, more simply' };
+        ? { visible: true, enabled: false, label: 'Simplify', title: 'This is already the simplest version' }
+        : { visible: true, enabled: true, label: 'Simplify', title: 'Explain this again, more simply' };
   }
 }
 
