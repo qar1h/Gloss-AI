@@ -188,9 +188,19 @@ The click records `getConversationId()`. While the popup is open, the session ch
 - A collapsed or disconnected range counts as off screen, never as a jump to (0, 0).
 - Updates run at most once per frame.
 
+**Sending a message in the chat (P3 (c), 2026-12-13):**
+- **claude.ai and ChatGPT jump the page to the new message by themselves** (scrollTop 0 → 3438 and 0 → 10126). The kept range stays connected and valid during and after streaming, and nothing else auto-scrolls while the answer streams. The table already covers this: the highlight goes off screen, so a fresh popup closes and a kept one docks. Nothing new to build.
+- **The Gemini app re-renders the old answer on send:** the kept range collapses (`collapsed: true`, rect 0 × 0, start in the old paragraph at offset 0) although the text is still on the page. Under the table alone that reads as "off screen": a fresh popup would close and a kept one would dock while its highlight is in plain view. So:
+  - **At click time the session saves a text anchor:** the message id, the highlighted text as the message element's text nodes give it (not `toString()`, which adds MathML and line breaks), and its character offset in the concatenation of that element's text nodes.
+  - **When the range is collapsed or disconnected,** the session re-finds the message by id (`adapter.getAllMessages()`, no new adapter method and no selector outside `src/sites/`), checks that the saved text sits at the saved offset, and builds a new `Range` there. If it is not there, it takes the text's one occurrence in the message. **No match, or more than one, means off screen** (never a guess at which one). The new range is kept, so this runs once per re-render, not per frame.
+  - This drives only where the popup sits, never what is read or sent (decision 11 holds: a misfire costs a popup in the wrong place).
+  - It is generic code: it applies on every site, though only the Gemini app has been seen to need it.
+- **The Gemini app adds a second `infinite-scroller` on send;** the old one stays connected but stops scrolling. Nothing in v12 keeps a reference to a scroller: following listens for `scroll` on `document` in the capture phase, which hears whichever element scrolls. That is a rule for Task 10, with a test.
+
+- Unit (`anchor.test.ts`, pure over a DOM fixture): "a re-rendered message gives a new range at the saved offset"; "the text moved, one occurrence: found"; "two occurrences and the offset is wrong: off screen"; "the message is gone: off screen"; "a formula in the message: the saved text comes from text nodes, so MathML does not break the match".
 - Unit (`follow.test.ts`, `followAnchor(anchor, viewport, state) → FollowAction`): one test per table cell; "a collapsed or zero rect counts as off screen"; "a kept or moved popup is never closed by a scroll".
-- Playwright (Task 10 step 1): scrolling inside the popup's thread does not reach `document`.
-- Live: V12-F1 to V12-F7.
+- Playwright (Task 10 step 1): scrolling inside the popup's thread does not reach `document`; a scroller added to the page after the popup opened is heard.
+- Live: V12-F1 to V12-F9.
 
 ---
 
@@ -467,15 +477,28 @@ It uses `fill`/`stroke="currentColor"` and is created with DOM calls, not `inner
 
 claude.ai answers that contain tool-use rows ("Settling where … should go", "Used a tool") are refused with "it has more than one text body, a layout I haven't seen yet". The v11 safety check worked as designed (`unreadableBecause` returns `'prose'` when an `AssistantMessage` holds more than one outer `[data-cds="Prose"]`), but this layout is now common. **The damage is wider than the popup message:** `roleFromRow` returns `null` for such a row, so the whole answer is never indexed, never sent as a nearby message for a highlight next to it, and leaves a hole in the chat's numbering checks.
 
+### What the P6 capture shows (`claude-tool-use-2.html`; 2026-12-13)
+
+- Each tool answer (web search, analysis tool) is `[data-testid="assistant-message"]` holding, in order: a hidden `h3[data-find-omitted]` "Claude responded: …" summary, a Prose (the lead-in, "I'll look up…"), one `[data-testid="TurnStatus"][data-cds="TurnStatus"]` row, a second Prose (the answer), then `[data-testid="message-actions"]`. **No text in the answer sits outside those.**
+- The tool row holds a visible title row (`div[data-cds-row][role="group"]`) and a hidden live region (`span[role="status"][aria-live]`) repeating the same text. Both are inside `TurnStatus`, so one exclusion covers both.
+- The analysis tool's row is closed (`data-closed`) and holds only its title; its code is not in the DOM. **The rule must not depend on `data-closed` or any other view state** (an opened row would otherwise add its code to the answer; the same reason as the Gemini app's code the model ran).
+- **Not in your notes, found in the capture:** the web answer's source chips ("sciencedaily.com +3", a page title "+2", "science.nasa.gov") sit **inside the Prose**, at the end of a paragraph: `span[data-not-prose][data-citations] > … > a`. Today's reader would read them into the sentence (the ChatGPT citation-pill bug of v11, now on claude.ai). **Anchor on `[data-citations]`, not on `data-not-prose`:** `claude-conversation-2026-12.html` has `div[data-not-prose]` around its code blocks, which are answer content.
+- **Still missing: `claude-tool-use.html`** (the rainbow chat; being saved again, Chrome blocked the second download). It will hold two turns: the rainbow answer with "Settling where …" and "Used a tool", and a plain follow-up answer ("Now summarise that in five bullet points.") with no tool row. Its status row is the one kind not yet seen in a file; the plain answer is a check that an ordinary answer beside a tool answer reads as before.
+
 ### What is built (selectors only from the P6 capture; none are guessed)
 
 - **Read every outer Prose of the answer, in document order**, each exactly as today, and join their blocks into one message. A Prose inside a tool row is not read.
-- **Tool rows are named exclusions:** data entries, each with its selector from the P6 fixture, the reason ("a tool step, not the answer") and the fixture it came from, the way `geminiAppBlocks.ts` does it. A status or thinking line such as "Settling where … should go" is left out for the same reason the Gemini app's thinking is: it is the model's working, not its answer.
+- **Exclusions are named data entries** (selector, reason, fixture), the way `geminiAppBlocks.ts` does it:
+  - `[data-testid="TurnStatus"]`: "a tool step, not the answer" (`claude-tool-use-2.html`; `claude-tool-use.html` once captured). A status or thinking line such as "Settling where … should go" is left out for the same reason the Gemini app's thinking is: it is the model's working, not its answer.
+  - `[data-citations]` inside a Prose: "a source link, not part of the answer's words" (`claude-tool-use-2.html`).
+  - `h3[data-find-omitted]`: the hidden "Claude responded" summary, a screen-reader heading. It already sits outside every Prose, so it was never read; it is named so the accounting test accounts for it.
+  - `[data-testid="message-actions"]`: the action bar (outside every Prose; named for the same reason).
+- **Citations change single-Prose answers too.** An answer with source chips now reads without them. Its text changes, so its stored hash no longer matches and the indexer re-indexes it on its own; no `CHUNKER_VERSION` bump. `getMessageText` (the change key) and the blocks must leave the chips out together, so the key and the content can't disagree; a test pins that.
 - **Accounting test:** every text node inside every answer of every claude.ai fixture is either inside a read Prose or inside a named exclusion (tool rows, the existing screen-reader heading). Text that is neither fails the test, so a new kind of row shows up as a failure, not as index pollution.
 - **At runtime, text outside both** logs a structure-only warning (tag and attribute names, never text). It only drives that note: the Proses are still read (decision 11).
-- **A highlight inside a tool row** gets a reason instead of an explanation: "This is one of Claude's tool steps, not part of its answer, so I don't explain it."
+- **A highlight inside a tool row** gets a reason instead of an explanation: "This is one of Claude's tool steps, not part of its answer, so I don't explain it." **A highlight that is only a source chip** gets: "This is a source link, not part of Claude's answer, so I don't explain it." A selection that covers answer words and a chip is explained, with the chip's text dropped from the highlight.
 - **A selection across two bodies:** the paragraph comes from the body where the selection starts.
-- **No `CHUNKER_VERSION` bump.** A single-Prose answer reads byte for byte as before: the golden test, `claudeNewLayout.test.ts` and `claudeMath.test.ts` stay unchanged. Answers that were refused before had no index rows, so they are indexed fresh.
+- **No `CHUNKER_VERSION` bump.** A single-Prose answer without source chips reads byte for byte as before: the golden test, `claudeNewLayout.test.ts` and `claudeMath.test.ts` stay unchanged. Answers that were refused before had no index rows, so they are indexed fresh.
 
 ### Tests
 
@@ -485,9 +508,13 @@ claude.ai answers that contain tool-use rows ("Settling where … should go", "U
   - "a highlight in a tool row gets the reason";
   - "the answer is recognised (role assistant, id from data-index), so it is indexed and can be a nearby message";
   - "a following answer's nearby messages include it";
-  - "text outside bodies and exclusions logs a warning and is not read".
+  - "text outside bodies and exclusions logs a warning and is not read";
+  - "source chips are not read; the sentence before them is whole" and "`getMessageText` leaves them out too";
+  - "an opened tool row (`data-closed` removed, code added inside it) changes nothing that is read";
+  - "a highlight that is only a source chip gets the reason; a selection with words and a chip sends the words";
+  - "`div[data-not-prose]` around a code block is still read" (`claude-conversation-2026-12.html`).
 - The golden test and the existing claude.ai tests unchanged.
-- Live: V12-C1 to V12-C5, plus B1/B2 on claude.ai.
+- Live: V12-C1 to V12-C8, plus B1/B2 on claude.ai.
 
 ---
 
@@ -711,7 +738,11 @@ Run by the user in Chrome, window 1102 × 631–687 CSS px, zoom 1.25, all sites
 - The elements that scroll: claude.ai `div[data-autoscroll-container][data-claude-chat-column]`; ChatGPT `div[data-mcp-app-scroll-host][data-thread-reading]`; the Gemini app `infinite-scroller[data-test-id]`. All of them were heard by a capture-phase `scroll` listener on `document`, which confirms the design in section 4.
 - **The kept range stayed connected** after a small scroll and after scrolling about 2,000–2,700 px away and back, on all three sites, and its rect follows the text. So following the highlight from its `Range` is sound at these distances. A collapsed range is still handled as off screen.
 - **New finding:** our Explain button stays at a fixed screen spot while the page scrolls and ends up over unrelated text. The sites' chips follow (ChatGPT, the Gemini app) or hide (claude.ai). This is decision **D13**.
-- **Still to do:** (c), during streaming.
+- **(c), sending a message (2026-12-13), a word near the top of the first answer, range kept:**
+  - claude.ai: the page jumps to the new message by itself (scrollTop 0 → 3438). The range stays connected and valid (rect top −3108) during and after streaming. No other auto-scroll during streaming.
+  - ChatGPT: the same jump (0 → 10126); the range stays valid throughout.
+  - **The Gemini app: the range collapses on send** (rect 0 × 0; start container the old `p[data-path-to-node]`, offset 0): the old answer's text nodes are re-rendered. **A second `infinite-scroller` appears;** the old one stays connected but stops scrolling (scrollTop 0, height 1088; the new one at 3785 of 4526).
+  - Built into section 4 and Task 10: re-anchoring by message id and text offset after a collapse, and no kept scroller reference.
 
 **P4: not run yet.** Task 7's classifier tests need its bodies.
 
@@ -723,13 +754,14 @@ Run by the user in Chrome, window 1102 × 631–687 CSS px, zoom 1.25, all sites
 
 **New bug: claude.ai tool-use rows.** Section 14, Task 0b, capture P6.
 
+**P6 (tool-use capture), 2026-12-13:** `claude-tool-use-2.html` (web search and analysis tool, 2 answers) is in `fixtures/`, scanned and read (section 14). **The analysis-tool answer is refused live too, so every tool kind is affected.** Found in the capture: source chips inside the Prose (a second bug, same task). `claude-tool-use.html` (the rainbow chat) is not on disk.
+
 **Still needed, and what waits on each:**
 
 | Missing | Needed before |
 |---|---|
-| P6 tool-use capture | Task 0b |
+| `claude-tool-use.html` re-saved (the rainbow chat) | Task 0b (the other file is in) |
 | P4 | Task 7 |
-| P3 (c), streaming | Task 10 |
 | P1, narrow window | Task 8's live check (the unit tests cover narrow) |
 | P5, claude.ai light | Task 2's live check |
 
@@ -741,7 +773,7 @@ Tasks 1–6 need none of these.
 
 The five failure modes most likely to bite, which the items imply but obvious tests miss:
 
-1. **A scroll the user didn't cause** (a site's auto-scroll while streaming, its jump after sending) closes or throws the popup around. Expected: a fresh popup follows; kept and moved popups never close on a scroll. Pinned by `follow.test.ts` "a kept or moved popup is never closed by a scroll" (Task 10), and live V12-F4.
+1. **A scroll the user didn't cause** (a site's auto-scroll while streaming, its jump after sending; on the Gemini app also a re-render that collapses the range) closes or throws the popup around. Expected: a fresh popup follows; kept and moved popups never close on a scroll. Pinned by `follow.test.ts` "a kept or moved popup is never closed by a scroll" (Task 10), and live V12-F4.
 2. **A drag that starts on a header button.** Pressing Simplify or × and moving the mouse slightly would drag the popup or swallow the click. Expected: under 4 px is a click, and a press on a button never starts a drag. Pinned by `drag.test.ts` "under 4 px is a click" and `popup.test.ts` "a press on Simplify or × never starts a drag" (Task 9).
 3. **The theme read from the wrong layer.** A transparent page, or a site whose background sits on a fixed layer outside the selection's ancestors, makes Auto pick light on a dark page. **Seen in P5:** claude.ai's own-message 5 % white overlay. Expected: translucent layers are composited over the opaque one beneath; when nothing opaque is found, the popup uses the setting, else light; a wrong guess only changes the look. Pinned by `theme.test.ts` "a 5 % white overlay on rgb(25,25,25) is dark" and "all transparent → the fallback" (Task 2), the canvas-parser browser check (Task 2 step 2), and live V12-T2.
 4. **An Escape or a click-away that loses a draft** under the new box rules. Expected: text in the box is never discarded by Escape or by a click elsewhere in the popup. Pinned by `popup.test.ts` "a draft survives Esc and a click elsewhere" (Task 6).
@@ -766,6 +798,7 @@ The five failure modes most likely to bite, which the items imply but obvious te
 | `src/content/ui/drag.ts` (+ test) | create | Drag threshold, `clampToViewport`, keyboard move, resize limits. Pure. |
 | `src/content/ui/placement.ts` (+ test) | modify | D1 C, D2 A/B, spec sizes, measured chrome, client size. |
 | `src/content/ui/follow.ts` (+ test) | create | `followAnchor`, pure. |
+| `src/content/ui/anchor.ts` (+ test) | create | `saveTextAnchor`, `reanchor`: find the highlight again after a re-render. |
 | `src/content/chatSwitch.ts` (+ test) | create | `isChatSwitch`, pure. |
 | `src/content/ui/buttonPlacement.ts` (+ test) | create | `placeExplainButton`, pure. |
 | `src/content/ui/explainButton.ts` (+ test) | modify | New look, theme, mark, chips. |
@@ -823,9 +856,11 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - `SiteAdapter` does not change.
 
 - [ ] **Step 1:** Scan the P6 fixtures (email, name, avatar URLs, token-shaped strings); you look once; then they are tracked. Read the tool rows' structure and write the exclusion entries from it. **No selector is written from the description alone.**
+  - `claude-tool-use-2.html`: **scanned 2026-12-13, clean** (no email, name, image or avatar; the only ids are four message `data-turn-key` uuids, as in the tracked `claude-conversation-2026-12.html`; the three URLs are the public news sources it cited). Structure read: section 14, "What the P6 capture shows".
+  - `claude-tool-use.html`: **not on disk yet** (being saved again; two turns, see section 14). Scanned and read the same way before Step 2. Add a test: "the plain answer after a tool answer reads byte for byte as a single-Prose answer".
 - [ ] **Step 2: Failing tests:** section 14's list.
 - [ ] **Step 3:** Implement: `unreadableBecause` no longer returns `'prose'` for several bodies; the content, blocks, paragraph and streaming paths read `bodiesOf`; a highlight in an exclusion gets the reason; text outside both is a structure-only warning.
-- [ ] **Step 4:** Suite (golden and the existing claude.ai tests unchanged), compile, build. Live B1/B2 on claude.ai and V12-C1 to V12-C5. Commit.
+- [ ] **Step 4:** Suite (golden and the existing claude.ai tests unchanged), compile, build. Live B1/B2 on claude.ai and V12-C1 to V12-C8. Commit.
 
 ### Task 1: The session module (D8, M5, M9)
 
@@ -996,11 +1031,12 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - Produces:
   - `followAnchor(anchor: Rect | null, viewport, state: { kept: boolean; moved: boolean; sheet: boolean; side: 'side' | 'below' | 'above' }): FollowAction`;
   - `FollowAction = { kind: 'place'; placement: Placement } | { kind: 'close' } | { kind: 'dock'; edge: 'top' | 'bottom' } | { kind: 'stay' }`;
-  - `PopupHandle.reposition(action: FollowAction)`.
+  - `PopupHandle.reposition(action: FollowAction)`;
+  - `saveTextAnchor(range: Range, message: SiteMessage): TextAnchor` and `reanchor(anchor: TextAnchor, messages: SiteMessage[]): Range | null` in `src/content/ui/anchor.ts` (section 4, "Sending a message in the chat").
 
-- [ ] **Step 1:** Browser check (Playwright, a hand-built page): does a `document` capture `scroll` listener hear an inner element's scroll, and does it NOT hear a scroll inside the popup's shadow root? Record the result here. If the second part fails, filter on our host.
-- [ ] **Step 2: Failing tests:** section 4's table.
-- [ ] **Step 3:** Implement (capture, passive, at most once per frame, ignore under 2 px). Suite, compile, build. Commit.
+- [ ] **Step 1:** Browser check (Playwright, a hand-built page): does a `document` capture `scroll` listener hear an inner element's scroll, does it hear a scroller added after it was registered, and does it NOT hear a scroll inside the popup's shadow root? Record the result here. If the last part fails, filter on our host.
+- [ ] **Step 2: Failing tests:** section 4's table, and `anchor.test.ts`.
+- [ ] **Step 3:** Implement (capture, passive, at most once per frame, ignore under 2 px; a collapsed or disconnected range is re-anchored once before it counts as off screen; no reference to any scroller is kept). Suite, compile, build. Commit.
 
 ### Task 11: Close on chat switch (item 3; D4 A)
 
@@ -1128,6 +1164,8 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-F5: (C) a long chat, scroll far away and back: no jump to a corner.
 - V12-F6: scrolling inside the popup's thread doesn't move the popup.
 - V12-F7: scroll back after docking: it follows again.
+- V12-F8: claude.ai and ChatGPT, a highlight near the top of a chat, send a message in the chat: the page jumps; a fresh popup closes, a kept one docks; neither lands in a corner.
+- V12-F9: the Gemini app, a kept popup (something typed), send a message in the chat: the popup stays beside its highlight while it is on screen, or docks; it never jumps to (0, 0); after the jump it still follows when you scroll (the new scroller is heard).
 
 **Chat switch (section 3):**
 - V12-S1: a fresh popup, switch chats in the sidebar: it closes.
@@ -1155,6 +1193,9 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-C3: `__glossPrompt()` on that answer: the message holds every body in order and no tool-row text; the message numbers are right.
 - V12-C4: highlight in the answer after a tool-use answer: the tool-use answer appears as a nearby message (before, it was missing).
 - V12-C5: `__glossDumpChunks()`: the tool-use answer is indexed.
+- V12-C6: a web-search answer with source chips: `__glossPrompt()` shows the sentences without "sciencedaily.com +3"-style text.
+- V12-C7: highlight only a source chip: the one-sentence reason.
+- V12-C8: open a tool row (click it so its details show), then `__glossPrompt()` on that answer: the same text as before opening it.
 
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).
@@ -1171,4 +1212,4 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - **New work (2026-12-13):** 1 theme → section 9, Task 2, P5, V12-T*; 2 drag → section 10, Task 9, V12-D*; 3 follow-up box → section 11, Task 6, V12-U*; 4 restyle → section 12, Tasks 4–5, V12-V*; 5 mark → section 13, Task 3, V12-L1.
 - **Spec picks with no new-work item, built anyway (each "My pick" is a requirement):** resize, keyboard move and snap back (Task 9); ⓘ context details, ↓ New pill, scrollbar/fade (Tasks 4–5); motion, focus, dialog role and live region (Task 5); the theme setting (Task 2). The spec's "later" options (Stop button, text size control) are not built.
 - **Rules:** fixtures for chips (P2, Task 12); the signal rule (Global Constraints); golden test in every task; three sites × light/dark, plus narrow and sheet lines.
-- **Phase 0 (2026-12-13):** D5 final (section 2), the theme rule corrected (section 9), a new bug (section 14, Task 0b), a new decision (D13). D13 answered (A). Still open: P6, P4, P3 (c), P1 narrow, P5 claude.ai light.
+- **Phase 0 (2026-12-13):** D5 final (section 2), the theme rule corrected (section 9), a new bug (section 14, Task 0b), a new decision (D13). D13 answered (A). P6 (one of two files) and P3 (c) in, 2026-12-13: section 14 gained source chips, section 4 gained re-anchoring for the Gemini app's re-render. Still open: `claude-tool-use.html`, P4, P1 narrow, P5 claude.ai light.
