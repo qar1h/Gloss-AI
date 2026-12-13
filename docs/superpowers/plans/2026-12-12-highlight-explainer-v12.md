@@ -989,6 +989,8 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - `role=dialog named Explanation; answer in a polite live region`
   - `focus stays on the page for a fresh popup; returns to the page on close after clicking in`
   - `every button ≥ 24 × 24`
+  - `after Escape, a mouse-up or key-up with text still selected shows the Explain button again` (decided 2026-12-14, from the Task 2 live run): when text is still selected, the button is hidden and no popup is open, a `mouseup` or `keyup` shows the button again (at the selection, with its theme). Escape still dismisses it until that next click or key. Also tested: no re-show while a popup is open; no re-show for a collapsed or empty selection, or one touching our own popup or button; Escape itself (its keyup) does not bring it back.
+- **Why (2026-12-14):** on ChatGPT, after closing a popup with Escape, press-dragging inside the still-selected words left the button hidden. The button only appears on a `selectionchange`, and a press-drag inside an existing selection starts Chrome's drag-and-drop of that text, so the selection never changes (inferred from the code, not reproduced).
 - [ ] **Step 2:** Implement.
 - [ ] **Step 3:** Suite, compile, build. Commit.
 
@@ -1159,6 +1161,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-V10: Windows reduce-motion on: no animation at all, the placeholder lines still.
 - V12-V11: Tab through the popup: a visible 2 px focus ring on each control.
 - V12-V12: a fresh popup leaves the caret in the chat's own box; after clicking into the popup and closing it, focus is back on the page.
+- V12-V13 (Task 5, decided 2026-12-14): on ChatGPT, close a popup with Escape, then press-drag inside the same selected words: the Explain button comes back. Pressing Escape alone does not bring it back.
 
 **Follow-up box (section 11):**
 - V12-U1: no box while loading or streaming.
