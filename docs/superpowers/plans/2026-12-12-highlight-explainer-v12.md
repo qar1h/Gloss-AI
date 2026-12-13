@@ -38,7 +38,8 @@
 | D2 | Narrow windows | **A below 720 px** (70 % of the width), **B below 480 px** (sheet docked to the bottom, or to the top when the highlight is in the bottom half; no drag) |
 | D3 | When the page scrolls | **A**: the popup follows the highlight. Once the highlight is off screen, a fresh popup closes and a kept one docks to the edge. A **moved** popup stays put and never closes on scroll (spec). |
 | D4 | In-app chat switch | **A**: always close, even when kept or moved |
-| D5 | Explain button vs the site's chip | **A**: today's spot, moved only when a chip is measured there (final form after P2) |
+| D5 | Explain button vs the site's chip | **A**: today's spot, moved only when a chip is measured there. Final form from P2 (2026-12-13) in section 2: all three sites get a chip reader; only the Gemini app's chip was seen overlapping. |
+| D13 | The Explain button when the page scrolls (new, from P3) | **A** (2026-12-13): it follows the selection, and hides while the selection is off screen, coming back when it returns (as the ChatGPT and Gemini app chips do) |
 | D6 | Error wording | my picks (section 5), adjusted where the spec's pictures fix the text |
 | D7 | First run | **A + C**: the first-run card, and the options page in its own tab |
 | D8 | Session module | accepted |
@@ -68,7 +69,7 @@ Where the spec disagrees with itself, with the earlier plan or with CLAUDE.md, a
 10. **Where a failed follow-up or failed Simplify shows its banner.** The spec puts error banners at the top of the body. A failed follow-up's banner at the top of a long thread would be off screen, which v9 found makes a press look ignored. **The plan:** the first explanation's error at the top of the body (as in picture 08); a failed Simplify's banner right above the answer it was about; a failed follow-up's banner at the end of the thread, scrolled to. All three use the same banner style.
 11. **Is a moved popup kept for outside clicks?** The spec says a moved popup "never closes on its own when the page scrolls", but doesn't mention clicks elsewhere on the page. **The plan treats moving as keeping** (like typing in v10): outside clicks and page Escapes don't close it. D4 still closes it on a chat switch, as you said.
 12. **Resizing (spec pick b).** The spec doesn't say whether a resized popup still follows its highlight. **The plan:** resizing alone doesn't stop following, and it doesn't make the popup kept. The size lasts until the popup closes (not remembered). Minimum 280 × 200 px; maximum the window minus 8 px margins. No resize handle on the sheet.
-13. **Theme detection** (spec pick a) reads "the page's background colour". **The plan reads the first non-transparent background** on the way from the highlighted text up to `<html>`. That's generic, with no site selector. Phase 0 P5 checks it on all three sites in both of their themes before it's trusted. The setting's Auto means "match the site"; Light and Dark force a mode.
+13. **Theme detection** (spec pick a) reads "the page's background colour". **Corrected after P5 (2026-12-13):** the first draft took the first non-transparent background, and on a claude.ai own message in dark mode that is a 5 % white overlay (`hsl(none 0% 100% / 0.05)`), so it read LIGHT on a dark page. Now every CSS colour syntax is parsed by the browser itself, and translucent layers are composited over the first opaque layer beneath them (section 9). It stays generic, with no site selector. The setting's Auto means "match the site"; Light and Dark force a mode.
 14. **The Explain button's position:** picture 01 shows it below the selection's middle, while D5 A keeps today's spot (below the selection's start). **The plan follows D5;** P2 may move it.
 15. **The logo files (done 2026-12-13):** option C's files now sit directly in `public/icon/` (`gloss.svg`, `gloss-light.svg`, `icon-16/32/48/128.png`), and `public/icon/Gloss-AI-logo/` (options A and B) is deleted, so neither is shipped or committed. WXT doesn't discover icons named `icon/icon-<size>.png`, so `wxt.config.ts` lists them for `icons` and `action.default_icon` (the built manifest was checked). **The mark copies the path data of `public/icon/gloss.svg` into code** (`src/content/ui/mark.ts`): the speech bubble and the highlighted line, without the rounded tile, in `currentColor`. So nothing is fetched at runtime.
 16. **Web Store listing and README** (the spec's "Name and logo" section): CLAUDE.md's hard constraint still says no Web Store publishing, and the repo has no README. **Nothing in v12 touches either;** they belong to publishing prep.
@@ -129,17 +130,31 @@ The Gemini app's "Ask Gemini", ChatGPT's "Ask ChatGPT" / "Comment" and claude.ai
 
 ### What is built
 
-- `SiteAdapter.getSelectionChipRects?()`: each site's selector, from the P2 capture.
-- Pure `placeExplainButton` tries, in order: below the start, below the end, above the start, above the end. It takes the first spot that overlaps no chip and stays on screen. If a selector stops matching, the button falls back to today's spot.
-- The button checks again at the delays P2 measured after mouseup.
+**Measured in P2 (2026-12-13), fixtures `claude-chip.html`, `chatgpt-chip.html`, `gemini-app-chip.html`:**
+
+| Site | Chip | Where | Overlap with Explain? |
+|---|---|---|---|
+| claude.ai | `div[data-selection-tooltip]` > `[role="toolbar"][aria-label="Selection actions"]` ("Reply", "Read aloud"), fixed, last child of `<body>`, 204 × 36 | about 44 px above the selection; hides on scroll | none seen |
+| ChatGPT | `div.z-floating-chat-annotation` (fixed) > `div[role="presentation"]` ("Ask ChatGPT", "Comment"), in the last child of `<body>`, 170 × 30 | about 38 px above the first selected line, left-aligned to the selection start; appears about 320 ms after mouseup; follows on scroll | none seen (light and dark) |
+| the Gemini app | `highlight-to-ask-menu` > `gem-button` > `button[aria-label="Ask Gemini about highlighted text"]`, in a fixed overlay container, 136 × 48 | centred on the selection; **above** for a line near the bottom, **below** for a one-word or three-line selection higher up; follows on scroll | **yes, when it is below: our button sits on top of it** (light and dark) |
+
+**What is built:**
+- `SiteAdapter.getSelectionChipRects?()` on all three sites, though only the Gemini app was seen overlapping, because the other chips may flip below near the top of the window the way the Gemini app's does. Each returns the visible chip's rect, and a rect with zero size is ignored:
+  - claude.ai: `[data-selection-tooltip] [role="toolbar"]`;
+  - ChatGPT: `.z-floating-chat-annotation [role="presentation"]`. This is the weakest anchor, a named styling class, since the chip has no data attribute; if it stops matching, the button falls back to today's spot;
+  - the Gemini app: `highlight-to-ask-menu button`, a custom element.
+- Pure `placeExplainButton` tries, in order: below the start, below the end, above the start, above the end. It takes the first spot that overlaps no chip (with a 4 px gap) and stays on screen. If every spot is blocked, or no chip is found, it uses today's spot.
+- **No guessed delays:** while our button is visible, a `MutationObserver` on `<body>` (child list and subtree, plus `style`/`class` attributes) places it again, at most once per frame. It disconnects when the button hides. That covers ChatGPT's chip arriving about 320 ms late and any chip that flips.
+- **On scroll (D13 A, from P3):** today the button stays at a fixed screen spot and ends up over unrelated text (all three sites). Now it follows the selection's kept `Range`, placed again at most once per frame by the same capture-phase scroll listener as section 4. It hides while the selection is off screen (or its range has collapsed) and comes back when it returns.
 - The chip can only move our button.
 - **The button's new look (spec):** a solid pill in the Strong colour with the Gloss mark and "Explain", 28 px tall, following the site's theme (Task 3).
 
 ### Tests
 
 - Unit (`buttonPlacement.test.ts`): "no chip → today's spot"; "a chip there → the next free spot"; "all blocked → today's spot"; "stays on screen at each edge".
-- Per adapter, against the P2 fixture: "finds the chip" and "every existing fixture finds none".
-- Live: V12-B1 to V12-B4.
+- Per adapter, against the P2 fixture: "finds the chip" and "every existing fixture finds none"; "a zero-size chip is ignored".
+- `explainButton.test.ts`: "a chip added after the button shows moves the button (mutation observer)"; "the observer disconnects when the button hides"; "follows the selection on scroll", "hides while the selection is off screen and comes back", "a collapsed range hides it" (D13 A).
+- Live: V12-B1 to V12-B5.
 
 ---
 
@@ -302,7 +317,13 @@ The header has no Simplify. There is no Ask a follow-up button and no quote. Not
 - **Two outline colours (conflict 17):** `border` (soft) for dividers and the popup's edge; `controlBorder` for the outline of anything you click or type in (outlined pills, the unfocused follow-up box). A focused control uses the Strong focus ring.
 - **Choosing the mode (spec a + override):**
   - The setting `theme: 'auto' | 'light' | 'dark'` is new, on the options page (default `auto`).
-  - Auto reads the first non-transparent `background-color` on the way from the highlighted text up to `<html>`, and picks dark when its relative luminance is below 0.5 (pure `pickTheme(colors, setting)`).
+  - Auto collects the `background-color` of every element from the highlighted text up to `<html>` (corrected after P5):
+    - **each colour is parsed by the browser**: painted on a 1 × 1 canvas and read back as RGBA, so every CSS syntax works (`rgb()`, `hsl(none 0% 100% / 0.05)`, `oklch()`, `color()`, …);
+    - layers with alpha 0 are skipped;
+    - **translucent layers are composited** (source-over) onto the first opaque layer beneath them;
+    - dark when the result's relative luminance is below 0.5.
+  - Pure `pickTheme(layers: Rgba[], setting)`; the canvas parser is injected, so unit tests need no canvas.
+  - If nothing opaque is found, the fallback is light (or the setting).
   - It is read again at every open, so the popup always matches the site's current theme.
   - The Explain button uses the same rule (spec: it "follows the site's theme like the popup").
 - **No accent colour:** a test scans `src/content/ui/*.ts` and fails on any colour literal outside `theme.ts`.
@@ -437,6 +458,36 @@ It uses `fill`/`stroke="currentColor"` and is created with DOM calls, not `inner
 
 - Tests: "the mark has no tile rect"; "every fill and stroke is currentColor or none"; "it takes the colour of its parent".
 - Live: V12-L1 (all three places, light and dark, 100 % and 200 % zoom).
+
+---
+
+## 14. claude.ai answers with tool-use rows (new bug, found in Phase 0, 2026-12-13)
+
+### What is wrong now
+
+claude.ai answers that contain tool-use rows ("Settling where … should go", "Used a tool") are refused with "it has more than one text body, a layout I haven't seen yet". The v11 safety check worked as designed (`unreadableBecause` returns `'prose'` when an `AssistantMessage` holds more than one outer `[data-cds="Prose"]`), but this layout is now common. **The damage is wider than the popup message:** `roleFromRow` returns `null` for such a row, so the whole answer is never indexed, never sent as a nearby message for a highlight next to it, and leaves a hole in the chat's numbering checks.
+
+### What is built (selectors only from the P6 capture; none are guessed)
+
+- **Read every outer Prose of the answer, in document order**, each exactly as today, and join their blocks into one message. A Prose inside a tool row is not read.
+- **Tool rows are named exclusions:** data entries, each with its selector from the P6 fixture, the reason ("a tool step, not the answer") and the fixture it came from, the way `geminiAppBlocks.ts` does it. A status or thinking line such as "Settling where … should go" is left out for the same reason the Gemini app's thinking is: it is the model's working, not its answer.
+- **Accounting test:** every text node inside every answer of every claude.ai fixture is either inside a read Prose or inside a named exclusion (tool rows, the existing screen-reader heading). Text that is neither fails the test, so a new kind of row shows up as a failure, not as index pollution.
+- **At runtime, text outside both** logs a structure-only warning (tag and attribute names, never text). It only drives that note: the Proses are still read (decision 11).
+- **A highlight inside a tool row** gets a reason instead of an explanation: "This is one of Claude's tool steps, not part of its answer, so I don't explain it."
+- **A selection across two bodies:** the paragraph comes from the body where the selection starts.
+- **No `CHUNKER_VERSION` bump.** A single-Prose answer reads byte for byte as before: the golden test, `claudeNewLayout.test.ts` and `claudeMath.test.ts` stay unchanged. Answers that were refused before had no index rows, so they are indexed fresh.
+
+### Tests
+
+- `claudeToolUse.test.ts` (P6 fixtures):
+  - "an answer with tool rows reads every body in order, no tool-row text";
+  - "the accounting test covers every text node";
+  - "a highlight in a tool row gets the reason";
+  - "the answer is recognised (role assistant, id from data-index), so it is indexed and can be a nearby message";
+  - "a following answer's nearby messages include it";
+  - "text outside bodies and exclusions logs a warning and is not read".
+- The golden test and the existing claude.ai tests unchanged.
+- Live: V12-C1 to V12-C5, plus B1/B2 on claude.ai.
 
 ---
 
@@ -611,7 +662,78 @@ Select text in an answer, then run this. It prints colours and tag/attribute nam
 
 Run it on each site **in its light theme and in its dark theme** (each site's own theme switch), in an answer and in one of your own messages. Tell me if "first opaque background" ever looks wrong for the theme you are in.
 
+### P6 (new, 2026-12-13): a claude.ai answer with tool-use rows (section 14)
+
+1. Open a **throwaway** claude.ai chat. Ask for things that make Claude use tools, one per message, for example:
+   - "Search the web for today's top science headline and summarise it in two paragraphs."
+   - "Use the analysis tool to compute the first 15 prime numbers, then explain how you checked them."
+   - If you see a "Settling where … should go"-style status row in some other kind of answer, reproduce that kind too.
+2. Let every answer finish.
+3. Paste this helper once into the claude.ai tab's console:
+
+```js
+// Gloss v12 fixture saver (claude.ai). Saves ONE element as an HTML file, minus <script>/<style>.
+window.__glossSave = (name, el) => {
+  if (!(el instanceof Element)) return console.warn('pass an element, e.g. __glossSave("tool-use", $0)');
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll('script, style').forEach((n) => n.remove());
+  const path = location.pathname.replace(/[^/]+$/, '<id>');
+  const html = `<!-- gloss fixture, captured ${new Date().toISOString()}, path ${path} -->\n${clone.outerHTML}`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  a.download = `claude-${name}.html`;
+  a.click();
+  console.log('saved claude-' + name + '.html,', html.length, 'characters');
+};
+```
+
+4. Right-click the first message → Inspect. In Elements, click upward until the blue highlight covers **the whole conversation and nothing else** (no sidebar, no top bar), then one level higher.
+5. Run `__glossSave('tool-use', $0)`. Move the file into `fixtures/` with the file manager, not VS Code. If you made a second kind of tool chat, save it as `'tool-use-2'`.
+6. Optional: start another tool answer and save while it is still running (`'tool-use-streaming'`).
+7. Tell me which rows are tool rows, in words.
+
 **Stop after Phase 0.** I write the results into this plan, finalise D5 from P2 and the theme rule from P5, and commit the plan (with your approval) before Task 1.
+
+## Phase 0 results (2026-12-13)
+
+Run by the user in Chrome, window 1102 × 631–687 CSS px, zoom 1.25, all sites in their dark theme unless noted.
+
+**P1 (overflow): not reproduced.**
+- ChatGPT, a line near the bottom (selection top 488): popup at left 434, top 71, 460 × 412; header 44, thread 248, footer 119; `maxHeight` 474.4 px; overflow 0 on every edge.
+- The Gemini app, a line near the bottom (selection top 473): left 385, top 8, 460 × 459; thread 295 (scrolls), footer 119; `maxHeight` 458.8; overflow 0.
+- claude.ai: only the "more than one text body" refusal popup could open (section 14): 109 px tall, above the selection, overflow 0.
+- **What this means for T3:** the original overflow remains unexplained. The header (44) + footer (119) = 163 px is large, so candidate cause 1 (a short popup clipping its footer) stays the most likely. Section 1's fixes are kept as planned: a measured minimum height, client size, click-time anchor, re-placing on resize and zoom. The hidden follow-up box (section 11) also shrinks the footer.
+- **Still to do:** the narrow-window run.
+
+**P2 (chips): see section 2's table.** Fixtures saved. The Gemini app's was trimmed on 2026-12-13 to the `highlight-to-ask-menu` element; the cdk overlay container around it was dropped. All three were scanned: no email, name, avatar URL or key. The only "token-like" strings are two Angular class names. Visible text is only the chips' own labels. They stay untracked until you have looked at them once (Task 12 step 1).
+
+**P3 (scrolling):**
+- The elements that scroll: claude.ai `div[data-autoscroll-container][data-claude-chat-column]`; ChatGPT `div[data-mcp-app-scroll-host][data-thread-reading]`; the Gemini app `infinite-scroller[data-test-id]`. All of them were heard by a capture-phase `scroll` listener on `document`, which confirms the design in section 4.
+- **The kept range stayed connected** after a small scroll and after scrolling about 2,000–2,700 px away and back, on all three sites, and its rect follows the text. So following the highlight from its `Range` is sound at these distances. A collapsed range is still handled as off screen.
+- **New finding:** our Explain button stays at a fixed screen spot while the page scrolls and ends up over unrelated text. The sites' chips follow (ChatGPT, the Gemini app) or hide (claude.ai). This is decision **D13**.
+- **Still to do:** (c), during streaming.
+
+**P4: not run yet.** Task 7's classifier tests need its bodies.
+
+**P5 (backgrounds):**
+- ChatGPT: dark, answer `main` rgb(0,0,0); own message bubble rgb(23,62,118). Light: `main` rgb(252,252,252); bubble rgb(232,243,254).
+- the Gemini app: dark, answer body rgb(15,15,15); own message span rgb(23,23,23). Light: body rgb(250,249,249); span rgb(242,240,240).
+- claude.ai: dark, answer `div[data-autoscroll-container]` rgb(25,25,25). Own message: `div[class,style]` with `hsl(none 0% 100% / 0.05)`, a 5 % white overlay. **The first-draft rule picked that and read LIGHT on a dark page: wrong.** Fixed in section 9 (browser parsing plus compositing), and the case is a test.
+- **Still to do:** claude.ai in its light theme.
+
+**New bug: claude.ai tool-use rows.** Section 14, Task 0b, capture P6.
+
+**Still needed, and what waits on each:**
+
+| Missing | Needed before |
+|---|---|
+| P6 tool-use capture | Task 0b |
+| P4 | Task 7 |
+| P3 (c), streaming | Task 10 |
+| P1, narrow window | Task 8's live check (the unit tests cover narrow) |
+| P5, claude.ai light | Task 2's live check |
+
+Tasks 1–6 need none of these.
 
 ---
 
@@ -621,7 +743,7 @@ The five failure modes most likely to bite, which the items imply but obvious te
 
 1. **A scroll the user didn't cause** (a site's auto-scroll while streaming, its jump after sending) closes or throws the popup around. Expected: a fresh popup follows; kept and moved popups never close on a scroll. Pinned by `follow.test.ts` "a kept or moved popup is never closed by a scroll" (Task 10), and live V12-F4.
 2. **A drag that starts on a header button.** Pressing Simplify or × and moving the mouse slightly would drag the popup or swallow the click. Expected: under 4 px is a click, and a press on a button never starts a drag. Pinned by `drag.test.ts` "under 4 px is a click" and `popup.test.ts` "a press on Simplify or × never starts a drag" (Task 9).
-3. **The theme read from the wrong layer.** A transparent page, or a site whose background sits on a fixed layer outside the selection's ancestors, makes Auto pick light on a dark page. Expected: when nothing opaque is found, the popup uses the setting, else light; a wrong guess only changes the look. Pinned by `theme.test.ts` "all transparent → the fallback" (Task 2), P5, and live V12-T2.
+3. **The theme read from the wrong layer.** A transparent page, or a site whose background sits on a fixed layer outside the selection's ancestors, makes Auto pick light on a dark page. **Seen in P5:** claude.ai's own-message 5 % white overlay. Expected: translucent layers are composited over the opaque one beneath; when nothing opaque is found, the popup uses the setting, else light; a wrong guess only changes the look. Pinned by `theme.test.ts` "a 5 % white overlay on rgb(25,25,25) is dark" and "all transparent → the fallback" (Task 2), the canvas-parser browser check (Task 2 step 2), and live V12-T2.
 4. **An Escape or a click-away that loses a draft** under the new box rules. Expected: text in the box is never discarded by Escape or by a click elsewhere in the popup. Pinned by `popup.test.ts` "a draft survives Esc and a click elsewhere" (Task 6).
 5. **A very small window** (360 × 400), or one resized while a moved popup sits near its edge. Expected: the whole popup stays on screen, footer included. Pinned by `placement.test.ts` "a 360 × 400 window keeps the whole popup on screen" (Task 8) and `drag.test.ts` "a window resize pulls it back" (Task 9).
 
@@ -633,7 +755,10 @@ The five failure modes most likely to bite, which the items imply but obvious te
 |---|---|---|
 | `src/content/explainSession.ts` (+ test) | create | One click's popup session: prepare, send, Simplify, follow-ups, retry, first run, switch, follow, drag state. Popup, port, settings, prepare and clock injected. |
 | `src/content/index.ts` | modify | Reads the selection and the page, starts a session. |
-| `src/content/ui/theme.ts` (+ test) | create | Tokens, `pickTheme`, `themeCss`, the contrast formula. Pure. |
+| `src/content/ui/theme.ts` (+ test) | create | Tokens, `pickTheme` (compositing), `themeCss`, the contrast formula. Pure. |
+| `src/content/ui/cssColor.ts` | create | `parseCssColor` via a 1 × 1 canvas (browser parsing of every CSS colour syntax). |
+| `src/sites/claude.ts`, `src/sites/claudeExclusions.ts` (+ `claudeToolUse.test.ts`) | modify / create | Multi-body answers with tool rows (section 14). |
+| `fixtures/claude-tool-use*.html` | create | P6 captures. |
 | `src/content/ui/mark.ts` (+ test) | create | `glossMark(size)`. |
 | `src/content/ui/popup.ts` (+ test) | modify | Structure, states, banner, card, box modes, drag/resize handles, a11y, motion. |
 | `src/content/ui/popupStyle.ts` | create | The popup's CSS, using only `var(--gl-*)`. |
@@ -663,7 +788,8 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
 
 | # | Task | Items | Depends on |
 |---|---|---|---|
-| 0 | Phase 0 probes P1–P5, plan finalised | all | — |
+| 0 | Phase 0 probes P1–P6, plan finalised | all | — |
+| 0b | **claude.ai tool-use rows (bug)** | 14 | P6 |
 | 1 | Session module | D8, M5, M9 | 0 |
 | 2 | Theme tokens, detection, setting, contrast tests | 9 | 1 |
 | 3 | Gloss mark; Explain button restyle | 13, 2 (look) | 2 |
@@ -675,7 +801,7 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
 | 9 | Drag, keyboard move, snap back, resize | 10 | 8 |
 | 10 | Follow on scroll | 4 | 8, 9 |
 | 11 | Close on chat switch | 3 | 1 |
-| 12 | Explain button vs chips | 2 | 3, P2 |
+| 12 | Explain button vs chips; button on scroll | 2, D13 | 3, P2, D13 |
 | 13 | Mixed formula selection | 6 | — |
 | 14 | v10 leftovers M1, M8 (with the new Escape rules) | 7 | 6 |
 | 15 | Independent whole-branch review | — | 1–14 |
@@ -685,6 +811,21 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
 
 - [ ] P1–P5 run; results pasted.
 - [ ] I write "Phase 0 results" here, finalise D5 (P2) and the theme rule (P5), and confirm the conflicts list with you. **Stop for your OK, then commit the plan.**
+
+### Task 0b: claude.ai answers with tool-use rows (section 14)
+
+Built first: it is a bug that blocks explanations on a common layout today (CLAUDE.md workflow rule 5: a reported bug is fixed within the current version).
+
+**Files:** modify `src/sites/claude.ts`; create `src/sites/claudeExclusions.ts`, `src/sites/claudeToolUse.test.ts`; add `fixtures/claude-tool-use*.html` (after the scan).
+
+**Interfaces:**
+- Produces: `CLAUDE_EXCLUSIONS: readonly { name: string; selector: string; reason: string; fixture: string }[]` and `bodiesOf(answer: Element): Element[]` (the outer Proses not inside an exclusion, in document order).
+- `SiteAdapter` does not change.
+
+- [ ] **Step 1:** Scan the P6 fixtures (email, name, avatar URLs, token-shaped strings); you look once; then they are tracked. Read the tool rows' structure and write the exclusion entries from it. **No selector is written from the description alone.**
+- [ ] **Step 2: Failing tests:** section 14's list.
+- [ ] **Step 3:** Implement: `unreadableBecause` no longer returns `'prose'` for several bodies; the content, blocks, paragraph and streaming paths read `bodiesOf`; a highlight in an exclusion gets the reason; text outside both is a structure-only warning.
+- [ ] **Step 4:** Suite (golden and the existing claude.ai tests unchanged), compile, build. Live B1/B2 on claude.ai and V12-C1 to V12-C5. Commit.
 
 ### Task 1: The session module (D8, M5, M9)
 
@@ -713,7 +854,9 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
   - `type ThemeName = 'light' | 'dark'`;
   - `type ThemeSetting = 'auto' | 'light' | 'dark'`;
   - `TOKENS: Record<ThemeName, Record<'surface' | 'surface2' | 'border' | 'controlBorder' | 'text' | 'muted' | 'strong' | 'strongText' | 'soft', string>>` (the spec's values; `strongText` is `#FFFFFF` / `#1B1C1E`);
-  - `pickTheme(backgrounds: string[], setting: ThemeSetting): ThemeName` (backgrounds from the highlight upward);
+  - `type Rgba = { r: number; g: number; b: number; a: number }` (0–255, `a` 0–1);
+  - `parseCssColor(css: string): Rgba | null` (in `cssColor.ts`, canvas-based);
+  - `pickTheme(layers: Rgba[], setting: ThemeSetting): ThemeName` (layers from the highlight upward; translucent ones composited onto the first opaque one beneath);
   - `themeCss(): string` (both modes, as `[data-theme=…]` blocks of `--gl-*`);
   - `contrastRatio(a: string, b: string): number`;
   - `Settings.theme: ThemeSetting` (`local:theme`, fallback `'auto'`).
@@ -726,12 +869,15 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
   - `outlined pills and the unfocused box use controlBorder; dividers and the popup edge use border`
   - `soft border ratio recorded`
   - `pickTheme: first opaque dark → dark`
-  - `rgba(…,0) and transparent skipped`
+  - `alpha-0 layers skipped`
+  - `a 5 % white overlay on rgb(25,25,25) is dark (claude.ai, P5)`
+  - `P5's colours: ChatGPT bubble rgb(23,62,118) dark, rgb(232,243,254) light; Gemini app span rgb(23,23,23) dark, rgb(242,240,240) light`
+  - `a 90 % white layer over black is light (compositing, not skipping)`
   - `all transparent → light, or the setting`
   - `setting light/dark wins over the page`
   - `no colour literal in src/content/ui outside theme.ts`
   - `options page saves and loads theme`
-- [ ] **Step 2:** Implement; the options page gets a "Popup theme: Auto (match the site) / Light / Dark" select.
+- [ ] **Step 2:** Implement; the options page gets a "Popup theme: Auto (match the site) / Light / Dark" select. Browser check (Playwright, real Chrome): `parseCssColor` on `hsl(none 0% 100% / 0.05)`, `rgb(25 25 25)`, `oklch(0.2 0 0)`, `color(srgb 0.1 0.1 0.1)` and `transparent` returns the expected RGBA (±2 per channel).
 - [ ] **Step 3:** Suite, compile, build. Commit.
 
 ### Task 3: The Gloss mark and the Explain button's look (new work 5; item 2's look)
@@ -872,9 +1018,9 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
   - `SiteAdapter.getSelectionChipRects?(): DOMRect[]` (its doc says it may only move our button);
   - `placeExplainButton(selection: { rect: Rect; lastLine: Rect }, chips: Rect[], viewport, button: { width: number; height: number }): { left: number; top: number }`.
 
-- [ ] **Step 1:** Scan the P2 fixtures for personal data; you look at them once; then they are tracked.
+- [ ] **Step 1:** The P2 fixtures were scanned on 2026-12-13 (clean; the Gemini app's trimmed to the chip). You look at them once; then they are tracked.
 - [ ] **Step 2: Failing tests:** section 2's list.
-- [ ] **Step 3:** Implement; the button checks again at P2's delays. Suite (golden unchanged), compile, build. Commit.
+- [ ] **Step 3:** Implement the chip readers, `placeExplainButton`, the mutation-observer re-placing while the button shows, and the D13 scroll behaviour. Suite (golden unchanged), compile, build. Commit.
 
 ### Task 13: Mixed formula selection (item 6; D12 A)
 
@@ -926,7 +1072,9 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
 - V12-B1: the button is a solid pill (dark on light pages, light on dark), 28 px tall, mark + "Explain".
 - V12-B2: one word, three lines: our button and the site's chip both fully visible. [N]
 - V12-B3: near the top and the bottom of the window: both visible.
-- V12-B4: after the chip appears late, our button is not under it.
+- V12-B4: after the chip appears late (ChatGPT, about 320 ms), our button is not under it.
+- V12-B4a: (A) a one-word and a three-line selection higher up, where the Ask Gemini chip shows **below**: our button is clear of it.
+- V12-B5: scroll with the Explain button showing: it moves with the selection, hides when the selection leaves the screen, and comes back with it (D13 A); it is never left over unrelated text.
 
 **Every state (section 12):**
 - V12-V1: loading: 3 grey lines, "Reading the chat…", Simplify greyed, no button or box.
@@ -1001,6 +1149,13 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
 - V12-M2: a selection starting inside a formula: that formula raw, whole ones replaced.
 - V12-M3: a whole formula alone: still its TeX.
 
+**claude.ai tool-use answers (section 14), claude.ai only, light and dark:**
+- V12-C1: highlight answer text after a tool row: a normal explanation (no "more than one text body").
+- V12-C2: highlight inside a tool row: the one-sentence reason.
+- V12-C3: `__glossPrompt()` on that answer: the message holds every body in order and no tool-row text; the message numbers are right.
+- V12-C4: highlight in the answer after a tool-use answer: the tool-use answer appears as a nearby message (before, it was missing).
+- V12-C5: `__glossDumpChunks()`: the tool-use answer is indexed.
+
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).
 - V12-K2: Get a free key opens Google AI Studio's key page.
@@ -1016,4 +1171,4 @@ Execution: **a fresh implementer and a fresh reviewer per task** (superpowers:su
 - **New work (2026-12-13):** 1 theme → section 9, Task 2, P5, V12-T*; 2 drag → section 10, Task 9, V12-D*; 3 follow-up box → section 11, Task 6, V12-U*; 4 restyle → section 12, Tasks 4–5, V12-V*; 5 mark → section 13, Task 3, V12-L1.
 - **Spec picks with no new-work item, built anyway (each "My pick" is a requirement):** resize, keyboard move and snap back (Task 9); ⓘ context details, ↓ New pill, scrollbar/fade (Tasks 4–5); motion, focus, dialog role and live region (Task 5); the theme setting (Task 2). The spec's "later" options (Stop button, text size control) are not built.
 - **Rules:** fixtures for chips (P2, Task 12); the signal rule (Global Constraints); golden test in every task; three sites × light/dark, plus narrow and sheet lines.
-- **Open until Phase 0 and your answer:** D5's final form (P2); the theme rule (P5); the 17 conflicts above.
+- **Phase 0 (2026-12-13):** D5 final (section 2), the theme rule corrected (section 9), a new bug (section 14, Task 0b), a new decision (D13). D13 answered (A). Still open: P6, P4, P3 (c), P1 narrow, P5 claude.ai light.
