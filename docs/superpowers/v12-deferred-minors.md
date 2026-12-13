@@ -17,3 +17,14 @@
 
 ## Found in the Task 0b live run (2026-12-13)
 - W1 (wording): the search helpers (__glossSearch / __glossHybrid coverage line) print "indexed 4 of ~4 messages in this chat — scroll through more of it to include it in search" even when every message is indexed. Drop the "scroll" hint when nothing is missing.
+
+## Task 0b fix 2 (review of 4699c02..f0213c0)
+- Critical, sent to fix round 1: the live start (" +3", 3) was still refused, because the chip ends in a hidden icon glyph (U+E015 in `[data-cds="Icon"]`, aria-hidden, opacity-0) that the strict count treated as a selected character; the "live case" test started at the icon node. Ruling: icon-component text (`[data-cds="Icon"]`) is not a character a user selects, so it doesn't count; whitespace and all other characters still count. Not widened to aria-hidden, because KaTeX glyphs are aria-hidden. Cost if wrong: a selection that starts before a visible icon could still be explained (the icon's text never reaches the highlight anyway, since excluded text is dropped).
+- Deferred: M6 (outermostExcludedElementAt repeats exclusionAt's walk; an inline indexOf helper); M7 (__glossHybrid uses the unadjusted range, debug only).
+- Fix round 2 ruling: `.sr-only` text (the tool row's screen-reader repeat of its title) also doesn't count, for the same reason; only in the zero-width count, never for reading or indexing. When a boundary moved, the highlight is cleaned from the ORIGINAL range (selectionWithoutExcluded drops the icon glyph, chip and sr-only text).
+- Re-review of rounds 1–2 (f0213c0..53e9484): all findings ADDRESSED, no new Critical/Important. New minors, deferred:
+  - the cleaned highlight joins blocks with "\n" where the browser gives "\n\n" (already true for any selection crossing a chip);
+  - the cleaned highlight reads DOM text, so CSS-hidden answer text that is not an exclusion would get in (already true before);
+  - a chip-edge drag whose visible part is exactly one formula gets its TeX via the fully-covered rule rather than formulaSelected (same text expected; no fixture check);
+  - ICON / HIDDEN_TEXT use closest(), which could match above the excluded part (cannot misfire in practice).
+- Task 0b fix 2: complete (commits 4699c02..53e9484, review clean after 2 fix rounds).
