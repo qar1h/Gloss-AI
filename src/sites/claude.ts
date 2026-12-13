@@ -41,8 +41,8 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
-import { formulaSelected, selectedText } from './formulaSelection';
-import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, withoutExcluded } from './claudeExclusions';
+import { comparePoints, formulaSelected, selectedText } from './formulaSelection';
+import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, outermostExcludedElementAt, withoutExcluded } from './claudeExclusions';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
@@ -336,6 +336,44 @@ function bodyAt(node: Node): Element | null {
   return answer ? (bodiesOf(answer).find((body) => body.contains(node)) ?? null) : null;
 }
 
+/** The outermost excluded element of the answer that holds `node`, or null (not in an answer, or in no exclusion). */
+function excludedElementAt(node: Node): Element | null {
+  const answer = closestRow(node)?.querySelector(ASSISTANT_MESSAGE);
+  return answer ? outermostExcludedElementAt(node, answer) : null;
+}
+
+/** True when the visible text between the two boundaries is empty. Strict: whitespace is a character. */
+function holdsNoText(startNode: Node, startOffset: number, endNode: Node, endOffset: number, within: Node): boolean {
+  const pieces = selectedText({ startContainer: startNode, startOffset, endContainer: endNode, endOffset, commonAncestorContainer: within });
+  return pieces.every((p) => p.text === '' || p.node.parentElement?.closest(NON_TEXT_SELECTOR));
+}
+
+/**
+ * A selection boundary at the very edge of an excluded part (a source chip, a tool row), with zero
+ * of its characters selected, is moved just outside it; otherwise the selection is left as it is
+ * (SiteAdapter.adjustSelection). `range` is never touched: the result is `range` itself or a clone.
+ */
+function adjustSelectionAroundExclusions(range: Range): Range {
+  const startPart = excludedElementAt(range.startContainer);
+  const endPart = excludedElementAt(range.endContainer);
+  // Start: no character of the part between the start and the part's end. End: none between the part's start and the end.
+  const moveStart =
+    startPart !== null && holdsNoText(range.startContainer, range.startOffset, startPart, startPart.childNodes.length, startPart);
+  const moveEnd = endPart !== null && holdsNoText(endPart, 0, range.endContainer, range.endOffset, endPart);
+  if (!moveStart && !moveEnd) return range;
+
+  const indexOf = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode);
+  const start = moveStart ? { node: startPart!.parentNode!, offset: indexOf(startPart!) + 1 } : { node: range.startContainer, offset: range.startOffset };
+  const end = moveEnd ? { node: endPart!.parentNode!, offset: indexOf(endPart!) } : { node: range.endContainer, offset: range.endOffset };
+  // Empty or inverted after the move: keep the selection as it was.
+  if (comparePoints(start.node, start.offset, end.node, end.offset) >= 0) return range;
+
+  const adjusted = range.cloneRange();
+  if (moveStart) adjusted.setStartAfter(startPart!);
+  if (moveEnd) adjusted.setEndBefore(endPart!);
+  return adjusted;
+}
+
 /** What a highlight inside an excluded part gets in the popup instead of an explanation. */
 const EXCLUDED_REASONS: Record<string, string> = {
   'tool row': "This is one of Claude's tool steps, not part of its answer, so I don't explain it.",
@@ -554,6 +592,10 @@ export const claudeAdapter: SiteAdapter = {
       selectedPath: pathFrom(start, row),
     });
     return why;
+  },
+
+  adjustSelection(range: Range): Range {
+    return adjustSelectionAroundExclusions(range);
   },
 
   getFormulaHighlight(range: Range): string | null {

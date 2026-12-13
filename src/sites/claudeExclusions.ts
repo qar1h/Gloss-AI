@@ -74,6 +74,21 @@ export function exclusionAt(node: Node, within: Element): ClaudeExclusion | null
   return null;
 }
 
+/**
+ * The OUTERMOST excluded element `node` is inside, looking no higher than `within` (an answer), or
+ * null. Exclusions nest (a chip's text is in spans inside `[data-citations]`), and moving a
+ * selection boundary outside "the" part has to clear all of it.
+ */
+export function outermostExcludedElementAt(node: Node, within: Element): Element | null {
+  if (!within.contains(node)) return null;
+  const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  let found: Element | null = null;
+  for (let el = start; el && el !== within.parentElement; el = el.parentElement) {
+    if (el.matches(EXCLUDED_SELECTOR)) found = el;
+  }
+  return found;
+}
+
 /** The answer's bodies: its outer Proses that are not inside an exclusion, in document order. */
 export function bodiesOf(answer: Element): Element[] {
   return Array.from(answer.querySelectorAll(PROSE)).filter((prose) => {

@@ -44,18 +44,23 @@ export function rawFocalForMessage(message: SiteMessage, highlight: string, para
  * nothing to say (the click then does nothing). The message having
  * been found but refused is the id guard above; anything else is the adapter's to explain.
  */
-export function whyNotExplainable(range: Range): string | null {
+export function whyNotExplainable(selected: Range): string | null {
   const adapter = requireAdapter();
+  const range = adapter.adjustSelection?.(selected) ?? selected; // the same range the click reads (readRawFocal)
   if (adapter.getMessageForNode(range.startContainer)) {
     return 'I found this message, but its position on the page looks wrong, so I did not use it. The console has details.';
   }
   return adapter.explainBlockedReason?.(range.startContainer) ?? null;
 }
 
-export function readRawFocal(range: Range, highlight: string): RawFocal | null {
-  const message = requireAdapter().getMessageForNode(range.startContainer);
+export function readRawFocal(selected: Range, highlight: string): RawFocal | null {
+  const adapter = requireAdapter();
+  // A boundary at the very edge of a part that is not the answer (a source chip) moves just outside
+  // it, so a zero-width overlap is not read as a selection inside that part. Never mutates `selected`.
+  const range = adapter.adjustSelection?.(selected) ?? selected;
+  const message = adapter.getMessageForNode(range.startContainer);
   if (!message) return null;
   // A selection that is all one formula is sent as that formula's source, not as its glyphs.
-  const formula = requireAdapter().getFormulaHighlight?.(range) ?? null;
-  return rawFocalForMessage(message, formula ?? highlight, requireAdapter().getParagraphAround(range));
+  const formula = adapter.getFormulaHighlight?.(range) ?? null;
+  return rawFocalForMessage(message, formula ?? highlight, adapter.getParagraphAround(range));
 }

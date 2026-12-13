@@ -1,0 +1,285 @@
+// v12 Task 0b fix 2: a zero-width overlap with an excluded part (claude.ai). Seen live 2026-12-13: a
+// drag that starts in the blank space right after a source chip at the end of a paragraph ("...
+// sciencedaily.com +3") lands its start INSIDE the chip's last text node, at its very end. Nothing
+// of the chip is selected, but the click was refused with the source-link reason. The adapter's
+// `adjustSelection` moves such a boundary just outside the part, strictly (zero characters, not
+// "only whitespace"), and readFocal applies it once for the click and for __glossPrompt().
+//
+// Real fixtures (claude-tool-use.html, claude-tool-use-2.html). linkedom's Range is incomplete, so
+// the tests use a small stand-in with the methods Chrome's Range has and the adapter calls
+// (cloneRange, setStartAfter, setEndBefore, setStart, setEnd).
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseHTML } from 'linkedom';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { selectedText } from './formulaSelection';
+import type { SiteAdapter } from './types';
+
+const site = vi.hoisted(() => ({ adapter: null as unknown }));
+vi.mock('@/sites', () => ({ requireAdapter: () => site.adapter }));
+
+let adapter: Required<SiteAdapter>;
+let readRawFocal: (range: Range, highlight: string) => import('@/context/types').RawFocal | null;
+let whyNotExplainable: (range: Range) => string | null;
+
+beforeAll(async () => {
+  loadDom('<div></div>');
+  adapter = (await import('./claude')).claudeAdapter as Required<SiteAdapter>;
+  site.adapter = adapter;
+  ({ readRawFocal, whyNotExplainable } = await import('../content/readFocal'));
+});
+
+function loadDom(bodyHtml: string): Document {
+  const { document, window } = parseHTML(`<!doctype html><html><body>${bodyHtml}</body></html>`);
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.document = document;
+  g.Node = (window as unknown as { Node: unknown }).Node;
+  g.location = { pathname: '/chat/selection-edge' };
+  return document as unknown as Document;
+}
+
+const read = (name: string) => readFileSync(resolve(__dirname, '../../fixtures', name), 'utf8').replace(/\r\n/g, '\n');
+const TOOL = read('claude-tool-use.html');
+const TOOL2 = read('claude-tool-use-2.html');
+
+const ANSWER = '[data-cds="AssistantMessage"]';
+const PROSE = '[data-cds="Prose"]';
+const CHIP = '[data-citations]';
+const TOOL_ROW = '[data-testid="TurnStatus"]';
+const TOOL_REASON = "This is one of Claude's tool steps, not part of its answer, so I don't explain it.";
+const CHIP_REASON = "This is a source link, not part of Claude's answer, so I don't explain it.";
+
+const row = (doc: Document, i: number) => doc.querySelector<HTMLElement>(`[data-testid="transcript-row"][data-index="${i}"]`)!;
+
+/** Every text node under `el`, empty and whitespace-only ones included. */
+function allTexts(el: Node): Text[] {
+  const out: Text[] = [];
+  const walker = (el.ownerDocument ?? (el as Document)).createTreeWalker(el, 4);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n as Text);
+  return out;
+}
+
+const indexIn = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode);
+
+/** The few parts of a browser Range this code uses, with the live behaviour of the boundary setters. */
+class FakeRange {
+  constructor(
+    public startContainer: Node,
+    public startOffset: number,
+    public endContainer: Node,
+    public endOffset: number,
+  ) {}
+  get commonAncestorContainer(): Node {
+    for (let n: Node | null = this.startContainer; n; n = n.parentNode) if (n.contains(this.endContainer)) return n;
+    throw new Error('no common ancestor');
+  }
+  cloneRange() {
+    return new FakeRange(this.startContainer, this.startOffset, this.endContainer, this.endOffset);
+  }
+  setStart(node: Node, offset: number) {
+    this.startContainer = node;
+    this.startOffset = offset;
+  }
+  setEnd(node: Node, offset: number) {
+    this.endContainer = node;
+    this.endOffset = offset;
+  }
+  setStartAfter(node: Node) {
+    this.setStart(node.parentNode!, indexIn(node) + 1);
+  }
+  setEndBefore(node: Node) {
+    this.setEnd(node.parentNode!, indexIn(node));
+  }
+  toString() {
+    return selectedText(this as unknown as Range).map((p) => p.text).join('');
+  }
+}
+
+const range = (sc: Node, so: number, ec: Node, eo: number) => new FakeRange(sc, so, ec, eo) as unknown as Range;
+const bounds = (r: Range) => [r.startContainer, r.startOffset, r.endContainer, r.endOffset] as const;
+
+/** The first source chip of the web-search answer, the paragraph it ends, and the paragraph after it. */
+function chipCase() {
+  const doc = loadDom(TOOL2);
+  const chip = row(doc, 1).querySelector(CHIP)!;
+  const p = chip.closest('p')!;
+  const next = p.nextElementSibling as Element;
+  expect(next.tagName).toBe('P');
+  expect(p.lastElementChild).toBe(chip); // the chip really ends its paragraph
+  const chipTexts = allTexts(chip);
+  const nextText = allTexts(next).find((t) => t.data.trim().length > 12)!;
+  const prevText = allTexts(p).filter((t) => !t.parentElement!.closest(CHIP)).find((t) => t.data.trim().length > 12)!;
+  return { doc, chip, p, next, chipTexts, nextText, prevText };
+}
+
+describe('claude.ai: a zero-width overlap with a source chip is not a selection inside it', () => {
+  it('the live case: a drag from the very end of the chip into the next paragraph is explained, with answer text only', () => {
+    const { chipTexts, nextText } = chipCase();
+    const last = chipTexts.at(-1)!;
+    const original = range(last, last.data.length, nextText, 10);
+    const highlight = original.toString();
+    expect(highlight.length).toBeGreaterThan(0);
+    expect(highlight).not.toContain('sciencedaily.com'); // the browser's own text has none of the chip: zero characters of it
+
+    expect(adapter.getMessageForNode(original.startContainer)).toBeNull(); // the bug: today this start is refused
+    const focal = readRawFocal(original, highlight);
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+    expect(focal!.highlight).toBe(highlight);
+    expect(focal!.paragraph).not.toContain('sciencedaily.com');
+    expect(focal!.paragraph).not.toMatch(/\+\d\b/);
+    expect(focal!.paragraph).toContain(nextText.data.slice(0, 10));
+    expect(whyNotExplainable(original)).not.toBe(CHIP_REASON);
+  });
+
+  it('the mirror: a drag from an earlier paragraph to the very start of the chip is explained, with answer text only', () => {
+    const { chipTexts, prevText } = chipCase();
+    const first = chipTexts[0]!;
+    const original = range(prevText, 3, first, 0);
+    const highlight = original.toString();
+    expect(highlight.length).toBeGreaterThan(0);
+    expect(highlight).not.toContain('sciencedaily.com');
+    const adjusted = adapter.adjustSelection(original);
+    expect(adjusted.endContainer).not.toBe(first); // the end now sits just outside the chip
+    expect(adapter.getFormulaHighlight(adjusted)).toBeNull(); // nothing of the chip is touched, so the text is the browser's
+    const focal = readRawFocal(original, highlight);
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+    expect(focal!.highlight).toBe(highlight);
+    expect(focal!.paragraph).not.toContain('sciencedaily.com');
+    expect(focal!.paragraph).not.toMatch(/\+\d\b/);
+  });
+
+  it('real chip characters are still refused (start inside the chip, one character selected) with the source-link reason', () => {
+    const { chipTexts, nextText } = chipCase();
+    const last = chipTexts.at(-1)!;
+    const original = range(last, last.data.length - 1, nextText, 10);
+    expect(adapter.adjustSelection(original)).toBe(original); // nothing moves
+    expect(readRawFocal(original, original.toString())).toBeNull();
+    expect(whyNotExplainable(original)).toBe(CHIP_REASON);
+  });
+
+  it('the mirror with a real chip character (end one character into the chip) keeps today\'s behaviour: the chip text is dropped from the highlight', () => {
+    const { chipTexts, prevText } = chipCase();
+    const first = chipTexts[0]!;
+    const original = range(prevText, 3, first, 1);
+    expect(adapter.adjustSelection(original)).toBe(original);
+    const highlight = adapter.getFormulaHighlight(original);
+    expect(highlight).not.toBeNull();
+    expect(highlight!.length).toBeLessThan(original.toString().length); // the chip's character is dropped
+  });
+
+  it('strict: a chip boundary with only whitespace after it is NOT zero-width, so it is still refused', () => {
+    const { chipTexts, nextText } = chipCase();
+    const last = chipTexts.at(-1)!;
+    const spaced = last.data + ' ';
+    last.data = spaced;
+    const original = range(last, spaced.length - 1, nextText, 10); // selects the one trailing space of the chip
+    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(readRawFocal(original, original.toString())).toBeNull();
+    expect(whyNotExplainable(original)).toBe(CHIP_REASON);
+  });
+
+  it('an element boundary at the end of the chip (the chip element, past its last child) also counts as zero-width', () => {
+    const { chip, nextText } = chipCase();
+    const original = range(chip, chip.childNodes.length, nextText, 10);
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+  });
+
+  it('uses the outermost excluded part: the start in an inner span of the chip moves out of the whole chip', () => {
+    const { chip, p, chipTexts, nextText } = chipCase();
+    const adjusted = adapter.adjustSelection(range(chipTexts.at(-1)!, chipTexts.at(-1)!.data.length, nextText, 10));
+    expect(chip.contains(adjusted.startContainer)).toBe(false);
+    expect(adjusted.startContainer).toBe(p);
+    expect(adjusted.startOffset).toBe(indexIn(chip) + 1);
+  });
+
+  it('does not mutate the range it is given', () => {
+    const { chipTexts, nextText, prevText } = chipCase();
+    const last = chipTexts.at(-1)!;
+    for (const original of [range(last, last.data.length, nextText, 10), range(prevText, 3, chipTexts[0]!, 0)]) {
+      const before = bounds(original);
+      const adjusted = adapter.adjustSelection(original);
+      expect(adjusted).not.toBe(original);
+      expect(bounds(original)).toEqual(before);
+    }
+  });
+
+  it('a range that would end up collapsed or inverted is returned unchanged', () => {
+    const { chip, chipTexts } = chipCase();
+    const last = chipTexts.at(-1)!;
+    // Start at the very end of the chip and end at the very start of it: already inverted, and
+    // moving the start after the chip and the end before it would leave them even further apart.
+    const inverted = range(last, last.data.length, chipTexts[0]!, 0);
+    expect(adapter.adjustSelection(inverted)).toBe(inverted);
+    // Start at the end of the chip and end at the end of the same chip: zero characters, collapses.
+    const collapsed = range(last, last.data.length, last, last.data.length);
+    expect(adapter.adjustSelection(collapsed)).toBe(collapsed);
+    expect(chip.contains(collapsed.startContainer)).toBe(true);
+  });
+
+  it('a selection that touches no excluded part is returned as it is', () => {
+    const { next, nextText } = chipCase();
+    const plain = range(nextText, 2, allTexts(next).at(-1)!, 3);
+    expect(adapter.adjustSelection(plain)).toBe(plain);
+  });
+});
+
+describe('claude.ai: a zero-width overlap with a tool row', () => {
+  function toolCase() {
+    const doc = loadDom(TOOL);
+    const answer = row(doc, 1).querySelector(ANSWER)!;
+    const status = answer.querySelector(TOOL_ROW)!;
+    const statusTexts = allTexts(status);
+    const body = Array.from(answer.querySelectorAll(PROSE)).find((b) => !b.closest(TOOL_ROW))!;
+    const bodyText = allTexts(body).find((t) => t.data.trim().length > 12)!;
+    return { status, statusTexts, bodyText };
+  }
+
+  it('a drag from the very end of a tool row into the answer is explained', () => {
+    const { statusTexts, bodyText } = toolCase();
+    const last = statusTexts.at(-1)!;
+    const original = range(last, last.data.length, bodyText, 10);
+    expect(adapter.getMessageForNode(original.startContainer)).toBeNull(); // refused today
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+    expect(focal!.highlight).not.toContain('Settling where');
+    expect(focal!.paragraph).not.toContain('Settling where');
+  });
+
+  it('one tool-row character selected is still refused, with the tool-step reason', () => {
+    const { statusTexts, bodyText } = toolCase();
+    const last = statusTexts.at(-1)!;
+    const original = range(last, last.data.length - 1, bodyText, 10);
+    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(readRawFocal(original, original.toString())).toBeNull();
+    expect(whyNotExplainable(original)).toBe(TOOL_REASON);
+  });
+
+  it('the mirror: an answer-to-tool-row drag ending at the very start of the row is explained', () => {
+    const doc = loadDom(TOOL);
+    const answer = row(doc, 1).querySelector(ANSWER)!;
+    const second = Array.from(answer.querySelectorAll(TOOL_ROW))[1]!; // "Used a tool", between two bodies
+    const first = allTexts(second)[0]!;
+    const body = Array.from(answer.querySelectorAll(PROSE)).find((b) => !b.closest(TOOL_ROW))!;
+    const startText = allTexts(body).find((t) => t.data.trim().length > 12)!;
+    const original = range(startText, 2, first, 0);
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+    expect(focal!.highlight).not.toContain('Used a tool');
+  });
+});
+
+describe('the other sites do not have the hook', () => {
+  it('ChatGPT and the Gemini app adapters leave the range alone (they define no adjustSelection)', async () => {
+    const { chatgptAdapter } = await import('./chatgpt');
+    const { geminiAppAdapter } = await import('./geminiApp');
+    expect(chatgptAdapter.adjustSelection).toBeUndefined();
+    expect(geminiAppAdapter.adjustSelection).toBeUndefined();
+  });
+});

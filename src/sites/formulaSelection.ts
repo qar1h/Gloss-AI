@@ -17,8 +17,45 @@ export interface SelectionBoundaries {
 }
 
 const TEXT_NODE = 3;
-const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
-const PRECEDING = 2; // Node.DOCUMENT_POSITION_PRECEDING
+
+/** The nodes from the root down to `node`, inclusive. */
+function pathTo(node: Node): Node[] {
+  const path: Node[] = [];
+  for (let n: Node | null = node; n; n = n.parentNode) path.unshift(n);
+  return path;
+}
+
+/**
+ * Whether `a` comes before `b` in document order (an ancestor before its descendants). Worked out from
+ * the two paths to the root instead of `compareDocumentPosition`, which linkedom (the test DOM) gets
+ * wrong for nodes at different depths. Same answer as the browser's for every pair of nodes in one tree.
+ */
+function precedes(a: Node, b: Node): boolean {
+  if (a === b) return false;
+  const pa = pathTo(a);
+  const pb = pathTo(b);
+  let i = 0;
+  while (i < pa.length && i < pb.length && pa[i] === pb[i]) i++;
+  if (i === pa.length) return true; // a is an ancestor of b
+  if (i === pb.length) return false; // b is an ancestor of a
+  const siblings = Array.from(pa[i]!.parentNode!.childNodes);
+  return siblings.indexOf(pa[i] as ChildNode) < siblings.indexOf(pb[i] as ChildNode);
+}
+
+/**
+ * Where two DOM boundary points sit: negative when (aNode, aOffset) is before (bNode, bOffset), 0 when
+ * they are the same point, positive when after (the DOM spec's "position of a boundary point").
+ */
+export function comparePoints(aNode: Node, aOffset: number, bNode: Node, bOffset: number): number {
+  if (aNode === bNode) return aOffset - bOffset;
+  if (aNode.contains(bNode)) {
+    let child: Node = bNode;
+    while (child.parentNode !== aNode) child = child.parentNode!;
+    return aOffset <= Array.from(aNode.childNodes).indexOf(child as ChildNode) ? -1 : 1;
+  }
+  if (bNode.contains(aNode)) return -comparePoints(bNode, bOffset, aNode, aOffset);
+  return precedes(aNode, bNode) ? -1 : 1;
+}
 
 function textNodesIn(root: Node): Text[] {
   if (root.nodeType === TEXT_NODE) return [root as Text];
@@ -38,8 +75,8 @@ function startOf(texts: Text[], container: Node, offset: number): { i: number; a
   }
   const ref = container.childNodes[offset];
   const i = ref
-    ? texts.findIndex((t) => t === ref || ref.contains(t) || (ref.compareDocumentPosition(t) & FOLLOWING) !== 0)
-    : texts.findIndex((t) => !container.contains(t) && (container.compareDocumentPosition(t) & FOLLOWING) !== 0);
+    ? texts.findIndex((t) => t === ref || ref.contains(t) || precedes(ref, t))
+    : texts.findIndex((t) => !container.contains(t) && precedes(container, t));
   return i === -1 ? null : { i, at: 0 };
 }
 
@@ -53,8 +90,8 @@ function endOf(texts: Text[], container: Node, offset: number): { i: number; at:
   let i = -1;
   texts.forEach((t, k) => {
     const before = ref
-      ? t === ref || ref.contains(t) || (ref.compareDocumentPosition(t) & PRECEDING) !== 0
-      : !container.contains(t) && (container.compareDocumentPosition(t) & PRECEDING) !== 0;
+      ? t === ref || ref.contains(t) || precedes(t, ref)
+      : !container.contains(t) && precedes(t, container);
     if (before) i = k;
   });
   return i === -1 ? null : { i, at: texts[i]!.data.length };

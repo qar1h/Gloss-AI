@@ -8,11 +8,17 @@ const state = vi.hoisted(() => ({
   message: null as unknown,
   reason: undefined as undefined | (() => string | null),
   formula: undefined as undefined | (() => string | null),
+  adjust: undefined as undefined | ((r: unknown) => unknown),
+  seen: [] as unknown[],
 }));
 
 vi.mock('@/sites', () => ({
   requireAdapter: () => ({
-    getMessageForNode: () => state.message,
+    getMessageForNode: (node: unknown) => {
+      state.seen.push(node);
+      return state.message;
+    },
+    ...(state.adjust ? { adjustSelection: state.adjust } : {}),
     ...(state.reason ? { explainBlockedReason: state.reason } : {}),
     ...(state.formula ? { getFormulaHighlight: state.formula } : {}),
     getUserQuestionFor: () => ({ message: null, status: 'none' }),
@@ -30,6 +36,8 @@ beforeEach(() => {
   state.message = null;
   state.reason = undefined;
   state.formula = undefined;
+  state.adjust = undefined;
+  state.seen = [];
 });
 
 describe('whyNotExplainable', () => {
@@ -67,5 +75,33 @@ describe('readRawFocal: the highlight of a selection that is all one formula', (
     expect(readRawFocal(range, 'plain words')?.highlight).toBe('plain words');
     state.formula = () => null;
     expect(readRawFocal(range, 'plain words')?.highlight).toBe('plain words');
+  });
+});
+
+// A site may move a selection boundary that only touches a part that is not the answer (claude.ai: a
+// source chip). Both the click and the dry run go through these two functions, so both see it.
+describe('the site\'s adjustSelection hook', () => {
+  const original = { startContainer: { name: 'in the chip' } } as unknown as Range;
+  const adjusted = { startContainer: { name: 'after the chip' } } as unknown as Range;
+
+  it('readRawFocal reads the message from the adjusted range, and leaves the given range alone', () => {
+    state.message = { id: '3', role: 'assistant', element: {} };
+    state.adjust = () => adjusted;
+    expect(readRawFocal(original, 'words')).not.toBeNull();
+    expect(state.seen).toEqual([adjusted.startContainer]);
+    expect((original.startContainer as unknown as { name: string }).name).toBe('in the chip');
+  });
+
+  it('whyNotExplainable asks the site about the adjusted range too', () => {
+    state.adjust = () => adjusted;
+    state.reason = () => 'a reason';
+    whyNotExplainable(original);
+    expect(state.seen).toEqual([adjusted.startContainer]);
+  });
+
+  it('a site without the hook is read as before', () => {
+    state.message = { id: '3', role: 'assistant', element: {} };
+    readRawFocal(original, 'words');
+    expect(state.seen).toEqual([original.startContainer]);
   });
 });
