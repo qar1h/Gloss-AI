@@ -57,6 +57,15 @@ const USER_MESSAGE = '[data-cds="UserMessage"]';
 const ASSISTANT_MESSAGE = '[data-cds="AssistantMessage"]';
 const USER_TEXT_SELECTOR = `${USER_MESSAGE} [data-testid="user-message"]`;
 const OLD_ASSISTANT_TEXT_SELECTOR = `${PROSE} [data-perf-reply-text]`;
+/**
+ * claude.ai's icon component: a one-character private-use glyph from an icon font, sitting in
+ * `aria-hidden` wrappers, e.g. at the end of every source chip (`<span data-cds="Icon">\uf003</span>`
+ * after the " +3") and in each tool row's button. It is not text a user can see or select as text, so
+ * it does not count as a character when deciding that a selection boundary touches an excluded part
+ * with zero characters (`adjustSelection`). Deliberately NOT all `[aria-hidden="true"]`: KaTeX marks
+ * its visible glyphs `aria-hidden` too. Read off claude-tool-use-2.html and claude-tool-use.html.
+ */
+const ICON = '[data-cds="Icon"]';
 const DISPLAY_MATH = '.katex-display';
 const FORMULA = '.katex';
 const TEX_SOURCE = 'annotation[encoding="application/x-tex"]';
@@ -342,10 +351,14 @@ function excludedElementAt(node: Node): Element | null {
   return answer ? outermostExcludedElementAt(node, answer) : null;
 }
 
-/** True when the visible text between the two boundaries is empty. Strict: whitespace is a character. */
+/**
+ * True when no character a user can see lies between the two boundaries: only empty text nodes,
+ * text in style/script and the like, and icon-font glyphs (ICON) do not count. Strict otherwise:
+ * whitespace is a character.
+ */
 function holdsNoText(startNode: Node, startOffset: number, endNode: Node, endOffset: number, within: Node): boolean {
   const pieces = selectedText({ startContainer: startNode, startOffset, endContainer: endNode, endOffset, commonAncestorContainer: within });
-  return pieces.every((p) => p.text === '' || p.node.parentElement?.closest(NON_TEXT_SELECTOR));
+  return pieces.every((p) => p.text === '' || p.node.parentElement?.closest(NON_TEXT_SELECTOR) || p.node.parentElement?.closest(ICON));
 }
 
 /**

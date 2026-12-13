@@ -26,16 +26,17 @@ function pathTo(node: Node): Node[] {
 }
 
 /**
- * Whether `a` comes before `b` in document order (an ancestor before its descendants). Worked out from
- * the two paths to the root instead of `compareDocumentPosition`, which linkedom (the test DOM) gets
- * wrong for nodes at different depths. Same answer as the browser's for every pair of nodes in one tree.
+ * Whether the node at the end of path `pa` comes before the node at the end of path `pb` in document
+ * order (an ancestor before its descendants). Worked out from the two paths to the root instead of
+ * `compareDocumentPosition`, which linkedom (the test DOM) gets wrong for nodes at different depths.
+ * Same answer as the browser's for every pair of nodes in one tree. Callers that compare one node
+ * with many compute its path once. Nodes with no common root (not in one tree) are not ordered: false.
  */
-function precedes(a: Node, b: Node): boolean {
-  if (a === b) return false;
-  const pa = pathTo(a);
-  const pb = pathTo(b);
+function precedes(pa: Node[], pb: Node[]): boolean {
+  if (pa[0] !== pb[0]) return false;
   let i = 0;
   while (i < pa.length && i < pb.length && pa[i] === pb[i]) i++;
+  if (i === pa.length && i === pb.length) return false; // the same node
   if (i === pa.length) return true; // a is an ancestor of b
   if (i === pb.length) return false; // b is an ancestor of a
   const siblings = Array.from(pa[i]!.parentNode!.childNodes);
@@ -43,8 +44,11 @@ function precedes(a: Node, b: Node): boolean {
 }
 
 /**
- * Where two DOM boundary points sit: negative when (aNode, aOffset) is before (bNode, bOffset), 0 when
- * they are the same point, positive when after (the DOM spec's "position of a boundary point").
+ * Where two DOM boundary points sit: negative when (aNode, aOffset) is before (bNode, bOffset),
+ * positive when after (the DOM spec's "position of a boundary point"). Zero only when both are the
+ * same container at the same offset; two different containers are never reported as 0 (the same
+ * place can be written two ways, as (parent, i) and as the start of child i). Points in different
+ * trees are not ordered and compare as after.
  */
 export function comparePoints(aNode: Node, aOffset: number, bNode: Node, bOffset: number): number {
   if (aNode === bNode) return aOffset - bOffset;
@@ -54,7 +58,7 @@ export function comparePoints(aNode: Node, aOffset: number, bNode: Node, bOffset
     return aOffset <= Array.from(aNode.childNodes).indexOf(child as ChildNode) ? -1 : 1;
   }
   if (bNode.contains(aNode)) return -comparePoints(bNode, bOffset, aNode, aOffset);
-  return precedes(aNode, bNode) ? -1 : 1;
+  return precedes(pathTo(aNode), pathTo(bNode)) ? -1 : 1;
 }
 
 function textNodesIn(root: Node): Text[] {
@@ -74,9 +78,10 @@ function startOf(texts: Text[], container: Node, offset: number): { i: number; a
     return i === -1 ? null : { i, at: offset };
   }
   const ref = container.childNodes[offset];
+  const from = pathTo(ref ?? container); // once, not per text node
   const i = ref
-    ? texts.findIndex((t) => t === ref || ref.contains(t) || precedes(ref, t))
-    : texts.findIndex((t) => !container.contains(t) && precedes(container, t));
+    ? texts.findIndex((t) => t === ref || ref.contains(t) || precedes(from, pathTo(t)))
+    : texts.findIndex((t) => !container.contains(t) && precedes(from, pathTo(t)));
   return i === -1 ? null : { i, at: 0 };
 }
 
@@ -87,11 +92,12 @@ function endOf(texts: Text[], container: Node, offset: number): { i: number; at:
     return i === -1 ? null : { i, at: offset };
   }
   const ref = offset > 0 ? container.childNodes[offset - 1] : null;
+  const to = pathTo(ref ?? container); // once, not per text node
   let i = -1;
   texts.forEach((t, k) => {
     const before = ref
-      ? t === ref || ref.contains(t) || precedes(t, ref)
-      : !container.contains(t) && precedes(t, container);
+      ? t === ref || ref.contains(t) || precedes(pathTo(t), to)
+      : !container.contains(t) && precedes(pathTo(t), to);
     if (before) i = k;
   });
   return i === -1 ? null : { i, at: texts[i]!.data.length };

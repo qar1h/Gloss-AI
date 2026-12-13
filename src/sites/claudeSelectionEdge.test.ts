@@ -108,15 +108,22 @@ function chipCase() {
   expect(next.tagName).toBe('P');
   expect(p.lastElementChild).toBe(chip); // the chip really ends its paragraph
   const chipTexts = allTexts(chip);
+  // The chip's text, in order: "sciencedaily.com", " +3", then an icon glyph (a private-use character in
+  // span[data-cds="Icon"]), so " +3" is NOT the chip's last text node (the 2026-12-13 live case).
+  const plus3 = chipTexts.find((t) => t.data === ' +3')!;
+  const icon = chipTexts.at(-1)!;
+  expect(plus3.data.length).toBe(3);
+  expect(icon.parentElement!.closest('[data-cds="Icon"]')).not.toBeNull();
+  expect(chipTexts.indexOf(icon)).toBeGreaterThan(chipTexts.indexOf(plus3));
   const nextText = allTexts(next).find((t) => t.data.trim().length > 12)!;
   const prevText = allTexts(p).filter((t) => !t.parentElement!.closest(CHIP)).find((t) => t.data.trim().length > 12)!;
-  return { doc, chip, p, next, chipTexts, nextText, prevText };
+  return { doc, chip, p, next, chipTexts, plus3, icon, nextText, prevText };
 }
 
 describe('claude.ai: a zero-width overlap with a source chip is not a selection inside it', () => {
-  it('the live case: a drag from the very end of the chip into the next paragraph is explained, with answer text only', () => {
-    const { chipTexts, nextText } = chipCase();
-    const last = chipTexts.at(-1)!;
+  it('the live case: a drag from the end of the chip text " +3" (its icon glyph still follows) into the next paragraph is explained, answer text only', () => {
+    const { plus3, nextText } = chipCase();
+    const last = plus3;
     const original = range(last, last.data.length, nextText, 10);
     const highlight = original.toString();
     expect(highlight.length).toBeGreaterThan(0);
@@ -131,11 +138,13 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
     expect(focal!.paragraph).not.toMatch(/\+\d\b/);
     expect(focal!.paragraph).toContain(nextText.data.slice(0, 10));
     expect(whyNotExplainable(original)).not.toBe(CHIP_REASON);
+    // The answer text is all there: the next paragraph from the start of the selection on.
+    expect(adapter.getParagraphAround(adapter.adjustSelection(original))).toContain(nextText.data.slice(0, 10));
   });
 
   it('the mirror: a drag from an earlier paragraph to the very start of the chip is explained, with answer text only', () => {
     const { chipTexts, prevText } = chipCase();
-    const first = chipTexts[0]!;
+    const first = chipTexts.find((t) => t.data === 'sciencedaily.com')!; // the chip's first visible text, nothing before it
     const original = range(prevText, 3, first, 0);
     const highlight = original.toString();
     expect(highlight.length).toBeGreaterThan(0);
@@ -152,17 +161,35 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
   });
 
   it('real chip characters are still refused (start inside the chip, one character selected) with the source-link reason', () => {
-    const { chipTexts, nextText } = chipCase();
-    const last = chipTexts.at(-1)!;
+    const { plus3, nextText } = chipCase();
+    const last = plus3;
     const original = range(last, last.data.length - 1, nextText, 10);
     expect(adapter.adjustSelection(original)).toBe(original); // nothing moves
     expect(readRawFocal(original, original.toString())).toBeNull();
     expect(whyNotExplainable(original)).toBe(CHIP_REASON);
   });
 
+  it('a start before a real visible chip character is refused: at the end of "sciencedaily.com" the " +3" still follows', () => {
+    const { chipTexts, nextText } = chipCase();
+    const domain = chipTexts.find((t) => t.data === 'sciencedaily.com')!;
+    const original = range(domain, domain.data.length, nextText, 10);
+    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(readRawFocal(original, original.toString())).toBeNull();
+    expect(whyNotExplainable(original)).toBe(CHIP_REASON);
+  });
+
+  it('only claude.ai\'s icon component is ignored: the same glyph outside [data-cds="Icon"] counts as a character', () => {
+    const { plus3, icon, nextText } = chipCase();
+    icon.parentElement!.closest('[data-cds="Icon"]')!.removeAttribute('data-cds');
+    const original = range(plus3, plus3.data.length, nextText, 10);
+    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(readRawFocal(original, original.toString())).toBeNull();
+    expect(whyNotExplainable(original)).toBe(CHIP_REASON);
+  });
+
   it('the mirror with a real chip character (end one character into the chip) keeps today\'s behaviour: the chip text is dropped from the highlight', () => {
     const { chipTexts, prevText } = chipCase();
-    const first = chipTexts[0]!;
+    const first = chipTexts.find((t) => t.data === 'sciencedaily.com')!; // the chip's first visible text, nothing before it
     const original = range(prevText, 3, first, 1);
     expect(adapter.adjustSelection(original)).toBe(original);
     const highlight = adapter.getFormulaHighlight(original);
@@ -171,8 +198,8 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
   });
 
   it('strict: a chip boundary with only whitespace after it is NOT zero-width, so it is still refused', () => {
-    const { chipTexts, nextText } = chipCase();
-    const last = chipTexts.at(-1)!;
+    const { plus3, nextText } = chipCase();
+    const last = plus3;
     const spaced = last.data + ' ';
     last.data = spaced;
     const original = range(last, spaced.length - 1, nextText, 10); // selects the one trailing space of the chip
@@ -190,16 +217,16 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
   });
 
   it('uses the outermost excluded part: the start in an inner span of the chip moves out of the whole chip', () => {
-    const { chip, p, chipTexts, nextText } = chipCase();
-    const adjusted = adapter.adjustSelection(range(chipTexts.at(-1)!, chipTexts.at(-1)!.data.length, nextText, 10));
+    const { chip, p, plus3, nextText } = chipCase();
+    const adjusted = adapter.adjustSelection(range(plus3, plus3.data.length, nextText, 10));
     expect(chip.contains(adjusted.startContainer)).toBe(false);
     expect(adjusted.startContainer).toBe(p);
     expect(adjusted.startOffset).toBe(indexIn(chip) + 1);
   });
 
   it('does not mutate the range it is given', () => {
-    const { chipTexts, nextText, prevText } = chipCase();
-    const last = chipTexts.at(-1)!;
+    const { chipTexts, plus3, nextText, prevText } = chipCase();
+    const last = plus3;
     for (const original of [range(last, last.data.length, nextText, 10), range(prevText, 3, chipTexts[0]!, 0)]) {
       const before = bounds(original);
       const adjusted = adapter.adjustSelection(original);
@@ -209,8 +236,8 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
   });
 
   it('a range that would end up collapsed or inverted is returned unchanged', () => {
-    const { chip, chipTexts } = chipCase();
-    const last = chipTexts.at(-1)!;
+    const { chip, chipTexts, plus3 } = chipCase();
+    const last = plus3;
     // Start at the very end of the chip and end at the very start of it: already inverted, and
     // moving the start after the chip and the end before it would leave them even further apart.
     const inverted = range(last, last.data.length, chipTexts[0]!, 0);
@@ -239,7 +266,29 @@ describe('claude.ai: a zero-width overlap with a tool row', () => {
     return { status, statusTexts, bodyText };
   }
 
-  it('a drag from the very end of a tool row into the answer is explained', () => {
+  // A tool row's text, in order: the visible title, the icon glyph of its toggle button (an
+  // [data-cds="Icon"], ignored), then a visually hidden live region (span.sr-only role=status) that
+  // repeats the title. The last text node is that live region; the visible title is the first.
+  it('the tool row ends with a hidden live region repeating its title, after the icon glyph', () => {
+    const { status, statusTexts } = toolCase();
+    const texts = statusTexts.filter((t) => t.data !== '');
+    const visible = texts[0]!;
+    const live = texts.at(-1)!;
+    expect(live).not.toBe(visible);
+    expect(live.data).toBe(visible.data);
+    expect(live.parentElement!.closest('.sr-only')).not.toBeNull();
+    expect(status.querySelector('[data-cds="Icon"]')).not.toBeNull();
+  });
+
+  it('a start at the end of the visible title is NOT moved: the hidden live region (not an icon glyph) still follows it', () => {
+    const { statusTexts, bodyText } = toolCase();
+    const title = statusTexts.filter((t) => t.data !== '')[0]!;
+    const original = range(title, title.data.length, bodyText, 10);
+    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(whyNotExplainable(original)).toBe(TOOL_REASON);
+  });
+
+  it('a drag from the very end of a tool row (its last text, the hidden live region) into the answer is explained', () => {
     const { statusTexts, bodyText } = toolCase();
     const last = statusTexts.at(-1)!;
     const original = range(last, last.data.length, bodyText, 10);
