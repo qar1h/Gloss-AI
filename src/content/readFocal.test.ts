@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   message: null as unknown,
   reason: undefined as undefined | (() => string | null),
-  formula: undefined as undefined | (() => string | null),
+  formula: undefined as undefined | ((r?: unknown) => string | null),
   adjust: undefined as undefined | ((r: unknown) => unknown),
   seen: [] as unknown[],
 }));
@@ -90,6 +90,18 @@ describe('the site\'s adjustSelection hook', () => {
     expect(readRawFocal(original, 'words')).not.toBeNull();
     expect(state.seen).toEqual([adjusted.startContainer]);
     expect((original.startContainer as unknown as { name: string }).name).toBe('in the chip');
+  });
+
+  it('the highlight is cleaned from the range the user made, not the adjusted one (a moved boundary left invisible excluded text in it)', () => {
+    state.message = { id: '3', role: 'assistant', element: {} };
+    state.adjust = () => adjusted;
+    const asked: unknown[] = [];
+    state.formula = (r) => {
+      asked.push(r);
+      return 'cleaned';
+    };
+    expect(readRawFocal(original, 'glyph + words')!.highlight).toBe('cleaned');
+    expect(asked).toEqual([original]);
   });
 
   it('whyNotExplainable asks the site about the adjusted range too', () => {

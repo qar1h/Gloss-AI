@@ -133,13 +133,36 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
     const focal = readRawFocal(original, highlight);
     expect(focal).not.toBeNull();
     expect(focal!.source.id).toBe('1');
-    expect(focal!.highlight).toBe(highlight);
+    expect(focal!.highlight.replace(/\s+/g, ' ').trim()).toBe(highlight.replace(/[\uE000-\uF8FF]/g, '').replace(/\s+/g, ' ').trim());
     expect(focal!.paragraph).not.toContain('sciencedaily.com');
     expect(focal!.paragraph).not.toMatch(/\+\d\b/);
     expect(focal!.paragraph).toContain(nextText.data.slice(0, 10));
     expect(whyNotExplainable(original)).not.toBe(CHIP_REASON);
     // The answer text is all there: the next paragraph from the start of the selection on.
     expect(adapter.getParagraphAround(adapter.adjustSelection(original))).toContain(nextText.data.slice(0, 10));
+  });
+
+  it('the highlight of the live drag has no icon glyph and no chip text, and all of the answer text', () => {
+    const { plus3, icon, next, nextText } = chipCase();
+    const texts = allTexts(next);
+    const upToEnd = texts.slice(0, texts.indexOf(nextText)).map((t) => t.data).join('') + nextText.data.slice(0, 10);
+    const answer = upToEnd.replace(/\s+/g, ' ').trim();
+    // What a browser gives: the chip's invisible icon glyph first, then the answer text.
+    const browserText = `${icon.data}\n\n${upToEnd}`;
+    expect(browserText).toMatch(/[\uE000-\uF8FF]/);
+    const focal = readRawFocal(range(plus3, plus3.data.length, nextText, 10), browserText);
+    expect(focal).not.toBeNull();
+    expect(focal!.highlight).not.toContain(icon.data);
+    expect(focal!.highlight).not.toMatch(/[\uE000-\uF8FF]/);
+    expect(focal!.highlight).not.toContain('sciencedaily');
+    expect(focal!.highlight.replace(/\s+/g, ' ').trim()).toBe(answer);
+  });
+
+  it('with no boundary moved the highlight is exactly the text it was given (as before)', () => {
+    const { next, nextText } = chipCase();
+    const original = range(allTexts(next)[0]!, 0, nextText, 10);
+    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(readRawFocal(original, 'exactly this')!.highlight).toBe('exactly this');
   });
 
   it('the mirror: a drag from an earlier paragraph to the very start of the chip is explained, with answer text only', () => {
@@ -280,12 +303,45 @@ describe('claude.ai: a zero-width overlap with a tool row', () => {
     expect(status.querySelector('[data-cds="Icon"]')).not.toBeNull();
   });
 
-  it('a start at the end of the visible title is NOT moved: the hidden live region (not an icon glyph) still follows it', () => {
+  it('a start at the end of the visible title is explained: only an icon glyph and the hidden live region follow it', () => {
+    const { statusTexts, bodyText } = toolCase();
+    const texts = statusTexts.filter((t) => t.data !== '');
+    const title = texts[0]!;
+    // Nothing else is visible in the row after its title: the icon (Icon), then the sr-only repeat.
+    for (const t of statusTexts.slice(statusTexts.indexOf(title) + 1)) {
+      expect(!!t.parentElement!.closest('[data-cds="Icon"]') || !!t.parentElement!.closest('.sr-only') || t.data.trim() === '', t.data).toBe(true);
+    }
+    const original = range(title, title.data.length, bodyText, 10);
+    expect(adapter.getMessageForNode(original.startContainer)).toBeNull(); // refused before the adjustment
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+  });
+
+  it('one visible title character selected is still refused with the tool-step reason', () => {
     const { statusTexts, bodyText } = toolCase();
     const title = statusTexts.filter((t) => t.data !== '')[0]!;
-    const original = range(title, title.data.length, bodyText, 10);
+    const original = range(title, title.data.length - 1, bodyText, 10);
     expect(adapter.adjustSelection(original)).toBe(original);
+    expect(readRawFocal(original, original.toString())).toBeNull();
     expect(whyNotExplainable(original)).toBe(TOOL_REASON);
+  });
+
+  it('the highlight of a drag from the end of the visible title has no tool-row text, glyph or hidden text', () => {
+    const { statusTexts, bodyText } = toolCase();
+    const texts = statusTexts.filter((t) => t.data !== '');
+    const title = texts[0]!;
+    const glyph = statusTexts.find((t) => t.parentElement!.closest('[data-cds="Icon"]'))!.data;
+    const selected = bodyText.data.slice(0, 10);
+    // What a browser gives for this selection: the icon glyph, the hidden repeat of the title, then the answer text.
+    const browserText = `${glyph}${texts.at(-1)!.data}${selected}`;
+    const focal = readRawFocal(range(title, title.data.length, bodyText, 10), browserText);
+    expect(focal).not.toBeNull();
+    expect(focal!.highlight).not.toContain(glyph);
+    expect(focal!.highlight).not.toMatch(/[\uE000-\uF8FF]/);
+    expect(focal!.highlight).not.toContain(title.data.trim());
+    expect(focal!.highlight).toContain(selected.trim());
+    expect(focal!.paragraph).not.toContain(title.data.trim());
   });
 
   it('a drag from the very end of a tool row (its last text, the hidden live region) into the answer is explained', () => {
@@ -300,13 +356,11 @@ describe('claude.ai: a zero-width overlap with a tool row', () => {
     expect(focal!.paragraph).not.toContain('Settling where');
   });
 
-  it('one tool-row character selected is still refused, with the tool-step reason', () => {
+  it('a start inside the hidden live region is explained too: hidden text is not a character a user selects', () => {
     const { statusTexts, bodyText } = toolCase();
     const last = statusTexts.at(-1)!;
     const original = range(last, last.data.length - 1, bodyText, 10);
-    expect(adapter.adjustSelection(original)).toBe(original);
-    expect(readRawFocal(original, original.toString())).toBeNull();
-    expect(whyNotExplainable(original)).toBe(TOOL_REASON);
+    expect(readRawFocal(original, original.toString())).not.toBeNull();
   });
 
   it('the mirror: an answer-to-tool-row drag ending at the very start of the row is explained', () => {

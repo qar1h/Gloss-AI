@@ -61,6 +61,11 @@ export function readRawFocal(selected: Range, highlight: string): RawFocal | nul
   const message = adapter.getMessageForNode(range.startContainer);
   if (!message) return null;
   // A selection that is all one formula is sent as that formula's source, not as its glyphs.
-  const formula = adapter.getFormulaHighlight?.(range) ?? null;
+  // The highlight is read from the range the user made, NOT the adjusted one: a moved boundary left
+  // an invisible part of the excluded element inside the original selection (an icon glyph, hidden
+  // text), which the browser's own selection text carries, and the site's cleaning drops it. The
+  // adjusted range touches no excluded part, so asking it would return null and keep that text.
+  // When no boundary moved, range === selected and this is exactly as before.
+  const formula = adapter.getFormulaHighlight?.(selected) ?? null;
   return rawFocalForMessage(message, formula ?? highlight, adapter.getParagraphAround(range));
 }

@@ -66,6 +66,14 @@ const OLD_ASSISTANT_TEXT_SELECTOR = `${PROSE} [data-perf-reply-text]`;
  * its visible glyphs `aria-hidden` too. Read off claude-tool-use-2.html and claude-tool-use.html.
  */
 const ICON = '[data-cds="Icon"]';
+/**
+ * Visually hidden text (Tailwind's screen-reader-only class): clipped to a pixel, so no user sees or
+ * selects it as text. Every tool row ends with one, `span.sr-only[role=status]`, repeating the row's
+ * title for screen readers (claude-tool-use.html, claude-tool-use-2.html). Like ICON it does not
+ * count as a character in `adjustSelection`'s "zero characters selected" check, and ONLY there:
+ * what is read and indexed is decided by the exclusions (claudeExclusions.ts), never by this.
+ */
+const HIDDEN_TEXT = '.sr-only';
 const DISPLAY_MATH = '.katex-display';
 const FORMULA = '.katex';
 const TEX_SOURCE = 'annotation[encoding="application/x-tex"]';
@@ -353,12 +361,12 @@ function excludedElementAt(node: Node): Element | null {
 
 /**
  * True when no character a user can see lies between the two boundaries: only empty text nodes,
- * text in style/script and the like, and icon-font glyphs (ICON) do not count. Strict otherwise:
+ * text in style/script and the like, and icon-font glyphs (ICON) and visually hidden text (HIDDEN_TEXT) do not count. Strict otherwise:
  * whitespace is a character.
  */
 function holdsNoText(startNode: Node, startOffset: number, endNode: Node, endOffset: number, within: Node): boolean {
   const pieces = selectedText({ startContainer: startNode, startOffset, endContainer: endNode, endOffset, commonAncestorContainer: within });
-  return pieces.every((p) => p.text === '' || p.node.parentElement?.closest(NON_TEXT_SELECTOR) || p.node.parentElement?.closest(ICON));
+  return pieces.every((p) => p.text === '' || p.node.parentElement?.closest(NON_TEXT_SELECTOR) || p.node.parentElement?.closest(ICON) || p.node.parentElement?.closest(HIDDEN_TEXT));
 }
 
 /**
