@@ -516,18 +516,38 @@ describe('popup — each state (v12)', () => {
     popup.setFooter({ short: 'This answer was stopped before it finished', full: 'a · b · c', more: 1 });
     expect(moreEl().hidden).toBe(false);
     expect(moreEl().textContent).toBe('+1 more');
-    expect(moreEl().previousElementSibling).toBe(contextText()); // on the line, right after the warning
+    // Right beside ⓘ, inside its button, before the warning: [ⓘ][+1 more][warning…] (fix round 2).
+    expect(moreEl().parentElement).toBe(infoButton());
+    expect(moreEl().previousElementSibling?.tagName.toLowerCase()).toBe('svg');
+    expect(infoButton().nextElementSibling).toBe(contextText());
+    expect(infoButton().getAttribute('aria-label')).toBe('Show full context (1 more warning)');
+    expect(infoButton().title).toBe('Show full context (1 more warning)');
     popup.setFooter({ short: 'x', full: 'x · y · z', more: 2 });
     expect(moreEl().textContent).toBe('+2 more');
+    expect(infoButton().getAttribute('aria-label')).toBe('Show full context (2 more warnings)');
     popup.setFooter({ short: '8 excerpts · 62 messages indexed', full: 'longer', more: 0 });
     expect(moreEl().hidden).toBe(true);
+    expect(infoButton().getAttribute('aria-label')).toBe('Show full context');
     popup.setFooter({ short: 'a', full: 'a · b' }); // `more` left out: none
     expect(moreEl().hidden).toBe(true);
     // A new popup starts with none.
     popup.setFooter({ short: 'x', full: 'x · y', more: 1 });
     explained();
     expect(moreEl().hidden).toBe(true);
-    expect(rule('.popup-context-more')).toMatch(/flex:\s*none/);
+    expect(rule('.popup-context-more')).toMatch(/color:\s*var\(--gl-muted\)/);
+  });
+
+  it('clicking "+N more" opens the full text, as ⓘ does, and closes it again', () => {
+    explained();
+    popup.setFooter({ short: 'This answer was stopped before it finished', full: 'This answer was stopped · a · b', more: 1 });
+    expect(contextFull().hidden).toBe(true);
+    fire(moreEl(), 'click');
+    expect(contextFull().hidden).toBe(false);
+    expect(contextFull().textContent).toBe('This answer was stopped · a · b');
+    expect(infoButton().getAttribute('aria-expanded')).toBe('true');
+    fire(moreEl(), 'click');
+    expect(contextFull().hidden).toBe(true);
+    expect(infoButton().getAttribute('aria-expanded')).toBe('false');
   });
 
   it('the full text behind ⓘ has a height limit and scrolls, so it never takes the thread\'s room (review M3)', () => {

@@ -86,7 +86,7 @@ describe('footerLine', () => {
       'The chat index is still catching up (20 messages on the page are not searchable yet; 2 are indexed in an older version) · 8 excerpts from elsewhere in the chat · 62 messages indexed',
     );
     expect(footerLine(chatgptDetachedAfterEdit(), unknownLength, null).full).toBe(
-      `${CHATGPT_CHANGED.charAt(0).toUpperCase()}${CHATGPT_CHANGED.slice(1)}; ${DETACHED} · retrieval unavailable, nearby messages only · 62 messages indexed`,
+      "This chat changed earlier on this page (for example an edit, or the page reordered it), so the index was rebuilt from what is on screen; this part of the chat isn't connected to the part indexed so far (you jumped here), so only nearby messages were used · retrieval unavailable, nearby messages only · 62 messages indexed",
     );
     expect(footerLine(makeReport(), unknownLength, makeThread(2)).full).toBe(
       '8 excerpts from elsewhere in the chat · 62 messages indexed · 2 earlier follow-ups left out to fit the thread budget',
@@ -222,5 +222,5 @@ describe('footerLine', () => {
 
 /** Today's note for chatgptDetachedAfterEdit(), written out. */
 function describeTodayChatgpt(): string {
-  return `${CHATGPT_CHANGED.charAt(0).toUpperCase()}${CHATGPT_CHANGED.slice(1)}; ${DETACHED} · retrieval unavailable, nearby messages only · 62 messages indexed`;
+  return "This chat changed earlier on this page (for example an edit, or the page reordered it), so the index was rebuilt from what is on screen; this part of the chat isn't connected to the part indexed so far (you jumped here), so only nearby messages were used · retrieval unavailable, nearby messages only · 62 messages indexed";
 }

@@ -81,7 +81,8 @@ export const POPUP_STYLE = `
     cursor: pointer;
   }
   .popup-close { width: 28px; height: 28px; }
-  .popup-info { width: 24px; height: 24px; margin-left: -4px; }
+  .popup-info { min-width: 24px; height: 24px; margin-left: -4px; gap: 4px; }
+  .popup-info:has(.popup-context-more:not([hidden])) { padding-right: 6px; }
   .popup-info:disabled { cursor: default; }
   .popup-simpler:hover:not(:disabled), .popup-close:hover, .popup-info:hover:not(:disabled) {
     background: var(--gl-surface-2);
@@ -198,7 +199,7 @@ export const POPUP_STYLE = `
   }
   .popup-context { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .popup-context-text {
-    flex: 0 1 auto;
+    flex: 1;
     min-width: 0;
     color: var(--gl-muted);
     font-size: 13px;
@@ -208,7 +209,6 @@ export const POPUP_STYLE = `
     text-overflow: ellipsis;
   }
   .popup-context-more {
-    flex: none;
     color: var(--gl-muted);
     font-size: 13px;
     font-weight: 600;

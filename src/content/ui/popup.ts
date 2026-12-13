@@ -31,6 +31,8 @@ import { themeCss, type ThemeName } from './theme';
 
 const THINKING = '<p class="popup-loading">Thinking…</p>';
 const READING_THE_CHAT = 'Reading the chat…';
+/** The ⓘ button's accessible name and tooltip; with "+N more" the count is added. */
+const INFO_NAME = 'Show full context';
 const SKELETON_LINES = 3;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
@@ -241,6 +243,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     contextTextEl.textContent = short;
     contextMoreEl.textContent = more > 0 ? `+${more} more` : '';
     contextMoreEl.hidden = more <= 0;
+    // The ⓘ's name says when warnings are behind it; "+N more" is inside the button, so a click on it is a click on ⓘ.
+    const name = more > 0 ? `${INFO_NAME} (${more} more warning${more === 1 ? '' : 's'})` : INFO_NAME;
+    infoEl.setAttribute('aria-label', name);
+    infoEl.title = name;
     contextFullEl.textContent = full;
     // Nothing more behind the ⓘ: it stays as the line's icon, but does nothing.
     infoEl.disabled = full === '' || full === short;
@@ -367,18 +373,21 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
 
       const context = document.createElement('div');
       context.className = 'popup-context';
+      // [ⓘ +N more][short text…]: "+N more" says how many further warnings are behind the ⓘ (a
+      // warning cut from the line must not look like nothing). It is part of the ⓘ button, so it
+      // toggles the same full text and shares its name and aria-expanded.
       const info = button('popup-info', '');
-      info.setAttribute('aria-label', 'What this explanation was based on');
-      info.title = 'What this explanation was based on';
+      info.setAttribute('aria-label', INFO_NAME);
+      info.title = INFO_NAME;
       info.setAttribute('aria-expanded', 'false');
-      info.append(infoIcon());
-      const contextText = document.createElement('span');
-      contextText.className = 'popup-context-text';
-      // How many further warnings are behind the ⓘ: a warning cut from the line must not look like nothing.
       const contextMore = document.createElement('span');
       contextMore.className = 'popup-context-more';
+      contextMore.setAttribute('aria-hidden', 'true'); // the button's name carries the count
       contextMore.hidden = true;
-      context.append(info, contextText, contextMore);
+      info.append(infoIcon(), contextMore);
+      const contextText = document.createElement('span');
+      contextText.className = 'popup-context-text';
+      context.append(info, contextText);
 
       const contextFull = document.createElement('div');
       contextFull.className = 'popup-context-full';
