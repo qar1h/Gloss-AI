@@ -28,3 +28,13 @@
   - a chip-edge drag whose visible part is exactly one formula gets its TeX via the fully-covered rule rather than formulaSelected (same text expected; no fixture check);
   - ICON / HIDDEN_TEXT use closest(), which could match above the excluded part (cannot misfire in practice).
 - Task 0b fix 2: complete (commits 4699c02..53e9484, review clean after 2 fix rounds).
+
+## Task 1, the session module (review of 65d496f..1ae8db2): approved, no Critical/Important
+- Deviations accepted by the reviewer: `input.anchorRect` added (the popup opens at the last reported selection rect, as before); the conversation id is read at click time, in the same tick as the page (was after the settings await; an improvement); the debug "prompt sent" print comes after connect and is skipped when connect throws; `record` is guarded by try/catch (it now runs after the call started); `range`, `selectionText`, `now` unused yet (seams per the brief).
+- M5 definition: "connected" = `startExplainCall` returned (connect() gave a port and the request was posted). A call that later fails at the Gemini API is still recorded.
+- Minors, deferred:
+  - T1-1: `flush()` in explainSession.test.ts is a fixed 20 microtask hops; negative assertions in "closing mid-prepare sends nothing" could pass vacuously if prepare grew more awaits (use vi.waitFor or a comment).
+  - T1-2: sessions and a console.warn spy created inside tests are not cleaned up if an assertion fails first (route through harness / afterEach).
+  - T1-3: index.ts discards the returned ExplainSession; close() has no production caller yet (later tasks need it).
+  - T1-4: with debug on, "prompt sent to the Gemini API" now prints after the request is posted; mention in the live smoke.
+- Task 1: complete (commits 65d496f..1ae8db2, review clean).
