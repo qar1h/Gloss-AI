@@ -1,8 +1,11 @@
 // Shows/hides/positions the small floating "Explain" button near a selection.
 // Lives in a Shadow DOM (via WXT's createShadowRootUi) so the host page's CSS can't
 // distort it and it can never leak styles onto the host page either.
+// v12: its colours are `var(--gl-*)` from theme.ts; `show` sets its `data-theme`, read at every
+// show, so it follows the site's theme like the popup.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
+import { themeCss, type ThemeName } from './theme';
 
 const STYLE = `
   .explain-button {
@@ -16,13 +19,13 @@ const STYLE = `
     padding: 6px 10px;
     border: none;
     border-radius: 999px;
-    background: #1a1a1a;
-    color: #fff;
+    background: var(--gl-strong);
+    color: var(--gl-strong-text);
     cursor: pointer;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    box-shadow: 0 2px 8px var(--gl-shadow);
   }
   .explain-button:hover {
-    background: #333;
+    background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface));
   }
   .explain-button.visible {
     display: block;
@@ -30,7 +33,7 @@ const STYLE = `
 `;
 
 export interface ExplainButtonHandle {
-  show(rect: DOMRect): void;
+  show(rect: DOMRect, theme: ThemeName): void;
   hide(): void;
   /** The shadow host, so selections inside our own UI can be ignored. */
   hostElement(): HTMLElement | null;
@@ -47,12 +50,13 @@ export async function createExplainButton(
     name: 'highlight-explainer-button',
     position: 'inline',
     anchor: 'body',
-    css: STYLE,
+    css: `${themeCss()}\n${STYLE}`,
     onMount(container, shadow) {
       hostEl = shadow.host as HTMLElement;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'explain-button';
+      button.setAttribute('data-theme', 'light');
       button.textContent = 'Explain';
       // Without this, the browser collapses the page's text selection on mousedown
       // (because the button sits outside the selected range), which would wipe the
@@ -80,8 +84,9 @@ export async function createExplainButton(
   ctx.onInvalidated?.(() => window.removeEventListener('keydown', onKeyDown, true));
 
   return {
-    show(rect: DOMRect) {
+    show(rect: DOMRect, theme: ThemeName) {
       if (!buttonEl) return;
+      buttonEl.setAttribute('data-theme', theme);
       buttonEl.style.top = `${rect.bottom + 6}px`;
       buttonEl.style.left = `${rect.left}px`;
       buttonEl.classList.add('visible');

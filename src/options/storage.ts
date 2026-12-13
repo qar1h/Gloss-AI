@@ -1,5 +1,5 @@
-// Typed get/set for the API key, model id, debug toggle, and the retrieval/prompt settings in
-// chrome.storage.local (via WXT's storage helper, which is auto-imported project-wide).
+// Typed get/set for the API key, model id, debug toggle, the retrieval/prompt settings and the popup
+// theme in chrome.storage.local (via WXT's storage helper, which is auto-imported project-wide).
 
 import { DEFAULT_MODEL_ID } from '@/llm/gemini';
 import {
@@ -8,6 +8,7 @@ import {
   DEFAULT_RECENT_COUNT,
   DEFAULT_THRESHOLD_TOKENS,
 } from '@/context/limits';
+import { resolveThemeSetting, type ThemeSetting } from '@/content/ui/theme';
 
 export interface Settings {
   apiKey: string;
@@ -21,6 +22,8 @@ export interface Settings {
   fullChatThresholdTokens: number;
   /** Messages immediately before the explained one that are always included (the question counts as one). */
   recentMessageCount: number;
+  /** The popup and Explain button's look (v12): match the site, or always light or dark. */
+  theme: ThemeSetting;
 }
 
 const apiKeyItem = storage.defineItem<string>('local:apiKey', { fallback: '' });
@@ -32,9 +35,10 @@ const thresholdItem = storage.defineItem<number>('local:fullChatThresholdTokens'
   fallback: DEFAULT_THRESHOLD_TOKENS,
 });
 const recentCountItem = storage.defineItem<number>('local:recentMessageCount', { fallback: DEFAULT_RECENT_COUNT });
+const themeItem = storage.defineItem<ThemeSetting>('local:theme', { fallback: 'auto' });
 
 export async function getSettings(): Promise<Settings> {
-  const [apiKey, modelId, debugEnabled, retrievalK, promptBudgetTokens, fullChatThresholdTokens, recentMessageCount] =
+  const [apiKey, modelId, debugEnabled, retrievalK, promptBudgetTokens, fullChatThresholdTokens, recentMessageCount, theme] =
     await Promise.all([
       apiKeyItem.getValue(),
       modelIdItem.getValue(),
@@ -43,6 +47,7 @@ export async function getSettings(): Promise<Settings> {
       promptBudgetItem.getValue(),
       thresholdItem.getValue(),
       recentCountItem.getValue(),
+      themeItem.getValue(),
     ]);
   return {
     apiKey,
@@ -52,6 +57,7 @@ export async function getSettings(): Promise<Settings> {
     promptBudgetTokens,
     fullChatThresholdTokens,
     recentMessageCount,
+    theme: resolveThemeSetting(theme),
   };
 }
 
@@ -64,5 +70,16 @@ export async function setSettings(settings: Settings): Promise<void> {
     promptBudgetItem.setValue(settings.promptBudgetTokens),
     thresholdItem.setValue(settings.fullChatThresholdTokens),
     recentCountItem.setValue(settings.recentMessageCount),
+    themeItem.setValue(settings.theme),
   ]);
+}
+
+/** The theme setting alone: the content script reads it once and then follows `watchThemeSetting`. */
+export async function getThemeSetting(): Promise<ThemeSetting> {
+  return resolveThemeSetting(await themeItem.getValue());
+}
+
+/** Calls back with the theme setting whenever it changes (e.g. saved on the options page); returns the unwatch. */
+export function watchThemeSetting(callback: (theme: ThemeSetting) => void): () => void {
+  return themeItem.watch((value) => callback(resolveThemeSetting(value)));
 }

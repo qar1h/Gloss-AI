@@ -26,7 +26,8 @@
         color: #555;
       }
       input[type='text'],
-      input[type='password'] {
+      input[type='password'],
+      select {
         width: 100%;
         box-sizing: border-box;
         padding: 0.5rem;
@@ -100,6 +101,17 @@
       <p class="hint">
         How many messages right before the explained one are always sent. The user question that
         produced the answer counts as one of them.
+      </p>
+
+      <label for="theme">Popup theme</label>
+      <select id="theme">
+        <option value="auto">Auto (match the site)</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+      <p class="hint">
+        The look of the Explain button and the popup. Auto picks light or dark from the page behind
+        the highlight, each time one opens.
       </p>
 
       <button type="submit">Save</button>

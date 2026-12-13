@@ -1,4 +1,4 @@
-// Options form: API key, model id, debug toggle, and the retrieval/prompt numbers. Reads/writes
+// Options form: API key, model id, debug toggle, the retrieval/prompt numbers and the popup theme. Reads/writes
 // chrome.storage.local directly through src/options/storage.ts — no messaging involved.
 
 import { getSettings, setSettings } from '@/options/storage';
@@ -11,6 +11,7 @@ import {
   resolveAssemblyOptions,
   resolveRecentCount,
 } from '@/context/limits';
+import { resolveThemeSetting } from '@/content/ui/theme';
 
 const form = document.querySelector<HTMLFormElement>('#settings-form')!;
 const apiKeyInput = document.querySelector<HTMLInputElement>('#api-key')!;
@@ -20,6 +21,7 @@ const retrievalKInput = document.querySelector<HTMLInputElement>('#retrieval-k')
 const promptBudgetInput = document.querySelector<HTMLInputElement>('#prompt-budget')!;
 const thresholdInput = document.querySelector<HTMLInputElement>('#full-chat-threshold')!;
 const recentCountInput = document.querySelector<HTMLInputElement>('#recent-count')!;
+const themeInput = document.querySelector<HTMLSelectElement>('#theme')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
 
 async function loadSettings(): Promise<void> {
@@ -31,6 +33,7 @@ async function loadSettings(): Promise<void> {
   promptBudgetInput.value = String(settings.promptBudgetTokens || DEFAULT_BUDGET_TOKENS);
   thresholdInput.value = String(settings.fullChatThresholdTokens || DEFAULT_THRESHOLD_TOKENS);
   recentCountInput.value = String(settings.recentMessageCount ?? DEFAULT_RECENT_COUNT);
+  themeInput.value = settings.theme;
 }
 
 form.addEventListener('submit', async (event) => {
@@ -51,6 +54,7 @@ form.addEventListener('submit', async (event) => {
     fullChatThresholdTokens: numbers.thresholdTokens,
     // An empty field is "not set" (the default), not 0 — Number('') would be 0.
     recentMessageCount: resolveRecentCount(recentCountInput.value.trim() === '' ? undefined : Number(recentCountInput.value)),
+    theme: resolveThemeSetting(themeInput.value),
   });
 
   await loadSettings(); // show the values that were actually stored (bad input is clamped)

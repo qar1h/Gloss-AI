@@ -10,6 +10,8 @@
 // is the worst failure v10 could have), nor does an Escape meant for the page; × and an Escape in
 // the popup always do. Keys, input, clipboard and drop events in the box stop there, so the chat
 // page's own shortcuts, paste handler and drop zone never see them.
+//
+// v12: every colour is a `var(--gl-*)` from theme.ts; `open` sets the popup's `data-theme`.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
@@ -17,6 +19,7 @@ import DOMPurify from 'dompurify';
 import { FOLLOW_UP_MAX_CHARS } from '@/context/limits';
 import type { ComposerView, SimplerButtonView } from '../threadState';
 import { placePopup } from './placement';
+import { themeCss, type ThemeName } from './theme';
 
 const STYLE = `
   .popup {
@@ -25,10 +28,12 @@ const STYLE = `
     flex-direction: column;
     overflow: hidden;
     z-index: 2147483647;
-    background: #fff;
-    color: #1a1a1a;
+    box-sizing: border-box;
+    background: var(--gl-surface);
+    color: var(--gl-text);
+    border: 1px solid var(--gl-border);
     border-radius: 12px;
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+    box-shadow: 0 8px 30px var(--gl-shadow);
     font-family: system-ui, sans-serif;
     font-size: 14px;
     line-height: 1.5;
@@ -40,7 +45,7 @@ const STYLE = `
     justify-content: space-between;
     align-items: center;
     padding: 10px 12px;
-    border-bottom: 1px solid #eee;
+    border-bottom: 1px solid var(--gl-border);
     font-weight: 600;
   }
   .popup-close {
@@ -49,24 +54,24 @@ const STYLE = `
     font-size: 16px;
     line-height: 1;
     cursor: pointer;
-    color: #666;
+    color: var(--gl-muted);
     padding: 2px 6px;
   }
-  .popup-close:hover { color: #1a1a1a; }
+  .popup-close:hover { color: var(--gl-text); }
   .popup-actions { display: flex; align-items: center; gap: 6px; }
   .popup-simpler, .popup-send {
-    border: 1px solid #ccc;
+    border: 1px solid var(--gl-control-border);
     border-radius: 999px;
-    background: #fff;
-    color: #1a1a1a;
+    background: var(--gl-surface);
+    color: var(--gl-text);
     font: inherit;
     font-size: 12px;
     font-weight: 500;
     padding: 2px 10px;
     cursor: pointer;
   }
-  .popup-simpler:hover:not(:disabled), .popup-send:hover:not(:disabled) { background: #f3f3f3; }
-  .popup-simpler:disabled, .popup-send:disabled { color: #999; border-color: #e3e3e3; cursor: default; }
+  .popup-simpler:hover:not(:disabled), .popup-send:hover:not(:disabled) { background: var(--gl-surface-2); }
+  .popup-simpler:disabled, .popup-send:disabled { color: var(--gl-muted); border-color: var(--gl-border); cursor: default; }
   .popup-simpler[hidden], .popup-composer[hidden] { display: none; }
   .popup-thread {
     flex: 1 1 auto;
@@ -85,15 +90,15 @@ const STYLE = `
     width: fit-content;
     padding: 6px 10px;
     border-radius: 10px;
-    background: #f1f1f1;
+    background: var(--gl-soft);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .popup-footer { flex: none; border-top: 1px solid #eee; }
+  .popup-footer { flex: none; border-top: 1px solid var(--gl-border); }
   .popup-note {
     display: none;
     padding: 6px 12px;
-    color: #777;
+    color: var(--gl-muted);
     font-size: 12px;
   }
   .popup-note.visible { display: block; }
@@ -109,12 +114,16 @@ const STYLE = `
     font: inherit;
     font-size: 13px;
     padding: 6px 8px;
-    border: 1px solid #ccc;
+    border: 1px solid var(--gl-control-border);
     border-radius: 8px;
     max-height: 120px;
+    background: var(--gl-surface-2);
+    color: var(--gl-text);
   }
-  .popup-loading { color: #666; }
-  .popup-error { color: #b00020; margin: 0 0 8px; }
+  .popup-input::placeholder { color: var(--gl-muted); }
+  .popup-answer a { color: inherit; }
+  .popup-loading { color: var(--gl-muted); }
+  .popup-error { color: var(--gl-text); margin: 0 0 8px; }
 `;
 
 const THINKING = '<p class="popup-loading">Thinking…</p>';
@@ -143,7 +152,8 @@ export interface PopupHandlers {
 }
 
 export interface PopupHandle {
-  open(anchorRect: DOMRect, handlers: PopupHandlers): void;
+  /** `theme`: read at every open (theme.ts), so the popup matches the site's current theme. */
+  open(anchorRect: DOMRect, handlers: PopupHandlers, theme: ThemeName): void;
   /** Into the latest answer. */
   appendChunk(text: string): void;
   markDone(): void;
@@ -288,12 +298,13 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     name: 'highlight-explainer-popup',
     position: 'inline',
     anchor: 'body',
-    css: STYLE,
+    css: `${themeCss()}\n${STYLE}`,
     onMount(container, shadow) {
       hostEl = shadow.host as HTMLElement;
 
       const popup = document.createElement('div');
       popup.className = 'popup';
+      popup.setAttribute('data-theme', 'light');
 
       const header = document.createElement('div');
       header.className = 'popup-header';
@@ -380,7 +391,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   ui.mount();
 
   return {
-    open(anchorRect: DOMRect, next: PopupHandlers) {
+    open(anchorRect: DOMRect, next: PopupHandlers, theme: ThemeName) {
       if (!popupEl || !threadEl) return;
 
       // A popup that is still open belongs to an earlier request (e.g. the Explain button was
@@ -389,6 +400,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (popupEl.classList.contains('visible')) close();
 
       handlers = next;
+      popupEl.setAttribute('data-theme', theme);
       buffer = '';
       sticky = false;
       canSend = false;

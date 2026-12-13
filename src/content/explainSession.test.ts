@@ -17,6 +17,8 @@ import { startExplainSession, type ExplainSession, type SessionDeps } from './ex
 
 /** Everything the session did, in order, across the popup, the ports and the recorder. */
 let log: string[];
+/** The theme each popup.open was given. */
+let openedThemes: string[];
 
 class FakePort implements CallPort {
   posted: ExplainToBackground[] = [];
@@ -47,9 +49,10 @@ class FakePort implements CallPort {
 function fakePopup() {
   let handlers: PopupHandlers | null = null;
   const popup: PopupHandle = {
-    open: (_rect, next) => {
+    open: (_rect, next, theme) => {
       handlers = next;
       log.push('open');
+      openedThemes.push(theme);
     },
     appendChunk: (text) => void log.push(`appendChunk:${text}`),
     markDone: () => void log.push('markDone'),
@@ -85,6 +88,7 @@ const SETTINGS: Settings = {
   promptBudgetTokens: 6000,
   fullChatThresholdTokens: 6000,
   recentMessageCount: 2,
+  theme: 'auto',
 };
 
 const RAW: RawFocal = {
@@ -117,7 +121,7 @@ interface Harness {
   throwOnConnect: Set<number>;
 }
 
-function start(options: { holdPrepare?: boolean; settings?: Partial<Settings> } = {}): Harness {
+function start(options: { holdPrepare?: boolean; settings?: Partial<Settings>; theme?: 'light' | 'dark' } = {}): Harness {
   const popup = fakePopup();
   const ports: FakePort[] = [];
   const recorded: Harness['recorded'] = [];
@@ -155,6 +159,7 @@ function start(options: { holdPrepare?: boolean; settings?: Partial<Settings> } 
     selectionText: 'pool_pre_ping',
     conversationId: 'chat-1',
     anchorRect: { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect,
+    theme: options.theme ?? 'light',
   });
   return { session, ports, recorded, popup, prepareCalls, releasePrepare: () => release(), throwOnConnect };
 }
@@ -177,6 +182,7 @@ let harness: Harness | null = null;
 beforeEach(() => {
   vi.useFakeTimers();
   log = [];
+  openedThemes = [];
   harness = null;
 });
 
@@ -198,6 +204,11 @@ describe('startExplainSession', () => {
     expect(harness.ports).toHaveLength(1);
     expect(harness.ports[0]!.prompt).toBe(prepared(harness.prepareCalls[0]!.focal).assembled.prompt);
     expect(log).toContain('note:Whole indexed chat included · 3 messages indexed');
+  });
+
+  it('opens the popup in the theme read at click time (v12)', () => {
+    harness = start({ theme: 'dark' });
+    expect(openedThemes).toEqual(['dark']);
   });
 
   it('streams chunks into the popup', async () => {
@@ -231,7 +242,7 @@ describe('startExplainSession', () => {
         record: () => log.push('record'),
         now: () => 0,
       },
-      { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchorRect: {} as DOMRect },
+      { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchorRect: {} as DOMRect, theme: 'light' },
     );
     await flush();
     expect(after('showError:Could not prepare the explanation: index unreadable')).toEqual([
@@ -413,7 +424,7 @@ describe('startExplainSession', () => {
         },
         now: () => 0,
       },
-      { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchorRect: {} as DOMRect },
+      { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchorRect: {} as DOMRect, theme: 'light' },
     );
     await flush();
     expect(warn).toHaveBeenCalledTimes(1);

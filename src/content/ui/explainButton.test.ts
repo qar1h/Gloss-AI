@@ -11,6 +11,8 @@ let container: HTMLElement;
 let doc: Document;
 let win: Window & Record<string, unknown>;
 const windowListeners: { type: string; capture: boolean }[] = [];
+/** The CSS the button handed to createShadowRootUi. */
+let buttonCss = '';
 
 const rect = { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect;
 
@@ -23,9 +25,13 @@ beforeAll(async () => {
   g.document = document;
   container = document.createElement('div') as unknown as HTMLElement;
   document.body.append(container as never);
-  g.createShadowRootUi = async (_ctx: unknown, options: { onMount: (c: HTMLElement, s: { host: HTMLElement }) => void }) => ({
-    mount: () => options.onMount(container, { host: container }),
-  });
+  g.createShadowRootUi = async (
+    _ctx: unknown,
+    options: { css?: string; onMount: (c: HTMLElement, s: { host: HTMLElement }) => void },
+  ) => {
+    buttonCss = options.css ?? '';
+    return { mount: () => options.onMount(container, { host: container }) };
+  };
   const add = window.addEventListener.bind(window);
   (window as unknown as Record<string, unknown>).addEventListener = (type: string, listener: never, options?: unknown) => {
     windowListeners.push({ type, capture: options === true || (typeof options === 'object' && !!(options as { capture?: boolean })?.capture) });
@@ -51,19 +57,31 @@ describe('Escape hides the floating button', () => {
   });
 
   it('hides it, and leaves the Escape to the page', () => {
-    button.show(rect);
+    button.show(rect, 'light');
     const event = key(doc.getElementById('chat')!, { key: 'Escape' });
     expect(visible()).toBe(false);
     expect(event.defaultPrevented).toBe(false);
   });
 
   it('leaves it for other keys, and while an IME is composing', () => {
-    button.show(rect);
+    button.show(rect, 'light');
     key(doc.body, { key: 'a' });
     expect(visible()).toBe(true);
     key(doc.body, { key: 'Escape', isComposing: true });
     expect(visible()).toBe(true);
     key(doc.body, { key: 'Escape' });
     expect(visible()).toBe(false);
+  });
+});
+
+describe('the button follows the theme (v12, plan section 9)', () => {
+  it('show sets the theme it is given, and its shadow root gets both modes', async () => {
+    const { themeCss } = await import('./theme');
+    expect(buttonCss).toContain(themeCss());
+    const el = container.querySelector('.explain-button')!;
+    button.show(rect, 'dark');
+    expect(el.getAttribute('data-theme')).toBe('dark');
+    button.show(rect, 'light');
+    expect(el.getAttribute('data-theme')).toBe('light');
   });
 });

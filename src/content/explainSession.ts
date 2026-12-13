@@ -32,6 +32,7 @@ import {
   type ThreadSend,
 } from './threadState';
 import type { PopupHandle } from './ui/popup';
+import type { ThemeName } from './ui/theme';
 
 export interface SessionDeps {
   popup: PopupHandle;
@@ -53,6 +54,8 @@ export interface SessionInput {
   conversationId: string | null;
   /** Where the popup opens: the selection's rect as last reported. */
   anchorRect: DOMRect;
+  /** The popup's look, read at click time (v12, theme.ts). */
+  theme: ThemeName;
 }
 
 export interface ExplainSession {
@@ -96,11 +99,15 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
     }
   };
 
-  popup.open(input.anchorRect, {
-    onClose: finish,
-    onSimpler: () => dispatch({ type: 'press' }),
-    onAsk: (question) => dispatch({ type: 'ask', question }),
-  });
+  popup.open(
+    input.anchorRect,
+    {
+      onClose: finish,
+      onSimpler: () => dispatch({ type: 'press' }),
+      onAsk: (question) => dispatch({ type: 'ask', question }),
+    },
+    input.theme,
+  );
   popup.setSimplerButton(simplerButtonView(thread));
   popup.setComposer(composerView(thread));
 

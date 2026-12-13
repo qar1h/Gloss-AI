@@ -3,6 +3,11 @@
 // the rest to one popup session (explainSession.ts): preparing the prompt, the calls to the
 // background worker, Simplify (v9) and follow-up questions (v10). This file is the glue that gives
 // the session its real popup, port, settings, prepare step and prompt recorder.
+//
+// v12: the button and the popup take the theme (theme.ts) read from the page behind the highlight
+// at every show and every open. The setting is kept here, read once and followed through a storage
+// watch, so a show (on every selection change) never waits for storage and a change on the options
+// page applies to the next button and popup without a reload.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { isInsideHosts, onSelectionChange, type SelectionInfo } from './ui/selection';
@@ -12,11 +17,13 @@ import { readRawFocal, whyNotExplainable } from './readFocal';
 import { initPromptDebug, printPrepared, recordPrepared } from './promptDebug';
 import { getAdapter, requireAdapter } from '@/sites';
 import { initIndexer } from '@/rag/indexer';
-import { getSettings } from '@/options/storage';
+import { getSettings, getThemeSetting, watchThemeSetting } from '@/options/storage';
 import { prepareExplainPrompt } from '@/context/gather';
 import { EXPLAIN_PORT_NAME } from '@/messaging/types';
 import type { CallPort } from './explainCall';
 import { startExplainSession } from './explainSession';
+import { pickTheme, type ThemeName, type ThemeSetting } from './ui/theme';
+import { readBackgroundLayers } from './ui/cssColor';
 
 /** A Port to the background for one call; logs why it closed, if Chrome says. */
 function connectExplainPort(): CallPort {
@@ -33,6 +40,23 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   ctx.onInvalidated(initIndexer());
   initPromptDebug();
 
+  let themeSetting: ThemeSetting = 'auto';
+  let themeChanged = false; // a change seen by the watch is newer than the first read
+  ctx.onInvalidated(
+    watchThemeSetting((value) => {
+      themeChanged = true;
+      themeSetting = value;
+    }),
+  );
+  getThemeSetting()
+    .then((value) => {
+      if (!themeChanged) themeSetting = value;
+    })
+    .catch((error: unknown) => console.warn('[gloss-ai] could not read the theme setting:', error));
+  /** Light or dark for UI shown over `node`: the setting, or on auto the page behind it. Only ever the look. */
+  const themeAt = (node: Node): ThemeName =>
+    pickTheme(themeSetting === 'auto' ? readBackgroundLayers(node) : [], themeSetting);
+
   const button = await createExplainButton(ctx, () => {
     handleExplainClick().catch((error: unknown) => {
       // Only reachable if reading the page itself throws, before the popup is open.
@@ -48,7 +72,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
 
   onSelectionChange((info) => {
     lastSelection = info;
-    if (info) button.show(info.rect);
+    if (info) button.show(info.rect, themeAt(info.range.startContainer));
     else button.hide();
   }, ownHosts);
 
@@ -62,11 +86,12 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
 
     // Read the page first and synchronously, while the selection is still live.
     const raw = readRawFocal(selection.range, selection.text);
+    const theme = themeAt(selection.range.startContainer);
     if (!raw) {
       // Not inside a message we can read. Say why, if the site can: a click must not end in silence.
       const why = whyNotExplainable(selection.range);
       if (why) {
-        popup.open(selection.rect, { onClose: () => undefined });
+        popup.open(selection.rect, { onClose: () => undefined }, theme);
         popup.showError(why);
       }
       return;
@@ -90,6 +115,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
         selectionText: selection.text,
         conversationId: requireAdapter().getConversationId(),
         anchorRect: selection.rect,
+        theme,
       },
     );
   }

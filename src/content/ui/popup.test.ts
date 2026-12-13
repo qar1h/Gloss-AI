@@ -10,6 +10,8 @@ let popup: PopupHandle;
 let container: HTMLElement;
 let doc: Document;
 let win: Record<string, unknown>;
+/** The CSS the popup handed to createShadowRootUi. */
+let popupCss = '';
 
 const rect = { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect;
 
@@ -24,9 +26,13 @@ beforeAll(async () => {
   g.document = document;
   container = document.createElement('div') as unknown as HTMLElement;
   document.body.append(container as never);
-  g.createShadowRootUi = async (_ctx: unknown, options: { onMount: (c: HTMLElement, s: { host: HTMLElement }) => void }) => ({
-    mount: () => options.onMount(container, { host: container }),
-  });
+  g.createShadowRootUi = async (
+    _ctx: unknown,
+    options: { css?: string; onMount: (c: HTMLElement, s: { host: HTMLElement }) => void },
+  ) => {
+    popupCss = options.css ?? '';
+    return { mount: () => options.onMount(container, { host: container }) };
+  };
   const { createPopup } = await import('./popup');
   popup = await createPopup({} as never);
 });
@@ -61,7 +67,7 @@ function fire(target: EventTarget, type: string, props: Record<string, unknown> 
 
 /** An open popup whose first explanation has finished. */
 function explained(text = 'The original explanation.'): void {
-  popup.open(rect, handlers());
+  popup.open(rect, handlers(), 'light');
   popup.appendChunk(text);
   popup.markDone();
   popup.setComposer({ visible: true, canSend: true });
@@ -259,7 +265,7 @@ describe('popup — the text box', () => {
   });
 
   it('has no text box without onAsk', () => {
-    popup.open(rect, { onClose: () => undefined });
+    popup.open(rect, { onClose: () => undefined }, 'light');
     popup.setComposer({ visible: true, canSend: true });
     expect((container.querySelector('.popup-composer') as HTMLElement).hidden).toBe(true);
   });
@@ -267,15 +273,45 @@ describe('popup — the text box', () => {
 
 describe('popup — placement', () => {
   it('opening near the bottom of the screen places it above the highlight', () => {
-    popup.open({ top: 740, bottom: 760, left: 50, right: 90, width: 40, height: 20 } as DOMRect, handlers());
+    popup.open({ top: 740, bottom: 760, left: 50, right: 90, width: 40, height: 20 } as DOMRect, handlers(), 'light');
     expect(popupEl().style.bottom).toBe('66px');
     expect(popupEl().style.top).toBe('');
     expect(popupEl().style.maxHeight).toBe('600px');
   });
 
   it('opening with room below places it below', () => {
-    popup.open(rect, handlers());
+    popup.open(rect, handlers(), 'light');
     expect(popupEl().style.top).toBe('26px');
     expect(popupEl().style.bottom).toBe('');
+  });
+});
+
+/** Every declaration of every rule whose selector list names `selector` exactly. */
+function rule(selector: string): string {
+  return [...popupCss.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter((m) => m[1]!.split(',').map((part) => part.trim()).includes(selector))
+    .map((m) => m[2]!)
+    .join(';');
+}
+
+describe('popup — theme (v12, plan section 9)', () => {
+  it('outlined pills and the unfocused box use controlBorder; dividers and the popup edge use border', () => {
+    expect(rule('.popup-simpler')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
+    expect(rule('.popup-input')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
+    expect(rule('.popup')).toMatch(/border:\s*1px solid var\(--gl-border\)/);
+    expect(rule('.popup-header')).toMatch(/border-bottom:\s*1px solid var\(--gl-border\)/);
+    expect(rule('.popup-footer')).toMatch(/border-top:\s*1px solid var\(--gl-border\)/);
+  });
+
+  it('its shadow root gets both modes of the theme', async () => {
+    const { themeCss } = await import('./theme');
+    expect(popupCss).toContain(themeCss());
+  });
+
+  it('open sets the theme it is given on the popup', () => {
+    popup.open(rect, handlers(), 'dark');
+    expect(popupEl().getAttribute('data-theme')).toBe('dark');
+    popup.open(rect, handlers(), 'light');
+    expect(popupEl().getAttribute('data-theme')).toBe('light');
   });
 });
