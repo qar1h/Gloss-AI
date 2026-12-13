@@ -148,6 +148,7 @@ The Gemini app's "Ask Gemini", ChatGPT's "Ask ChatGPT" / "Comment" and claude.ai
 - Pure `placeExplainButton` tries, in order: below the start, below the end, above the start, above the end. It takes the first spot that overlaps no chip (with a 4 px gap) and stays on screen. If every spot is blocked, or no chip is found, it uses today's spot.
 - **No guessed delays:** while our button is visible, a `MutationObserver` on `<body>` (child list and subtree, plus `style`/`class` attributes) places it again, at most once per frame. It disconnects when the button hides. That covers ChatGPT's chip arriving about 320 ms late and any chip that flips.
 - **On scroll (D13 A, from P3):** today the button stays at a fixed screen spot and ends up over unrelated text (all three sites). Now it follows the selection's kept `Range`, placed again at most once per frame by the same capture-phase scroll listener as section 4. It hides while the selection is off screen (or its range has collapsed) and comes back when it returns.
+- **On zoom and resize (from the Task 3 live run, 2026-12-14):** the button is also placed again when the window resizes or the page zoom changes (a zoom change fires `resize`). Seen live: after 100 % → 200 % with a selection showing, the button stayed at its old screen spot, over the Gemini app's composer. Live V12-B6; the popup's own re-place on zoom is Task 8 (V12-P9).
 - The chip can only move our button.
 - **The button's new look (spec):** a solid pill in the Strong colour with the Gloss mark and "Explain", 28 px tall, following the site's theme (Task 3).
 
@@ -951,7 +952,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - **The "no colour outside theme.ts" scan is hardened first** (review minor T2-1): it missed `el.style.cssText = 'color: #f00; …'`, a value with an interpolation before the colour (`border: 1px solid ${w} #ccc;`), a value continuing on the next line (`box-shadow:\n  0 0 4px #ccc;`) and a declaration after an inline comment (`/* edge */ color: #ccc;`). All four become must-find cases, the existing false-positive cases (`#id` selectors and the like) stay must-not-find.
   - **`color-mix` (T2-5):** the scan allows it; the button's hover is restyled here, so decide: either the hover is made from table tokens only, or `color-mix` of two `var(--gl-*)` stays allowed and the plan says so.
 - [ ] **Step 1: Failing tests:** `the mark has no tile`, `fills and strokes are currentColor or none`, `the button is 28 px tall with the mark and "Explain"`, `the button takes the dark look on a dark page`, `the button has a 1 px controlBorder outline in both themes`, `the scan finds a colour in a style string, after an interpolation, on a continued line and after a comment`.
-- [ ] **Step 2:** Implement (solid Strong pill, Strong-text words, mark at 16 px, 1 px controlBorder outline). Live: V12-L1, V12-T9.
+- [ ] **Step 2:** Implement (solid Strong pill, Strong-text words, mark at 16 px, 1 px controlBorder outline). Live: V12-L1, V12-T10.
 - [ ] **Step 3:** Suite, compile, build. Commit.
 
 ### Task 4: Popup structure and every state's look (new work 4)
@@ -1139,13 +1140,15 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-T8 (renumbered from a second V12-T6): the outlines of Simplify, Ask a follow-up, Get a free key and the unfocused follow-up box are clearly visible (the control border); dividers stay soft.
 
 **The mark and the Explain button (sections 13, 2):**
-- V12-T9 (Task 3, from the Task 2 live run): the Explain button stays clearly visible in all four combinations: Auto or forced Light on a light page, Auto or forced Dark on a dark page, forced Light on a dark page, forced Dark on a light page (its 1 px control-border outline).
+- **Task 3 live results (2026-12-14, the Gemini app):** V12-T10 passed in all four combinations (all 28 px with the outline; computed 0.8 px at 125 % Windows scaling). V12-L1 passed for the Explain button (sharp at 100 % and 200 %); its popup-header and first-run-card parts come with Tasks 4 and 7.
+- V12-T10 (renumbered 2026-12-14 from a second V12-T9; Task 3, from the Task 2 live run): the Explain button stays clearly visible in all four combinations: Auto or forced Light on a light page, Auto or forced Dark on a dark page, forced Light on a dark page, forced Dark on a light page (its 1 px control-border outline).
 - V12-L1: the mark (bubble + highlighted line) in the popup header, on the Explain button and on the first-run card, sharp at 100 % and 200 % zoom.
 - V12-B1: the button is a solid pill (dark on light pages, light on dark), 28 px tall, mark + "Explain".
 - V12-B2: one word, three lines: our button and the site's chip both fully visible. [N]
 - V12-B3: near the top and the bottom of the window: both visible.
 - V12-B4: after the chip appears late (ChatGPT, about 320 ms), our button is not under it.
 - V12-B4a: (A) a one-word and a three-line selection higher up, where the Ask Gemini chip shows **below**: our button is clear of it.
+- V12-B6 (Task 12, from the Task 3 live run 2026-12-14): change the page zoom (100 % → 200 %) with the Explain button showing: it is placed again under the selection. Seen before the fix: it stayed at its old screen spot and ended up over the Gemini app's composer.
 - V12-B5: scroll with the Explain button showing: it moves with the selection, hides when the selection leaves the screen, and comes back with it (D13 A); it is never left over unrelated text.
 
 **Every state (section 12):**
@@ -1181,6 +1184,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-P5: a highlight at the right edge: nothing under the scrollbar.
 - V12-P6: a tiny window (~400 px tall): the whole popup on screen.
 - V12-P7: resize and zoom with a popup open: it stays on screen.
+- V12-P9 (Task 8, from the Task 3 live run 2026-12-14): change the page zoom (100 % → 200 % and back) with a popup open: it is placed again beside or below its highlight, not left at its old screen spot.
 - V12-P8: [N] about 635 × 618, a line in the middle of the screen: the thread shows more than P1 saw (the Gemini app 5 lines, ChatGPT 4; the follow-up box is hidden at open), and the footer is whole.
 
 **Drag (section 10):**
