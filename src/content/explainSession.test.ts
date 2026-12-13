@@ -20,7 +20,7 @@ let log: string[];
 /** The view each popup.open was given. */
 let openedViews: { theme: string; quote: string }[];
 /** Every footer line the session set (the log keeps its full text as `note:`, today's note). */
-let footers: { short: string; full: string }[];
+let footers: { short: string; full: string; more?: number }[];
 
 class FakePort implements CallPort {
   posted: ExplainToBackground[] = [];
@@ -222,7 +222,7 @@ describe('startExplainSession', () => {
     harness = start();
     expect(openedViews.map((v) => v.quote)).toEqual(['pool_pre_ping']);
     await flush();
-    expect(footers).toEqual([{ short: 'Whole chat · 3 messages indexed', full: 'Whole indexed chat included · 3 messages indexed' }]);
+    expect(footers).toEqual([{ short: 'Whole chat · 3 messages indexed', full: 'Whole indexed chat included · 3 messages indexed', more: 0 }]);
     harness.ports[0]!.answer('EXPLANATION-TEXT');
     expect(footers).toHaveLength(2);
     expect(footers[1]).toEqual(footers[0]);

@@ -54,6 +54,9 @@ const INFO_LINE = 'response-info-line';
 /** Per page load: positions only mean something within it (see the generation). */
 const LOADED = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const sequences = new Map<string, TurnSequence>();
+/** The sticky note after a TurnSequence conflict: about the whole page load, so OrderStatus.pageWideNote too. */
+export const CHANGED_EARLIER_NOTE =
+  'this chat changed earlier on this page in an unexpected way, so the index was rebuilt from what is on the page';
 
 interface TurnView {
   key: string;
@@ -480,9 +483,8 @@ export const geminiAppAdapter: SiteAdapter = {
     const snapshot = readSnapshot();
     if (!snapshot) return { retrieval: 'disabled', note: "couldn't read the order of this chat on the page", indexGeneration: null };
     const notes: string[] = [];
-    if (snapshot.sequence.conflictCount > 0) {
-      notes.push('this chat changed earlier on this page in an unexpected way, so the index was rebuilt from what is on the page');
-    }
+    const pageWide = snapshot.sequence.conflictCount > 0 ? CHANGED_EARLIER_NOTE : null;
+    if (pageWide) notes.push(pageWide);
     const detached = isLocalPosition(Number(messageId));
     if (detached) notes.push("this part of the chat isn't connected to the part indexed so far, so only nearby messages were used");
     const entry = snapshot.byId.get(messageId);
@@ -490,7 +492,12 @@ export const geminiAppAdapter: SiteAdapter = {
       const info = infoLineNote(entry.element);
       if (info) notes.push(info);
     }
-    return { retrieval: detached ? 'disabled' : 'ok', note: notes.length > 0 ? notes.join('; ') : null, indexGeneration: generationOf(snapshot) };
+    return {
+      retrieval: detached ? 'disabled' : 'ok',
+      note: notes.length > 0 ? notes.join('; ') : null,
+      indexGeneration: generationOf(snapshot),
+      ...(pageWide ? { pageWideNote: pageWide } : {}),
+    };
   },
 
   explainBlockedReason(node: Node): string | null {

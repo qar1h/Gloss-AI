@@ -290,6 +290,7 @@ export function assemblePrompt(input: AssemblyInput, opts: AssemblyOptions): Ass
     questionId: focal.question?.id ?? null,
     recentIds: focal.recent.map((m) => m.id),
     orderNote: focal.orderStatus.note,
+    ...(focal.orderStatus.pageWideNote ? { orderNotePageWide: focal.orderStatus.pageWideNote } : {}),
     simplicityLevel: 0,
     levelExtraTokens: 0,
     thread: null,

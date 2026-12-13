@@ -10,11 +10,14 @@ import type { SiteAdapter } from './types';
 
 // Every optional hook is implemented by this adapter.
 let adapter: Required<SiteAdapter>;
+let CHANGED_EARLIER_NOTE = '';
 
 beforeEach(async () => {
   vi.resetModules();
   loadDom('<div></div>', '/app');
-  adapter = (await import('./geminiApp')).geminiAppAdapter as Required<SiteAdapter>;
+  const module = await import('./geminiApp');
+  adapter = module.geminiAppAdapter as Required<SiteAdapter>;
+  CHANGED_EARLIER_NOTE = module.CHANGED_EARLIER_NOTE;
 });
 
 function loadDom(bodyHtml: string, pathname: string): Document {
@@ -440,6 +443,7 @@ describe('regenerate and edit (decision 9): quiet, and the numbers stay right', 
     expect(ids(adapter.getAllMessages())).toEqual([P(5000, 'user'), P(5000, 'assistant')]);
     expect(adapter.getIndexGeneration()).toMatch(/:1$/);
     expect(adapter.getOrderStatus!(P(5000, 'assistant'))).toMatchObject({ retrieval: 'ok', note: null });
+    expect(adapter.getOrderStatus!(P(5000, 'assistant')).pageWideNote).toBeUndefined();
   });
 
   it('turns in a different order are a loud conflict, with a note from then on', () => {
@@ -448,6 +452,8 @@ describe('regenerate and edit (decision 9): quiet, and the numbers stay right', 
     show(chat, [turn('aa02', chat), turn('aa01', chat)]);
     expect(adapter.getIndexGeneration()).toMatch(/:1$/);
     expect(adapter.getOrderStatus!(P(5000, 'assistant')).note).toMatch(/changed earlier on this page/);
+    // v12: the page-wide part of the note is named, so the popup's short line can put it last.
+    expect(adapter.getOrderStatus!(P(5000, 'assistant')).pageWideNote).toBe(CHANGED_EARLIER_NOTE);
   });
 
   it('history loaded above gets lower numbers; the numbers already given do not move', () => {

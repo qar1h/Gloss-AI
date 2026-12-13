@@ -52,6 +52,9 @@ const TEMPORARY_ID = /^local-chatgpt:([0-9a-z-]+)$/i;
 /** Per page load: positions only mean something within it (see the generation). */
 const LOADED = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const sequences = new Map<string, TurnSequence>();
+/** The sticky note after a TurnSequence conflict: about the whole page load, so OrderStatus.pageWideNote too. */
+export const CHANGED_EARLIER_NOTE =
+  'this chat changed earlier on this page (for example an edit, or the page reordered it), so the index was rebuilt from what is on screen';
 
 interface TurnView {
   key: string;
@@ -462,9 +465,8 @@ export const chatgptAdapter: SiteAdapter = {
       return { retrieval: 'disabled', note: "couldn't read the order of this chat on the page", indexGeneration: null };
     }
     const notes: string[] = [];
-    if (snapshot.sequence.conflictCount > 0) {
-      notes.push("this chat changed earlier on this page (for example an edit, or the page reordered it), so the index was rebuilt from what is on screen");
-    }
+    const pageWide = snapshot.sequence.conflictCount > 0 ? CHANGED_EARLIER_NOTE : null;
+    if (pageWide) notes.push(pageWide);
     const detached = isLocalPosition(Number(messageId));
     if (detached) {
       notes.push("this part of the chat isn't connected to the part indexed so far (you jumped here), so only nearby messages were used");
@@ -479,6 +481,7 @@ export const chatgptAdapter: SiteAdapter = {
       retrieval: detached ? 'disabled' : 'ok',
       note: notes.length > 0 ? notes.join('; ') : null,
       indexGeneration: generationOf(snapshot),
+      ...(pageWide ? { pageWideNote: pageWide } : {}),
     };
   },
 

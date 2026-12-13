@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { SiteAdapter } from './types';
 
 let adapter: SiteAdapter;
+let CHANGED_EARLIER_NOTE = '';
 let chatCounter = 0;
 const nextChat = () => `test-chat-${++chatCounter}`;
 
@@ -22,7 +23,7 @@ function loadDom(bodyHtml: string, pathname: string): Document {
 
 beforeAll(async () => {
   loadDom('<div></div>', '/');
-  adapter = (await import('./chatgpt')).chatgptAdapter;
+  ({ chatgptAdapter: adapter, CHANGED_EARLIER_NOTE } = await import('./chatgpt'));
 });
 
 interface TurnOptions {
@@ -278,6 +279,9 @@ describe('chatgptAdapter: a conflict is detected, rebuilt from, and stays visibl
     const status = adapter.getOrderStatus!(messages[1]!.id);
     expect(status.retrieval).toBe('ok');
     expect(status.note).toMatch(/changed earlier on this page/);
+    // v12: the page-wide part of the note is named, so the popup's short line can put it last.
+    expect(status.pageWideNote).toBe(CHANGED_EARLIER_NOTE);
+    expect(status.note).toContain(CHANGED_EARLIER_NOTE);
     expect(status.indexGeneration).toBe(after);
 
     show(chat, ['b', 'X', 'Y'].map((i) => turn(i))); // later, a normal slide

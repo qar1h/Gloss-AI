@@ -33,8 +33,10 @@ const THINKING = '<p class="popup-loading">Thinking…</p>';
 const READING_THE_CHAT = 'Reading the chat…';
 const SKELETON_LINES = 3;
 const SVG_NS = 'http://www.w3.org/2000/svg';
-/** Elements the streaming caret is never put inside. */
-const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT']);
+/** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
+const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT', 'SVG', 'MATH']);
+/** Formula containers by class (KaTeX, MathJax), should the sanitised output hold one. */
+const NO_CARET_INSIDE_CLASSES = ['katex', 'katex-display', 'MathJax'];
 
 /** Events in the text box that the chat page must never see (its shortcuts, its paste handler, its drop zone). */
 const ISOLATED_INPUT_EVENTS = [
@@ -90,10 +92,10 @@ export interface PopupHandle {
   /** It failed: the turn is removed, an error line ends the thread, the question goes back in an empty box. */
   failFollowUp(message: string, question: string): void;
   /**
-   * The context line under the thread (footerLine.ts): `short` on the line, `full` behind its ⓘ.
-   * Both empty hide the line.
+   * The context line under the thread (footerLine.ts): `short` on the line, "+N more" beside it when
+   * `more` further warnings are behind its ⓘ, `full` behind the ⓘ. Both texts empty hide the line.
    */
-  setFooter(line: FooterLine): void;
+  setFooter(line: Pick<FooterLine, 'short' | 'full'> & { more?: number }): void;
   /** The shadow host, so selections inside our own UI can be ignored. */
   hostElement(): HTMLElement | null;
   close(): void;
@@ -130,8 +132,10 @@ function appendCaret(root: HTMLElement): void {
   for (;;) {
     let last = target.lastChild;
     while (last && last.nodeType === 3 && !(last.textContent ?? '').trim()) last = last.previousSibling;
-    if (!last || last.nodeType !== 1 || NO_CARET_INSIDE.has((last as Element).tagName.toUpperCase())) break;
-    target = last as Element;
+    if (!last || last.nodeType !== 1) break;
+    const el = last as Element;
+    if (NO_CARET_INSIDE.has(el.tagName.toUpperCase()) || NO_CARET_INSIDE_CLASSES.some((c) => el.classList?.contains(c))) break;
+    target = el;
   }
   const caret = document.createElement('span');
   caret.className = 'popup-caret';
@@ -146,6 +150,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   let badgeEl: HTMLSpanElement | null = null;
   let contextEl: HTMLDivElement | null = null;
   let contextTextEl: HTMLSpanElement | null = null;
+  let contextMoreEl: HTMLSpanElement | null = null;
   let infoEl: HTMLButtonElement | null = null;
   let contextFullEl: HTMLDivElement | null = null;
   let simplerEl: HTMLButtonElement | null = null;
@@ -230,10 +235,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     if (streaming) appendCaret(answerEl);
   }
 
-  function setFooterLine(short: string, full: string): void {
-    if (!contextEl || !contextTextEl || !infoEl || !contextFullEl) return;
+  function setFooterLine(short: string, full: string, more = 0): void {
+    if (!contextEl || !contextTextEl || !contextMoreEl || !infoEl || !contextFullEl) return;
     contextEl.hidden = short === '' && full === '';
     contextTextEl.textContent = short;
+    contextMoreEl.textContent = more > 0 ? `+${more} more` : '';
+    contextMoreEl.hidden = more <= 0;
     contextFullEl.textContent = full;
     // Nothing more behind the ⓘ: it stays as the line's icon, but does nothing.
     infoEl.disabled = full === '' || full === short;
@@ -367,7 +374,11 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       info.append(infoIcon());
       const contextText = document.createElement('span');
       contextText.className = 'popup-context-text';
-      context.append(info, contextText);
+      // How many further warnings are behind the ⓘ: a warning cut from the line must not look like nothing.
+      const contextMore = document.createElement('span');
+      contextMore.className = 'popup-context-more';
+      contextMore.hidden = true;
+      context.append(info, contextText, contextMore);
 
       const contextFull = document.createElement('div');
       contextFull.className = 'popup-context-full';
@@ -415,6 +426,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       badgeEl = badge;
       contextEl = context;
       contextTextEl = contextText;
+      contextMoreEl = contextMore;
       infoEl = info;
       contextFullEl = contextFull;
       simplerEl = simpler;
@@ -582,9 +594,9 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (inputEl && inputEl.value === '') inputEl.value = question;
     },
 
-    setFooter(line: FooterLine) {
+    setFooter(line) {
       footerLoading = false;
-      setFooterLine(line.short, line.full);
+      setFooterLine(line.short, line.full, line.more ?? 0);
     },
 
     hostElement: () => hostEl,

@@ -326,6 +326,7 @@ const contextText = () => container.querySelector('.popup-context-text') as HTML
 const infoButton = () => container.querySelector('.popup-info') as HTMLButtonElement;
 const contextFull = () => container.querySelector('.popup-context-full') as HTMLElement;
 const caret = () => container.querySelector('.popup-caret');
+const moreEl = () => container.querySelector('.popup-context-more') as HTMLElement;
 
 describe('popup — each state (v12)', () => {
   it('loading shows 3 placeholder lines and "Reading the chat…"', () => {
@@ -507,6 +508,47 @@ describe('popup — each state (v12)', () => {
     explained();
     expect(contextFull().hidden).toBe(true);
     expect(contextText().textContent).toBe('Reading the chat…');
+  });
+
+  it('"+N more" shows how many further warnings are behind ⓘ, as text; nothing when there are none', () => {
+    explained();
+    expect(moreEl().hidden).toBe(true); // loading: none
+    popup.setFooter({ short: 'This answer was stopped before it finished', full: 'a · b · c', more: 1 });
+    expect(moreEl().hidden).toBe(false);
+    expect(moreEl().textContent).toBe('+1 more');
+    expect(moreEl().previousElementSibling).toBe(contextText()); // on the line, right after the warning
+    popup.setFooter({ short: 'x', full: 'x · y · z', more: 2 });
+    expect(moreEl().textContent).toBe('+2 more');
+    popup.setFooter({ short: '8 excerpts · 62 messages indexed', full: 'longer', more: 0 });
+    expect(moreEl().hidden).toBe(true);
+    popup.setFooter({ short: 'a', full: 'a · b' }); // `more` left out: none
+    expect(moreEl().hidden).toBe(true);
+    // A new popup starts with none.
+    popup.setFooter({ short: 'x', full: 'x · y', more: 1 });
+    explained();
+    expect(moreEl().hidden).toBe(true);
+    expect(rule('.popup-context-more')).toMatch(/flex:\s*none/);
+  });
+
+  it('the full text behind ⓘ has a height limit and scrolls, so it never takes the thread\'s room (review M3)', () => {
+    expect(rule('.popup-context-full')).toMatch(/max-height:\s*calc\(4 \* 1\.45em\)/);
+    expect(rule('.popup-context-full')).toMatch(/overflow-y:\s*auto/);
+  });
+
+  it('the caret never goes inside a formula or a drawing (review M6)', () => {
+    for (const [markdown, inside] of [
+      ['Area is <math><mi>x</mi></math>', 'math'],
+      ['A shape <svg><circle r="1"></circle></svg>', 'svg'],
+      ['The formula <span class="katex"><span class="katex-html">x</span></span>', '.katex'],
+    ] as const) {
+      popup.open(rect, handlers(), view());
+      popup.appendChunk(markdown);
+      expect(answers()[0]!.querySelector(inside), `${markdown} survives sanitising`).not.toBeNull();
+      const c = caret();
+      expect(c, markdown).not.toBeNull();
+      expect(c!.closest(inside), markdown).toBeNull();
+      expect(c!.parentElement!.tagName.toLowerCase(), markdown).toBe('p');
+    }
   });
 
   it('Simplify is an outlined pill in controlBorder; × is an icon with a tooltip', () => {

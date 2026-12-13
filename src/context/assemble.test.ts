@@ -114,6 +114,21 @@ describe('assemblePrompt — retrieval mode', () => {
     expect(noted.prompt).toBe(plain.prompt); // the note is for the user; Gemini's prompt is untouched
   });
 
+  it('carries the page-wide part of a site note for the popup only (v12), changing no prompt or warning', () => {
+    const note = 'this chat changed earlier on this page; code in this message is only partly on the page';
+    const without = retrieve([], OPTS, makeFocal({ orderStatus: { retrieval: 'ok', note, indexGeneration: 'g2' } }));
+    const withPageWide = retrieve(
+      [],
+      OPTS,
+      makeFocal({ orderStatus: { retrieval: 'ok', note, indexGeneration: 'g2', pageWideNote: 'this chat changed earlier on this page' } }),
+    );
+    expect(withPageWide.report.orderNotePageWide).toBe('this chat changed earlier on this page');
+    expect('orderNotePageWide' in without.report).toBe(false); // absent, not null: other reports are unchanged
+    expect(withPageWide.prompt).toBe(without.prompt);
+    expect(withPageWide.report.warnings).toEqual(without.report.warnings);
+    expect(withPageWide.report.orderNote).toBe(note);
+  });
+
   it('records what was excluded before ranking', () => {
     const r = retrieve([], OPTS, makeFocal(), { excludedChunkCount: 7 });
     expect(r.report.excludedMessageIds).toEqual(['12', '11', '10']);

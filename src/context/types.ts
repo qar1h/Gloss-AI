@@ -38,6 +38,13 @@ export interface OrderStatus {
   retrieval: 'ok' | 'disabled';
   /** A plain sentence for the popup and the debug report, or null. A caveat about what the page gave us: the message order, or content that was only partly on the page. */
   note: string | null;
+  /**
+   * The part of `note` that is about the whole page load, not this click (v12): the sticky "this chat
+   * changed earlier on this page" note of a TurnSequence conflict. Its exact text, also inside
+   * `note`. Only the popup's short line uses it (it goes last there, after this click's own
+   * caveats); the prompt and the console report are unchanged. Absent when there is none.
+   */
+  pageWideNote?: string;
   /** The numbering the ids were assigned under; the stored index is wiped if it was written under another. */
   indexGeneration: string | null;
 }
@@ -169,6 +176,8 @@ export interface PromptReport {
   recentIds?: string[];
   /** A site-supplied caveat (see OrderStatus: message order, or content only partly on the page), shown first in the popup. */
   orderNote: string | null;
+  /** The part of `orderNote` about the whole page load (OrderStatus.pageWideNote); absent when none. */
+  orderNotePageWide?: string;
   /** Which "Simpler" level this prompt is for; 0 = the original instruction (see levels.ts). */
   simplicityLevel: number;
   /** Est. tokens this prompt has over its level-0 version (the instruction is longer); 0 at level 0. */

@@ -198,7 +198,7 @@ export const POPUP_STYLE = `
   }
   .popup-context { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .popup-context-text {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     color: var(--gl-muted);
     font-size: 13px;
@@ -207,7 +207,19 @@ export const POPUP_STYLE = `
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .popup-context-more {
+    flex: none;
+    color: var(--gl-muted);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
   .popup-context-full {
+    /* At most 4 lines, then it scrolls: opening the ⓘ never takes more than that from the thread. */
+    max-height: calc(4 * 1.45em);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     color: var(--gl-muted);
     font-size: 13px;
     line-height: 1.45;

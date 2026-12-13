@@ -115,6 +115,14 @@ export function searchFailurePart(report: PromptReport): string | null {
   return null;
 }
 
+/** Why the question that produced the message is missing, or null. Also a warning on the v12 footer's short line. */
+export function questionPart(report: PromptReport): string | null {
+  // Two different reasons a question can be missing, worded differently on purpose.
+  if (report.questionState === 'not-loaded') return "the question that produced this message isn't loaded";
+  if (report.questionState === 'empty') return 'the question message has no readable text';
+  return null;
+}
+
 /** The single muted line under the answer in the popup. */
 export function describeCoveragePopup(report: PromptReport, coverage: Coverage): string {
   const parts: string[] = [];
@@ -135,9 +143,8 @@ export function describeCoveragePopup(report: PromptReport, coverage: Coverage):
     parts.push(`${blocks} ${noun} from elsewhere in the chat${qualifier}`);
   }
 
-  // Two different reasons a question can be missing, worded differently on purpose.
-  if (report.questionState === 'not-loaded') parts.push("the question that produced this message isn't loaded");
-  else if (report.questionState === 'empty') parts.push('the question message has no readable text');
+  const question = questionPart(report);
+  if (question) parts.push(question);
   if (report.recentShortfall) {
     // "may": on the Gemini app and ChatGPT the start of the chat looks the same as older messages not loaded.
     parts.push(`only ${report.recentShortfall.found} of ${report.recentShortfall.wanted} nearby messages found, earlier ones may not be loaded`);
