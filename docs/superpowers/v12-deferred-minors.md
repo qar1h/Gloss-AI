@@ -1,0 +1,19 @@
+# v12 deferred minor findings (for the final whole-branch review to triage)
+
+## Task 0b (review of 7312a33..4296131)
+- M1: a selection that STARTS at/inside a chip or tool row is refused (readFocal decides on range.startContainer); likely trigger: a drag from blank space below a chip paragraph. CONFIRMED live 2026-12-13 (start in the chip's " +3" text node at offset 3, zero chip characters selected): being fixed as Task 0b fix 2 (zero-width overlaps), live line V12-C9. A selection that really includes chip characters at its start is still refused (unchanged).
+- M2: getParagraphAround's new start-block branch (claude.ts:343-349) also changes v11 behaviour for any cross-row selection in the new layout; untested.
+- M3: action-bar timestamp highlights now refused with a reason (unrequested; benign). On the live checklist as V12-C10.
+- M4: EXCLUDED_REASONS keyed by entry name string; put a popupReason on each CLAUDE_EXCLUSIONS entry instead.
+- M5: production guards for stub Ranges (formulaSelection.ts `!range.startContainer`, claude.ts:343).
+- M6: mojibake "â€¦" in claudeToolUse.test.ts:4 and :11.
+- M7: stale comment readFocal.ts:58 ("a selection that is all one formula").
+- M8: accounting test's hard-coded FIXTURES list; select every fixtures/claude*.html with an AssistantMessage instead.
+- M9: plain-answer pins are 16-char hashes (no text diff on failure).
+- Note: claudeNewLayout.test.ts changed (the brief said unchanged) — the changed test pinned the refusal this task removes; reviewer accepted.
+- Note: controller commit a2a5454 (geminiAppBlocks test skips *-chip.html) fixed 2 failures caused by the chip fixture committed in 3c408b4.
+- Fix round 1 re-review (a2a5454..5381ced): ADDRESSED, no new breakage. Out of scope: fullyCovered is vacuously true for a formula with no glyph text (theoretical); words + whole formulas with no exclusion still sends raw text = item 6 (Task 13).
+- Task 0b: complete (commits 7312a33..5381ced, review clean after fix round 1).
+
+## Found in the Task 0b live run (2026-12-13)
+- W1 (wording): the search helpers (__glossSearch / __glossHybrid coverage line) print "indexed 4 of ~4 messages in this chat — scroll through more of it to include it in search" even when every message is indexed. Drop the "scroll" hint when nothing is missing.

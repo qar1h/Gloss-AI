@@ -534,7 +534,7 @@ claude.ai answers that contain tool-use rows ("Settling where … should go", "U
   - "a highlight that is only a source chip gets the reason; a selection with words and a chip sends the words";
   - "`div[data-not-prose]` around a code block is still read" (`claude-conversation-2026-12.html`).
 - The golden test and the existing claude.ai tests unchanged.
-- Live: V12-C1 to V12-C8, plus B1/B2 on claude.ai.
+- Live: V12-C1 to V12-C10, plus B1/B2 on claude.ai.
 
 ---
 
@@ -883,7 +883,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - `claude-tool-use.html`: **scanned 2026-12-13, clean** (no email, name, URL, image or avatar; the only ids are four message uuids). Structure read: section 14. Add a test: "the plain answer after a tool answer reads byte for byte as a single-Prose answer".
 - [ ] **Step 2: Failing tests:** section 14's list.
 - [ ] **Step 3:** Implement: `unreadableBecause` no longer returns `'prose'` for several bodies; the content, blocks, paragraph and streaming paths read `bodiesOf`; a highlight in an exclusion gets the reason; text outside both is a structure-only warning.
-- [ ] **Step 4:** Suite (golden and the existing claude.ai tests unchanged), compile, build. Live B1/B2 on claude.ai and V12-C1 to V12-C8. Commit.
+- [ ] **Step 4:** Suite (golden and the existing claude.ai tests unchanged), compile, build. Live B1/B2 on claude.ai and V12-C1 to V12-C10. Commit.
 
 ### Task 1: The session module (D8, M5, M9)
 
@@ -1221,6 +1221,8 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-C6: a web-search answer with source chips: `__glossPrompt()` shows the sentences without "sciencedaily.com +3"-style text.
 - V12-C7: highlight only a source chip: the one-sentence reason.
 - V12-C8: open a tool row (click it so its details show), then `__glossPrompt()` on that answer: the same text as before opening it.
+- V12-C9 (found live 2026-12-13, Task 0b fix 2): drag from the blank space right after a paragraph that ends in a source chip ("…sciencedaily.com +3") into the next paragraph. The range starts inside the chip at its very end (the " +3" text node, offset 3), so no chip character is selected: a normal explanation, not the source-link reason. The mirror: a drag that ends right before a chip (offset 0 of the chip's first text node): a normal explanation. A selection that really includes chip or tool-row characters keeps the V12-C2/C7 behaviour.
+- V12-C10: highlight the action bar's timestamp ("2 minutes ago"): a one-sentence reason, not an explanation (new in Task 0b, intended).
 
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).
