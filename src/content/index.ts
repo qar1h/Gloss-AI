@@ -1,11 +1,8 @@
-// Wires together selection, the Explain button, the popup, the site adapter, retrieval and
-// prompt assembly, and the calls to the background worker (one Port per call, explainCall.ts:
-// every call ends, even if the background drops the connection). A "Simpler" press (v9)
-// re-sends the prompt prepared at click time with a simpler instruction, and a follow-up question
-// (v10) sends that same prompt plus the thread (context/thread.ts): nothing is re-read from the
-// page or the index, retrieval does not re-run, and the popup's context note keeps its click-time
-// text (plus a count when a follow-up's prompt had to leave earlier follow-ups out).
-// What the thread holds, and which answer Simpler rewrites, is decided by threadState.ts.
+// Wires together selection, the Explain button, the popup, the site adapter and the indexer. A
+// click reads the page synchronously (readFocal.ts), while the selection is still live, and hands
+// the rest to one popup session (explainSession.ts): preparing the prompt, the calls to the
+// background worker, Simplify (v9) and follow-up questions (v10). This file is the glue that gives
+// the session its real popup, port, settings, prepare step and prompt recorder.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { isInsideHosts, onSelectionChange, type SelectionInfo } from './ui/selection';
@@ -16,24 +13,10 @@ import { initPromptDebug, printPrepared, recordPrepared } from './promptDebug';
 import { getAdapter, requireAdapter } from '@/sites';
 import { initIndexer } from '@/rag/indexer';
 import { getSettings } from '@/options/storage';
-import { finalizeFocal } from '@/context/focal';
 import { prepareExplainPrompt } from '@/context/gather';
-import { SIMPLICITY_LEVELS } from '@/context/levels';
-import { resolveRecentCount } from '@/context/limits';
-import { describeCoveragePopup, describeThreadPopup } from '@/context/report';
-import { promptAtLevel } from '@/context/simplicity';
-import { followUpPrompt } from '@/context/thread';
-import {
-  composerView,
-  describeSend,
-  initialThreadState,
-  simplerButtonView,
-  threadReduce,
-  type ThreadEvent,
-  type ThreadSend,
-} from './threadState';
 import { EXPLAIN_PORT_NAME } from '@/messaging/types';
-import { startExplainCall, type CallPort, type ExplainCall } from './explainCall';
+import type { CallPort } from './explainCall';
+import { startExplainSession } from './explainSession';
 
 /** A Port to the background for one call; logs why it closed, if Chrome says. */
 function connectExplainPort(): CallPort {
@@ -89,87 +72,25 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
       return;
     }
 
-    const state: { closed: boolean; call: ExplainCall | null } = { closed: false, call: null };
-    // One thread state per popup; startRequest is set once the prompt is prepared.
-    let thread = initialThreadState();
-    let startRequest: ((send: ThreadSend) => void) | null = null;
-    // How a failed call shows itself depends on what it was.
-    const showFailure = (send: ThreadSend, message: string): void => {
-      if (send.kind === 'follow-up' && !send.regenerate) popup.failFollowUp(message, send.input.question);
-      else if (send.kind === 'explanation' && send.level === 0) popup.showError(message);
-      else popup.failRegenerate(message);
-    };
-    const dispatch = (event: ThreadEvent): void => {
-      if (state.closed) return;
-      const result = threadReduce(thread, event);
-      thread = result.state;
-      popup.setSimplerButton(simplerButtonView(thread));
-      popup.setComposer(composerView(thread));
-      const send = result.send;
-      if (!send || !startRequest) return;
-      try {
-        startRequest(send);
-      } catch (error) {
-        // e.g. the extension was reloaded under this tab: connect() throws, and the press must not hang.
-        showFailure(send, error instanceof Error ? error.message : String(error));
-        dispatch({ type: 'error', request: send.request });
-      }
-    };
-
-    popup.open(selection.rect, {
-      onClose: () => {
-        state.closed = true;
-        state.call?.cancel();
+    startExplainSession(
+      {
+        popup,
+        connect: connectExplainPort,
+        getSettings,
+        prepare: prepareExplainPrompt,
+        record: (prepared, label) => {
+          recordPrepared(prepared);
+          if (label) printPrepared(prepared, label);
+        },
+        now: Date.now,
       },
-      onSimpler: () => dispatch({ type: 'press' }),
-      onAsk: (question) => dispatch({ type: 'ask', question }),
-    });
-    popup.setSimplerButton(simplerButtonView(thread));
-    popup.setComposer(composerView(thread));
-
-    try {
-      const settings = await getSettings();
-      const focal = finalizeFocal(raw, resolveRecentCount(settings.recentMessageCount));
-      const prepared = await prepareExplainPrompt(requireAdapter().getConversationId(), focal, settings);
-      if (state.closed) return; // popup was closed while retrieval ran — send nothing
-
-      const clickNote = describeCoveragePopup(prepared.assembled.report, prepared.coverage);
-      popup.setContextNote(clickNote);
-
-      startRequest = (send) => {
-        // Always built from the level-0 prompt of this click, never from the page or the index again.
-        const assembled =
-          send.kind === 'explanation'
-            ? promptAtLevel(prepared.assembled, send.level)
-            : followUpPrompt(prepared.assembled, send.input, send.level);
-        const sent = { ...prepared, assembled };
-        recordPrepared(sent);
-        if (settings.debugEnabled) printPrepared(sent, `prompt sent to the Gemini API${describeSend(send)}:`);
-
-        if (send.kind === 'follow-up' && !send.regenerate) popup.beginFollowUp(send.input.question);
-        else if (send.level > 0) popup.beginRegenerate(SIMPLICITY_LEVELS[send.level]!.label);
-
-        state.call?.cancel(); // the previous call has finished; nothing more may arrive from it
-        state.call = startExplainCall(connectExplainPort, assembled.prompt, {
-          onChunk: (text) => popup.appendChunk(text),
-          onDone: (text) => {
-            popup.markDone();
-            // The note describes the answer now at the bottom: its prompt may have left follow-ups out.
-            popup.setContextNote(describeThreadPopup(clickNote, assembled.report.thread));
-            dispatch({ type: 'done', request: send.request, text });
-          },
-          onError: (message) => {
-            showFailure(send, message);
-            dispatch({ type: 'error', request: send.request });
-          },
-        });
-      };
-      startRequest({ kind: 'explanation', level: 0, request: 0 });
-    } catch (error) {
-      if (state.closed) return;
-      const message = error instanceof Error ? error.message : String(error);
-      popup.showError(`Could not prepare the explanation: ${message}`);
-      dispatch({ type: 'error', request: 0 });
-    }
+      {
+        raw,
+        range: selection.range,
+        selectionText: selection.text,
+        conversationId: requireAdapter().getConversationId(),
+        anchorRect: selection.rect,
+      },
+    );
   }
 }

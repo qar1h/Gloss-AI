@@ -2,7 +2,8 @@
 //   __glossPrompt(text?, opts?)  dry run: builds the same prompt a click would, calls nothing
 //                                (opts.level: the prompt a Simpler press would send at that level)
 //   __glossLastPrompt()          reprints the prompt of the last real Explain, Simpler or follow-up
-//                                (a follow-up's report includes what it sent of the thread)
+//                                (a follow-up's report includes what it sent of the thread); only a
+//                                call that connected is recorded (v12, M5: explainSession.ts)
 // With the debug toggle on, every real click also prints this report. Everything goes to the
 // console only — prompts contain real chat text and are never written anywhere.
 
