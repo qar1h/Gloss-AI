@@ -78,3 +78,14 @@
 
 ## Workflow change (user, 2026-12-14)
 - Remaining tasks run in batches: A = Tasks 5, 6, 7; B = 8, 9, 10, 11; C = 12, 13, 14; then 15 and 16 as planned. Within a batch: back to back, fresh implementer + fresh reviewer per task, full tests + golden after every task, one commit per task; stop only for a decision that genuinely needs the user. One report per batch with a combined live-check list.
+
+## Task 5, motion/scrolling/accessibility + Escape re-show (review of bc9d281..dbcf57f): Needs fixes → fix round 1
+- Accepted: `dragend` added to the re-show events (a press-drag of selected text ends in dragend, not mouseup); reduce-motion = placeholder lines still, no shimmer, caret steady (the spec and V12-V10; ruling 9's parenthetical was wrong); the thread's focus ring drawn inside; fades hide while the thread has focus; live region aria-busy while streaming.
+- Important → fix 1: setBusy(false) before the final render in markDone/showError/failRegenerate/failFollowUp. Minor 3 → fix 1: giveFocusBack falls back to blur when the old element is connected but no longer focusable.
+- Minors deferred:
+  - T5-1: a click on Explain refused with no reason now brings the button straight back (mouseup re-show); no feedback either way.
+  - T5-2: a user scroll can be overwritten when a chunk lands in the same frame (unpin on wheel/touchmove/scroll keys as an intent signal).
+  - T5-4: an outside click when focus was inside the popup gives the page element focus first, then the click target: one spurious focus event on the site's composer (note on V12-V12).
+  - T5-5: the bottom-fade test comment describes setComposer, which the test doesn't call.
+- Fix 1 (64dff6c) re-review: ADDRESSED, approved. The implementer also set busy before the first change in open/beginFollowUp/beginRegenerate (quieter: the follow-up's own question and "Thinking…" are no longer announced; the answer still is). New minors: T5-6 failRegenerate clears busy before restoring the old answer, so the whole old answer is re-read before "Couldn't simplify"; T5-7 close() clears busy mid-stream during the 100 ms fade (speculative partial read-out if Chromium replays held events).
+- Task 5: complete (commits bc9d281..64dff6c, review clean after fix round 1).
