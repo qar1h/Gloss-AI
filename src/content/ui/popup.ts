@@ -126,6 +126,11 @@ export interface PopupHandle {
   markDone(): void;
   /** An error: its sentence (text, never HTML) and at most one button, at `where`. Replaces an earlier banner. */
   showErrorBanner(sentence: string, action: BannerAction | null, where: BannerPlace): void;
+  /**
+   * Why this selection can't be explained (a site's explainBlockedReason): the body alone, in the info
+   * style (the ⓘ icon, normal weight), not the warning banner, because nothing failed (batch A fix, item 7).
+   */
+  showInfo(sentence: string): void;
   /** No API key yet: the first-run card is the body (Open settings, and Get a free key linking to `keyUrl`). */
   showFirstRun(onOpenSettings: () => void, keyUrl: string): void;
   /** Try again after the first explanation failed: the banner goes, the loading lines come back; the box is kept. */
@@ -300,12 +305,16 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     bannerEl = null;
   }
 
-  /** Surface 2, the warning icon, the sentence in bold, at most one filled Strong button. All text. */
-  function makeBanner(sentence: string, action: BannerAction | null): HTMLDivElement {
+  /**
+   * Surface 2, at most one filled Strong button, all text. A failure (`warning`): the warning icon and
+   * the sentence in bold. A reason it can't explain (`info`, batch A fix item 7): the ⓘ icon and the
+   * sentence at normal weight, the spec's information style.
+   */
+  function makeBanner(sentence: string, action: BannerAction | null, tone: 'warning' | 'info' = 'warning'): HTMLDivElement {
     removeBanner();
     const el = document.createElement('div');
-    el.className = 'popup-banner';
-    const warning = warningIcon();
+    el.className = tone === 'info' ? 'popup-banner popup-banner-info' : 'popup-banner';
+    const warning = tone === 'info' ? infoIcon() : warningIcon();
     warning.classList.add('popup-banner-icon');
     const content = document.createElement('div');
     content.className = 'popup-banner-content';
@@ -940,6 +949,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       else threadEl.append(el);
       // Scrolled to: below a long answer it would sit off screen and the press would look ignored.
       scrollThreadTo(el);
+    },
+
+    showInfo(sentence: string) {
+      if (!threadEl) return;
+      if (footerLoading) setFooterLine('', '');
+      showAlone(makeBanner(sentence, null, 'info'));
     },
 
     showFirstRun(onOpenSettings: () => void, keyUrl: string) {

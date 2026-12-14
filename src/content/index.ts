@@ -12,6 +12,7 @@
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { isInsideHosts, onSelectionChange, onSelectionReshow, type SelectionInfo } from './ui/selection';
 import { createExplainButton } from './ui/explainButton';
+import { createButtonGate } from './ui/buttonGate';
 import { createPopup } from './ui/popup';
 import { readRawFocal, whyNotExplainable } from './readFocal';
 import { initPromptDebug, printPrepared, recordPrepared } from './promptDebug';
@@ -80,26 +81,45 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   const ownHosts = (): HTMLElement[] =>
     [popup.hostElement(), button.hostElement()].filter((host): host is HTMLElement => host !== null);
 
+  // Batch A fix, item 2: every show asks the gate. Never while a popup is open or an Explain is in
+  // progress for the re-show rule; for a selectionchange, never for the words the open popup explains.
+  const gate = createButtonGate(() => popup.isOpen());
   const showButton = (info: SelectionInfo): void => {
     lastSelection = info;
     button.show(info.rect, themeAt(info.range.startContainer));
   };
-  onSelectionChange((info) => {
-    if (info) showButton(info);
-    else {
-      lastSelection = null;
-      button.hide();
-    }
-  }, ownHosts);
+  ctx.onInvalidated(
+    onSelectionChange((info) => {
+      if (!info) {
+        lastSelection = null;
+        button.hide();
+      } else if (gate.mayShowOnChange(info)) {
+        showButton(info);
+      } else {
+        // Which path tried, for the next live run (item 2's cause was inferred, not seen).
+        console.info('[gloss-ai] the Explain button stays hidden: a selectionchange reported the words the open popup explains.');
+      }
+    }, ownHosts),
+  );
   // v12 Task 5: after Escape hid the button over a selection that is still there, the next mouse-up,
   // key-up or drag end brings it back (a press-drag inside a selection never changes it). Never while
-  // a popup is open.
-  ctx.onInvalidated(onSelectionReshow(showButton, () => !popup.isOpen(), ownHosts));
+  // a popup is open or an Explain is in progress.
+  ctx.onInvalidated(onSelectionReshow(showButton, () => gate.mayReshow(), ownHosts));
 
   async function handleExplainClick(): Promise<void> {
     const selection = lastSelection;
     if (!selection) return;
     button.hide();
+    // Until its popup is open (all synchronous below: no await), nothing may show the button again.
+    gate.beginExplain(selection);
+    try {
+      openExplanation(selection);
+    } finally {
+      gate.endExplain();
+    }
+  }
+
+  function openExplanation(selection: SelectionInfo): void {
     // Belt and braces: the selection may have changed between showing the button and this click.
     const { startContainer, endContainer } = selection.range;
     if (isInsideHosts(startContainer, ownHosts()) || isInsideHosts(endContainer, ownHosts())) return;
@@ -112,7 +132,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
       const why = whyNotExplainable(selection.range);
       if (why) {
         popup.open(selection.rect, { onClose: () => undefined }, { theme, quote: selection.text });
-        popup.showErrorBanner(why, null, 'top');
+        popup.showInfo(why); // information, not a failure (batch A fix, item 7)
       }
       return;
     }

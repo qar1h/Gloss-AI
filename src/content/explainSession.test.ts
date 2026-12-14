@@ -85,6 +85,10 @@ function fakePopup() {
       shownText.push(sentence, action?.label ?? '');
       log.push(`banner:${where}:${sentence}|${action?.label ?? 'no button'}`);
     },
+    showInfo: (sentence) => {
+      shownText.push(sentence);
+      log.push(`info:${sentence}`);
+    },
     showFirstRun: (onOpenSettings, keyUrl) => {
       firstRunOpenSettings = onOpenSettings;
       log.push(`firstRun:${keyUrl}`);

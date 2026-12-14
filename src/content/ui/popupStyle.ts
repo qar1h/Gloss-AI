@@ -17,6 +17,9 @@
 // lines (field-sizing), then scrolls. The Send arrow is a round Strong pill inside the box, at its
 // bottom right, faded while it is disabled (an empty box, or an answer still on its way).
 //
+// Batch A fix, item 7: `.popup-banner-info` is the same box for a reason it can't explain, in the info
+// style: the ⓘ icon (muted) and the sentence at normal weight.
+//
 // Task 7: the error banner (Surface 2, a warning icon, the sentence in bold, a filled Strong pill) and
 // the first-run card (the mark, a bold line, a muted line, a filled and an outlined pill), centred.
 // `.popup-strong` is the filled Strong pill (Try again, Open settings), `.popup-outlined` the outlined
@@ -301,6 +304,8 @@ export const POPUP_STYLE = `
   .popup-banner-icon { flex: none; margin-top: 4px; }
   .popup-banner-content { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
   .popup-banner-text { margin: 0; font-weight: 600; color: var(--gl-text); overflow-wrap: anywhere; }
+  .popup-banner-info .popup-banner-icon { color: var(--gl-muted); }
+  .popup-banner-info .popup-banner-text { font-weight: 400; }
 
   .popup-first-run {
     display: flex;

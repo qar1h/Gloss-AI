@@ -1841,3 +1841,49 @@ describe('popup — the first-run card (v12 Task 7, picture 09)', () => {
     expect(container.querySelector('.popup-skeleton')).not.toBeNull();
   });
 });
+
+// ---- Batch A fix, item 7: a reason it can't explain is information, not a failure ------------------
+
+describe('popup — "can\'t explain this" reasons in the info style (batch A fix, item 7)', () => {
+  const REASON = "This is the model's thinking, not its answer, so it isn't explained.";
+  /** The ⓘ icon's ring, and the warning triangle's outline. */
+  const hasInfoIcon = (el: Element) => el.querySelector('svg > circle[r="6.5"]') !== null;
+  const hasWarningIcon = (el: Element) => el.querySelector('svg > path[d^="M8 2.3"]') !== null;
+  const css = (selector: string) => ruleIn(plainRules(popupCss), selector);
+
+  it('a refusal: the ⓘ icon, normal-weight text, no warning icon, no button; alone in the body', () => {
+    popup.open(rect, { onClose: () => undefined }, view());
+    popup.showInfo(REASON);
+    const notice = banner()!;
+    expect(notice.classList.contains('popup-banner-info')).toBe(true);
+    expect(notice.textContent).toBe(REASON);
+    expect(hasInfoIcon(notice)).toBe(true);
+    expect(hasWarningIcon(notice)).toBe(false);
+    expect(notice.querySelector('button')).toBeNull();
+    expect(css('.popup-banner-info .popup-banner-text')).toMatch(/font-weight:\s*400/);
+    expect(thread().firstElementChild).toBe(notice);
+    expect(answers()).toHaveLength(0);
+    expect(quoteEl().hidden).toBe(true);
+    expect(footerEl().hidden).toBe(true);
+    // In the polite live region, like the banner, not busy.
+    expect(notice.closest('[aria-live]')).toBe(thread());
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('a failure still renders the warning banner: the warning icon, bold, not the info class', () => {
+    failedFirst();
+    const b = banner()!;
+    expect(b.classList.contains('popup-banner-info')).toBe(false);
+    expect(hasWarningIcon(b)).toBe(true);
+    expect(hasInfoIcon(b)).toBe(false);
+    expect(css('.popup-banner-text')).toMatch(/font-weight:\s*600/);
+  });
+
+  it('the info style uses only theme tokens', () => {
+    for (const selector of ['.popup-banner-info .popup-banner-icon', '.popup-banner-info .popup-banner-text']) {
+      expect(css(selector), selector).not.toBe('');
+      expect(css(selector), selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl/i);
+    }
+    expect(css('.popup-banner-info .popup-banner-icon')).toMatch(/color:\s*var\(--gl-muted\)/);
+  });
+});
