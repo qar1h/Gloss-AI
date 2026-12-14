@@ -33,8 +33,8 @@ export const EXPLAIN_PORT_NAME = 'explain';
 export interface OpenOptionsRequest {
   type: 'gloss-open-options';
 }
-/** The background's answer: the page opened, or why not. */
-export type OpenOptionsResult = { ok: true } | { ok: false; error: string };
+/** The background's answer: the page opened (and how, for the tab's log line), or why not. */
+export type OpenOptionsResult = { ok: true; via: 'openOptionsPage' | 'tabs.create' } | { ok: false; error: string };
 
 // The relay contract for local embedding: content script -> background (ensures the
 // offscreen document exists, relays) -> offscreen document (runs the model) -> back.

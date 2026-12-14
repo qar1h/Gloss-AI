@@ -944,3 +944,22 @@ describe('startExplainSession — the per-day quota (batch A fix, item 5)', () =
     }
   });
 });
+
+describe('startExplainSession — Open settings is never silent (batch A fix, item 3)', () => {
+  it('a press whose open is refused logs "could not open the settings" with the reason, from the card and from a banner', async () => {
+    harness = start({ settings: { apiKey: '' }, openSettingsThrows: new Error('no options page') });
+    await flush();
+    firstRunOpenSettings!();
+    await flush();
+    expect(warn).toHaveBeenCalledWith('[gloss-ai] could not open the settings (unknown):', 'no options page');
+
+    harness.session.close();
+    warn.mockClear();
+    harness = start({ openSettingsThrows: new Error('The background did not answer the open-settings request.') });
+    await flush();
+    harness.ports[0]!.fail('bad-key');
+    lastBannerAction!.run();
+    await flush();
+    expect(warn).toHaveBeenCalledWith('[gloss-ai] could not open the settings (unknown):', 'The background did not answer the open-settings request.');
+  });
+});

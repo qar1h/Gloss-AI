@@ -6,11 +6,81 @@
 // The request is answered (`{ ok }`), the way the embed relay answers its own: without an answer the
 // content script's promise-based sendMessage can reject with "The message port closed before a
 // response was received", which would read as a failure on every press (fix 1).
+//
+// Batch A fix, item 3 (live check E2 failed: no tab, and nothing logged in either console). Every step
+// now logs a [gloss-ai] line here in the service worker: "open-options received", then how it was
+// opened, or why not ("could not open the settings"). If openOptionsPage() rejects, the page is
+// opened with tabs.create (no `tabs` permission is needed to create a tab). If it resolves, the
+// options tab is looked up (runtime.getContexts, no permission for our own pages): where it is, and
+// which window is focused, are logged, and if its window is not the focused one (openOptionsPage
+// focuses an open options tab, but in another window that may not come to the front) that window is
+// focused and the tab made active (windows.update / tabs.update need no permission). No manifest
+// permission is added.
 
 import type { OpenOptionsRequest, OpenOptionsResult } from '@/messaging/types';
 
+const OPTIONS_PATH = '/options.html';
+
 function isOpenOptionsRequest(message: unknown): message is OpenOptionsRequest {
   return !!message && typeof message === 'object' && (message as Partial<OpenOptionsRequest>).type === 'gloss-open-options';
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The open options tab, where Chrome says it is; null when it can't tell (an older Chrome, or none open). */
+async function findOptionsTab(): Promise<{ tabId: number; windowId: number } | null> {
+  const getContexts = browser.runtime.getContexts as typeof browser.runtime.getContexts | undefined;
+  if (typeof getContexts !== 'function') return null;
+  const contexts = await getContexts({
+    contextTypes: ['TAB' as Browser.runtime.ContextType],
+    documentUrls: [browser.runtime.getURL(OPTIONS_PATH)],
+  });
+  const tab = contexts.find((context) => context.tabId >= 0 && context.windowId >= 0);
+  return tab ? { tabId: tab.tabId, windowId: tab.windowId } : null;
+}
+
+/**
+ * After openOptionsPage resolved: say where the page is, and bring its window to the front if it is
+ * not the focused one. Only logs on failure: the page is open either way.
+ */
+async function bringToFront(): Promise<void> {
+  try {
+    const tab = await findOptionsTab();
+    if (!tab) {
+      // Seen in Chromium for a tab openOptionsPage has just created: it is not listed yet (it opens in front).
+      console.info('[gloss-ai] the settings page: its tab is not listed yet (a new tab opens in front), so its window was not checked.');
+      return;
+    }
+    const focused = await browser.windows.getLastFocused();
+    console.info(`[gloss-ai] the settings page is in tab ${tab.tabId}, window ${tab.windowId}; the focused window is ${focused.id ?? 'unknown'}.`);
+    if (focused.id === tab.windowId) return;
+    await browser.windows.update(tab.windowId, { focused: true });
+    await browser.tabs.update(tab.tabId, { active: true });
+    console.info(`[gloss-ai] the settings page: brought window ${tab.windowId} to the front.`);
+  } catch (error) {
+    console.warn('[gloss-ai] the settings page opened, but could not check or bring its window to the front:', messageOf(error));
+  }
+}
+
+/** Opens the options page: openOptionsPage, else a new tab. Never rejects; every outcome is logged. */
+export async function openOptions(): Promise<OpenOptionsResult> {
+  try {
+    await browser.runtime.openOptionsPage();
+    console.info('[gloss-ai] the settings page: opened via openOptionsPage.');
+    await bringToFront();
+    return { ok: true, via: 'openOptionsPage' };
+  } catch (error) {
+    console.warn('[gloss-ai] could not open the settings via openOptionsPage; trying tabs.create:', messageOf(error));
+  }
+  try {
+    await browser.tabs.create({ url: browser.runtime.getURL(OPTIONS_PATH) });
+    console.info('[gloss-ai] the settings page: fell back to tabs.create.');
+    return { ok: true, via: 'tabs.create' };
+  } catch (error) {
+    const message = messageOf(error);
+    console.warn('[gloss-ai] could not open the settings (openOptionsPage and tabs.create both failed):', message);
+    return { ok: false, error: message };
+  }
 }
 
 export function registerOpenOptionsListener(): void {
@@ -18,13 +88,14 @@ export function registerOpenOptionsListener(): void {
     (message: unknown, _sender: unknown, sendResponse: (response: OpenOptionsResult) => void) => {
       // Nothing for every other message: other listeners (the embed relay) answer their own.
       if (!isOpenOptionsRequest(message)) return undefined;
-      browser.runtime
-        .openOptionsPage()
-        .then(() => sendResponse({ ok: true }))
-        .catch((error: unknown) => {
-          console.warn('[gloss-ai] could not open the options page:', error);
-          sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
-        });
+      console.info('[gloss-ai] open-options received.');
+      void openOptions().then((result) => {
+        try {
+          sendResponse(result);
+        } catch (error) {
+          console.warn('[gloss-ai] could not answer the open-settings request:', messageOf(error));
+        }
+      });
       return true; // keep the message channel open for the async answer above
     },
   );
