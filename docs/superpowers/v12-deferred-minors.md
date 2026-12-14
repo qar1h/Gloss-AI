@@ -89,3 +89,9 @@
   - T5-5: the bottom-fade test comment describes setComposer, which the test doesn't call.
 - Fix 1 (64dff6c) re-review: ADDRESSED, approved. The implementer also set busy before the first change in open/beginFollowUp/beginRegenerate (quieter: the follow-up's own question and "Thinking…" are no longer announced; the answer still is). New minors: T5-6 failRegenerate clears busy before restoring the old answer, so the whole old answer is re-read before "Couldn't simplify"; T5-7 close() clears busy mid-stream during the 100 ms fade (speculative partial read-out if Chromium replays held events).
 - Task 5: complete (commits bc9d281..64dff6c, review clean after fix round 1).
+
+## Task 6, follow-up box hidden until asked (review of 819791b..5e084ac): approved
+- Accepted: setComposer takes the ThreadState (popup holds boxOpened/sentAny); "empty" = blank after trim, the arrow faded by being disabled; Simplify closes an EMPTY open box as a click elsewhere (row 4; a draft is untouched); field-sizing (Chrome 123+) with a graceful one-line scrolling fallback.
+- Controller ruling (Review Focus 4 + ruling 1), sent as fix round 1: the Send arrow counts as part of the box for Escape; a failed question is restored when the box is only spaces; sticky is cleared when a blank, never-sent box is closed; the session-test fake tracks sentAny. Cost if wrong: an Escape on the arrow with a draft no longer closes the popup (by design: the draft is kept, as in the box itself).
+- Fix 1 (1147a47) re-review: all ADDRESSED, approved. New minor T6-1 (pre-existing since v10, CARRY INTO TASK 14): after a mouse send, focus stays on the Send arrow, which beginFollowUp disables; Chrome may move focus to <body>, so the next keys go to the page.
+- Task 6: complete (commits 819791b..1147a47, review clean after fix round 1).
