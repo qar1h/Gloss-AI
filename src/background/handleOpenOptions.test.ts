@@ -104,6 +104,34 @@ describe('registerOpenOptionsListener', () => {
     expect(fake.tabsUpdate).not.toHaveBeenCalled();
   });
 
+  it('two options tabs, one of them in the focused window: nothing is moved (fix round 2, M3)', async () => {
+    const fake = fakeBrowser({
+      contexts: [
+        { tabId: 5, windowId: 2 },
+        { tabId: 7, windowId: 1 },
+      ],
+      focusedWindow: 1,
+    });
+    await press(fake);
+    expect(fake.windowsUpdate).not.toHaveBeenCalled();
+    expect(fake.tabsUpdate).not.toHaveBeenCalled();
+    expect(lines(info)).toContain('[gloss-ai] the settings page is in tab 7, window 1, the focused window.');
+  });
+
+  it('two options tabs, neither in the focused window: the first one listed is brought to the front (fix round 2, M3)', async () => {
+    const fake = fakeBrowser({
+      contexts: [
+        { tabId: 5, windowId: 2 },
+        { tabId: 7, windowId: 3 },
+      ],
+      focusedWindow: 1,
+    });
+    await press(fake);
+    expect(fake.windowsUpdate).toHaveBeenCalledTimes(1);
+    expect(fake.windowsUpdate).toHaveBeenCalledWith(2, { focused: true });
+    expect(fake.tabsUpdate).toHaveBeenCalledWith(5, { active: true });
+  });
+
   it('no getContexts (an older Chrome): still { ok: true }, and it says it could not check', async () => {
     const fake = fakeBrowser({ contexts: null });
     const sendResponse = await press(fake);

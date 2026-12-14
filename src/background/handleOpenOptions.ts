@@ -27,33 +27,45 @@ function isOpenOptionsRequest(message: unknown): message is OpenOptionsRequest {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** The open options tab, where Chrome says it is; null when it can't tell (an older Chrome, or none open). */
-async function findOptionsTab(): Promise<{ tabId: number; windowId: number } | null> {
+interface OptionsTab {
+  tabId: number;
+  windowId: number;
+}
+
+/** Every open options tab, where Chrome says it is; empty when it can't tell (an older Chrome, or none open). */
+async function findOptionsTabs(): Promise<OptionsTab[]> {
   const getContexts = browser.runtime.getContexts as typeof browser.runtime.getContexts | undefined;
-  if (typeof getContexts !== 'function') return null;
+  if (typeof getContexts !== 'function') return [];
   const contexts = await getContexts({
     contextTypes: ['TAB' as Browser.runtime.ContextType],
     documentUrls: [browser.runtime.getURL(OPTIONS_PATH)],
   });
-  const tab = contexts.find((context) => context.tabId >= 0 && context.windowId >= 0);
-  return tab ? { tabId: tab.tabId, windowId: tab.windowId } : null;
+  return contexts
+    .filter((context) => context.tabId >= 0 && context.windowId >= 0)
+    .map((context) => ({ tabId: context.tabId, windowId: context.windowId }));
 }
 
 /**
- * After openOptionsPage resolved: say where the page is, and bring its window to the front if it is
- * not the focused one. Only logs on failure: the page is open either way.
+ * After openOptionsPage resolved: say where the page is, and bring its window to the front if no
+ * options tab is in the focused one (fix round 2, M3: with options tabs in two windows, one of them
+ * in the focused window, nothing is moved). Only warns on failure: the page is open either way.
  */
 async function bringToFront(): Promise<void> {
   try {
-    const tab = await findOptionsTab();
-    if (!tab) {
+    const tabs = await findOptionsTabs();
+    if (tabs.length === 0) {
       // Seen in Chromium for a tab openOptionsPage has just created: it is not listed yet (it opens in front).
       console.info('[gloss-ai] the settings page: its tab is not listed yet (a new tab opens in front), so its window was not checked.');
       return;
     }
     const focused = await browser.windows.getLastFocused();
+    const inFocused = tabs.find((candidate) => candidate.windowId === focused.id);
+    if (inFocused) {
+      console.info(`[gloss-ai] the settings page is in tab ${inFocused.tabId}, window ${inFocused.windowId}, the focused window.`);
+      return;
+    }
+    const tab = tabs[0]!;
     console.info(`[gloss-ai] the settings page is in tab ${tab.tabId}, window ${tab.windowId}; the focused window is ${focused.id ?? 'unknown'}.`);
-    if (focused.id === tab.windowId) return;
     await browser.windows.update(tab.windowId, { focused: true });
     await browser.tabs.update(tab.tabId, { active: true });
     console.info(`[gloss-ai] the settings page: brought window ${tab.windowId} to the front.`);
