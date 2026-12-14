@@ -36,11 +36,21 @@
 // nothing there). Once a question was sent the box stays, and an Escape in it while empty closes the
 // popup (conflict 8). The Send arrow is faded (disabled) while the box is empty (conflict 4). Opening
 // an empty box does not make the popup sticky: only typing or a sent question does (v10).
+//
+// v12 Task 7 (plan sections 5 and 8): errors are grey banners (Surface 2, a warning icon, the sentence
+// in bold, at most one filled Strong button), one at a time: a failed first explanation's at the top of
+// the body, alone (no quote, no footer; picture 08); a failed Simplify's right above the answer it was
+// about; a failed follow-up's at the end of the thread. The last two are scrolled to. Try again
+// (beginRetry) reuses this popup, so the box and its draft are kept (M2). With no API key the body is
+// the first-run card (picture 09). Banners and the card sit in the thread, the polite live region, and
+// go in with the region not busy, so each is announced once (no role="alert", which would announce it
+// a second time). Their sentences and labels go in with textContent.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { FOLLOW_UP_MAX_CHARS } from '@/context/limits';
+import { FIRST_RUN } from '../errorCopy';
 import { composerView, type ComposerView, type SimplerButtonView, type ThreadState } from '../threadState';
 import type { FooterLine } from './footerLine';
 import { glossMark } from './mark';
@@ -87,6 +97,19 @@ export interface PopupHandlers {
 }
 
 /** What the popup shows besides the answer, read at click time. */
+/** A banner's one button: its label, and what a click does. */
+export interface BannerAction {
+  label: string;
+  run(): void;
+}
+
+/**
+ * Where an error banner goes: `top` — the first explanation failed, the banner is the whole body;
+ * `above-answer` — right above the latest answer (a failed Simplify); `thread-end` — after the last
+ * turn (a failed follow-up). The last two are scrolled to.
+ */
+export type BannerPlace = 'top' | 'above-answer' | 'thread-end';
+
 export interface PopupView {
   /** Read at every open (theme.ts), so the popup matches the site's current theme. */
   theme: ThemeName;
@@ -101,8 +124,12 @@ export interface PopupHandle {
   /** Into the latest answer. */
   appendChunk(text: string): void;
   markDone(): void;
-  /** The first explanation failed. */
-  showError(message: string): void;
+  /** An error: its sentence (text, never HTML) and at most one button, at `where`. Replaces an earlier banner. */
+  showErrorBanner(sentence: string, action: BannerAction | null, where: BannerPlace): void;
+  /** No API key yet: the first-run card is the body (Open settings, and Get a free key linking to `keyUrl`). */
+  showFirstRun(onOpenSettings: () => void, keyUrl: string): void;
+  /** Try again after the first explanation failed: the banner goes, the loading lines come back; the box is kept. */
+  beginRetry(): void;
   setSimplerButton(view: SimplerButtonView): void;
   /**
    * The thread's state: the footer shows what composerView(thread, this popup's own box flags) says
@@ -116,12 +143,12 @@ export interface PopupHandle {
    * replaces it and the badge becomes `badge`.
    */
   beginRegenerate(badge: string): void;
-  /** The rewrite failed: the latest answer and badge come back, with the error line right above. */
-  failRegenerate(message: string): void;
+  /** The rewrite failed: the latest answer and badge come back (its banner follows, `above-answer`). */
+  failRegenerate(): void;
   /** A follow-up was sent: clears the box, appends the question and an answer showing "Thinking…". */
   beginFollowUp(question: string): void;
-  /** It failed: the turn is removed, an error line ends the thread, the question goes back in an empty box. */
-  failFollowUp(message: string, question: string): void;
+  /** It failed: the turn is removed and the question goes back in an empty box (its banner follows, `thread-end`). */
+  failFollowUp(question: string): void;
   /**
    * The context line under the thread (footerLine.ts): `short` on the line, "+N more" beside it when
    * `more` further warnings are behind its ⓘ, `full` behind the ⓘ. Both texts empty hide the line.
@@ -166,6 +193,13 @@ const bubbleIcon = (): SVGElement =>
 /** An arrow pointing up: the Send button inside the box. */
 const sendIcon = (): SVGElement =>
   icon(16, [['path', { d: 'M8 13 V3.5 M3.8 7.6 L8 3.4 L12.2 7.6', ...STROKE, 'stroke-width': '1.8', 'stroke-linejoin': 'round' }]]);
+/** A warning triangle: the error banner's icon. */
+const warningIcon = (): SVGElement =>
+  icon(16, [
+    ['path', { d: 'M8 2.3 L14.4 13.4 H1.6 Z', ...STROKE, 'stroke-width': '1.4', 'stroke-linejoin': 'round' }],
+    ['path', { d: 'M8 6.4 V9.3', ...STROKE, 'stroke-width': '1.5' }],
+    ['circle', { cx: '8', cy: '11.4', r: '0.85', fill: 'currentColor' }],
+  ]);
 const infoIcon = (): SVGElement =>
   icon(16, [
     ['circle', { cx: '8', cy: '8', r: '6.5', ...STROKE, 'stroke-width': '1.3' }],
@@ -199,6 +233,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   let threadEl: HTMLDivElement | null = null;
   let newEl: HTMLButtonElement | null = null;
   let quoteEl: HTMLDivElement | null = null;
+  let footerEl: HTMLDivElement | null = null;
   let badgeEl: HTMLSpanElement | null = null;
   let contextEl: HTMLDivElement | null = null;
   let contextTextEl: HTMLSpanElement | null = null;
@@ -225,9 +260,14 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   let canSend = false;
   /** Once true, an outside click no longer closes the popup. */
   let sticky = false;
-  let errorLine: HTMLParagraphElement | null = null;
+  /** The error banner shown, if any (one at a time). */
+  let bannerEl: HTMLDivElement | null = null;
+  /** The body is a first explanation's banner or the first-run card alone: no footer (pictures 08, 09). */
+  let bodyOnly = false;
   /** The footer still says "Reading the chat…" (nothing was prepared yet). */
   let footerLoading = false;
+  /** setFooter was called since open: the context line holds what the prompt was built from. */
+  let footerSet = false;
   // While Simpler is in flight: what to restore if it fails, and the badge for its first chunk.
   let previous: { buffer: string; badge: string } | null = null;
   let pendingBadge: string | null = null;
@@ -255,18 +295,56 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     answerEl?.classList.remove('stale');
   }
 
-  function removeErrorLine(): void {
-    errorLine?.remove();
-    errorLine = null;
+  function removeBanner(): void {
+    bannerEl?.remove();
+    bannerEl = null;
   }
 
-  function makeErrorLine(text: string): HTMLParagraphElement {
-    removeErrorLine();
-    const line = document.createElement('p');
-    line.className = 'popup-error';
-    line.textContent = text;
-    errorLine = line;
-    return line;
+  /** Surface 2, the warning icon, the sentence in bold, at most one filled Strong button. All text. */
+  function makeBanner(sentence: string, action: BannerAction | null): HTMLDivElement {
+    removeBanner();
+    const el = document.createElement('div');
+    el.className = 'popup-banner';
+    const warning = warningIcon();
+    warning.classList.add('popup-banner-icon');
+    const content = document.createElement('div');
+    content.className = 'popup-banner-content';
+    const text = document.createElement('p');
+    text.className = 'popup-banner-text';
+    text.textContent = sentence;
+    content.append(text);
+    if (action) {
+      const actionButton = button('popup-button popup-strong popup-banner-action', action.label);
+      actionButton.addEventListener('click', () => action.run());
+      content.append(actionButton);
+    }
+    el.append(warning, content);
+    bannerEl = el;
+    return el;
+  }
+
+  /** The footer shows unless the body stands alone (a first explanation's banner, the first-run card). */
+  function updateFooter(): void {
+    if (footerEl) footerEl.hidden = bodyOnly;
+  }
+
+  /** The body becomes `el` alone: no answer, no quote, no footer (a first explanation's banner, the first-run card). */
+  function showAlone(el: HTMLElement): void {
+    if (!threadEl) return;
+    setBusy(false); // before the change, so it is announced once
+    clearRegenerate();
+    pendingTurn = null;
+    threadEl.replaceChildren(el);
+    answerEl = null;
+    buffer = '';
+    if (quoteEl) quoteEl.hidden = true;
+    bodyOnly = true;
+    footerLoading = false;
+    updateFooter();
+    setScrollTop(0);
+    pinned = true;
+    if (newEl) newEl.hidden = true;
+    updateEdges();
   }
 
   function setScrollTop(top: number): void {
@@ -644,6 +722,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       // follow-up button; the full context text below it when opened; the follow-up box.
       const footer = document.createElement('div');
       footer.className = 'popup-footer';
+      footerEl = footer;
       const footerRow = document.createElement('div');
       footerRow.className = 'popup-footer-row';
 
@@ -776,7 +855,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       boxOpened = false;
       sentAny = false;
       pendingTurn = null;
-      errorLine = null;
+      bannerEl = null;
+      bodyOnly = false;
+      footerSet = false;
+      updateFooter();
       clearRegenerate();
       setBadge('');
       if (quoteEl) {
@@ -844,16 +926,77 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       keepPlace();
     },
 
-    showError(message: string) {
-      if (!answerEl) return;
-      setBusy(false);
-      answerEl.innerHTML = `<p class="popup-error"></p>`;
-      answerEl.querySelector('p')!.textContent = message;
-      if (quoteEl) quoteEl.hidden = true;
-      // Nothing was read: the footer must not keep saying it is reading the chat.
+    showErrorBanner(sentence: string, action: BannerAction | null, where: BannerPlace) {
+      if (!threadEl) return;
+      if (where === 'top') {
+        // Nothing was read, or nothing answered: the footer must not keep saying it is reading the chat.
+        if (footerLoading) setFooterLine('', '');
+        showAlone(makeBanner(sentence, action));
+        return;
+      }
+      setBusy(false); // before the change, so it is announced once
+      const el = makeBanner(sentence, action);
+      if (where === 'above-answer' && answerEl?.isConnected) answerEl.before(el);
+      else threadEl.append(el);
+      // Scrolled to: below a long answer it would sit off screen and the press would look ignored.
+      scrollThreadTo(el);
+    },
+
+    showFirstRun(onOpenSettings: () => void, keyUrl: string) {
       if (footerLoading) setFooterLine('', '');
-      footerLoading = false;
-      keepPlace();
+      removeBanner();
+      const card = document.createElement('div');
+      card.className = 'popup-first-run';
+      const mark = glossMark(32);
+      mark.classList.add('popup-first-run-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      mark.setAttribute('focusable', 'false');
+      const title = document.createElement('p');
+      title.className = 'popup-first-run-title';
+      title.textContent = FIRST_RUN.title;
+      const sub = document.createElement('p');
+      sub.className = 'popup-first-run-sub';
+      sub.textContent = FIRST_RUN.subtitle;
+      const actions = document.createElement('div');
+      actions.className = 'popup-first-run-actions';
+      const settings = button('popup-button popup-strong', FIRST_RUN.openSettings);
+      settings.addEventListener('click', () => onOpenSettings());
+      // A plain link to Google AI Studio's key page, in a new tab (not an extension call).
+      const getKey = document.createElement('a');
+      getKey.className = 'popup-button popup-outlined';
+      getKey.href = keyUrl;
+      getKey.target = '_blank';
+      getKey.rel = 'noopener noreferrer';
+      getKey.textContent = FIRST_RUN.getKey;
+      actions.append(settings, getKey);
+      card.append(mark, title, sub, actions);
+      showAlone(card);
+    },
+
+    beginRetry() {
+      if (!threadEl || !popupEl) return;
+      // A Try again pressed from the keyboard: its button goes, so focus stays in the popup, not the page.
+      const root = popupEl.getRootNode() as Node & Partial<DocumentOrShadowRoot>;
+      const active = root.activeElement ?? null;
+      const hadFocus = !!bannerEl && !!active && bannerEl.contains(active);
+      setBusy(true); // before the new answer's first change (the banner going is one)
+      removeBanner();
+      bodyOnly = false;
+      clearRegenerate();
+      buffer = '';
+      answerEl = newAnswerElement('skeleton');
+      threadEl.replaceChildren(answerEl);
+      if (!footerSet) {
+        // Nothing was prepared yet (it failed): it is read again.
+        setFooterLine(READING_THE_CHAT, '');
+        footerLoading = true;
+      }
+      updateFooter();
+      setScrollTop(0);
+      pinned = true;
+      if (newEl) newEl.hidden = true;
+      updateEdges();
+      if (hadFocus) popupEl.focus({ preventScroll: true });
     },
 
     setSimplerButton(view: SimplerButtonView) {
@@ -875,7 +1018,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     beginRegenerate(badge: string) {
       if (!answerEl) return;
       setBusy(true);
-      removeErrorLine();
+      removeBanner();
       previous = { buffer, badge: badgeEl?.textContent ?? '' };
       pendingBadge = badge;
       render(false);
@@ -883,7 +1026,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       keepPlace();
     },
 
-    failRegenerate(message: string) {
+    failRegenerate() {
       if (!answerEl) return;
       setBusy(false);
       if (previous) {
@@ -892,17 +1035,13 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       }
       clearRegenerate();
       render(false);
-      // Right above the answer it is about, and scrolled to: below a long answer it would sit off
-      // screen and the press would look like it did nothing.
-      const line = makeErrorLine(`Couldn't simplify: ${message}`);
-      answerEl.before(line);
-      scrollThreadTo(line);
+      keepPlace();
     },
 
     beginFollowUp(question: string) {
       if (!threadEl) return;
       setBusy(true);
-      removeErrorLine();
+      removeBanner();
       sticky = true;
       sentAny = true; // the box stays for the rest of this popup
       if (inputEl) inputEl.value = '';
@@ -919,7 +1058,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       afterNewText();
     },
 
-    failFollowUp(message: string, question: string) {
+    failFollowUp(question: string) {
       if (!threadEl) return;
       setBusy(false);
       if (pendingTurn) {
@@ -929,15 +1068,14 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
         buffer = pendingTurn.prevBuffer;
         pendingTurn = null;
       }
-      const line = makeErrorLine(`Couldn't answer: ${message}`);
-      threadEl.append(line);
-      scrollThreadTo(line);
       if (inputEl && boxIsEmpty()) inputEl.value = question; // never over a draft; spaces are not one
       updateSend();
+      keepPlace();
     },
 
     setFooter(line) {
       footerLoading = false;
+      footerSet = true;
       setFooterLine(line.short, line.full, line.more ?? 0);
     },
 

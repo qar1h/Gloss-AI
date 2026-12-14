@@ -3,5 +3,6 @@
 // without touching anything outside src/llm/.
 
 export interface LLMProvider {
+  /** Yields the answer's text. Fails with a GeminiApiError (geminiErrors.ts) of one kind, unless aborted. */
   streamExplain(prompt: string, signal: AbortSignal): AsyncGenerator<string>;
 }

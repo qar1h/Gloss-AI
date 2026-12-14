@@ -1,10 +1,15 @@
-// Handles one 'explain' Port connection: receives the finished prompt, calls Gemini, and
+// Handles one 'explain' Port connection: receives the finished prompt, calls the Gemini API, and
 // streams chunks/done/error back over the port. The content script assembles the prompt
 // (it owns the chat index), and logs it when debug is on. `browser` and `Browser` are
 // auto-imported project-wide by WXT.
+//
+// v12: an error travels as its kind (geminiErrors.ts), which the popup turns into one plain
+// sentence; the raw detail (status and Google's body) is logged here and in the tab's console,
+// never shown in the popup.
 
 import { EXPLAIN_PORT_NAME, type ExplainToBackground, type ExplainToContent } from '@/messaging/types';
 import { createGeminiProvider, DEFAULT_MODEL_ID } from '@/llm/gemini';
+import { browserOnline, describeFailure, GeminiApiError } from '@/llm/geminiErrors';
 import { getSettings } from '@/options/storage';
 
 function send(port: Browser.runtime.Port, message: ExplainToContent): void {
@@ -19,16 +24,10 @@ async function handleRequest(port: Browser.runtime.Port, message: ExplainToBackg
   const { requestId, prompt } = message;
 
   const settings = await getSettings();
-  if (!settings.apiKey) {
-    send(port, {
-      type: 'explain-error',
-      requestId,
-      message: 'No Gemini API key set. Add one on the extension options page.',
-    });
-    return;
-  }
+  // The content script checks first (the first-run card); this is the backstop for a key removed since.
+  if (!settings.apiKey.trim()) throw new GeminiApiError('no-key', 'No Gemini API key is saved.');
 
-  const provider = createGeminiProvider(settings.apiKey, settings.modelId || DEFAULT_MODEL_ID);
+  const provider = createGeminiProvider(settings.apiKey.trim(), settings.modelId || DEFAULT_MODEL_ID);
 
   for await (const chunk of provider.streamExplain(prompt, signal)) {
     send(port, { type: 'explain-chunk', requestId, text: chunk });
@@ -50,8 +49,9 @@ export function registerExplainPortListener(): void {
 
       handleRequest(port, message, controller.signal).catch((error: unknown) => {
         if (controller.signal.aborted) return; // popup closed; nothing to report
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error while calling the Gemini API.';
-        send(port, { type: 'explain-error', requestId: message.requestId, message: errorMessage });
+        const failure = describeFailure(error, browserOnline());
+        console.warn(`[gloss-ai] the Gemini API call failed (${failure.kind}):`, failure.detail);
+        send(port, { type: 'explain-error', requestId: message.requestId, ...failure });
       });
     });
   });

@@ -4,6 +4,7 @@
 // ExplainToContent messages back.
 
 import type { EmbedPriority, EmbedStats } from '@/rag/embedQueue';
+import type { GeminiErrorKind, QuotaScope } from '@/llm/geminiErrors';
 
 export type ExplainToBackground = {
   type: 'explain-request';
@@ -15,9 +16,23 @@ export type ExplainToBackground = {
 export type ExplainToContent =
   | { type: 'explain-chunk'; requestId: string; text: string }
   | { type: 'explain-done'; requestId: string }
-  | { type: 'explain-error'; requestId: string; message: string };
+  | {
+      type: 'explain-error';
+      requestId: string;
+      /** What went wrong (v12): the content script picks the popup's sentence and button from it. */
+      kind: GeminiErrorKind;
+      /** Which quota a `quota` error names, when Google's body says (the sentence differs); else null. */
+      quotaScope: QuotaScope;
+      /** The raw detail (a status and Google's body, or a message), for the console only, never the popup. */
+      detail: string;
+    };
 
 export const EXPLAIN_PORT_NAME = 'explain';
+
+/** "Open settings" in the popup (v12): the background opens the options page (no permission needed). */
+export interface OpenOptionsRequest {
+  type: 'gloss-open-options';
+}
 
 // The relay contract for local embedding: content script -> background (ensures the
 // offscreen document exists, relays) -> offscreen document (runs the model) -> back.

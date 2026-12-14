@@ -4,15 +4,18 @@
 // sends can be read back. This is the harness the v10 notes asked for (M9): which failure path a
 // call takes, the order of the popup's begin* calls, and markDone before the thread advances.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { ExplainToBackground } from '@/messaging/types';
+import { classifyHttpError, type GeminiErrorKind, type QuotaScope } from '@/llm/geminiErrors';
 import type { Settings } from '@/options/storage';
 import type { PreparedExplain } from '@/context/gather';
 import { assemblePrompt } from '@/context/assemble';
 import { SIMPLICITY_LEVELS } from '@/context/levels';
 import type { FocalInput, RawFocal } from '@/context/types';
 import type { CallPort } from './explainCall';
-import type { PopupHandle, PopupHandlers } from './ui/popup';
+import type { BannerAction, PopupHandle, PopupHandlers } from './ui/popup';
 import { startExplainSession, type ExplainSession, type SessionDeps } from './explainSession';
 import { composerView } from './threadState';
 
@@ -22,6 +25,12 @@ let log: string[];
 let openedViews: { theme: string; quote: string }[];
 /** Every footer line the session set (the log keeps its full text as `note:`, today's note). */
 let footers: { short: string; full: string; more?: number }[];
+/** The button of the banner shown last (null: none), and the first-run card's Open settings. */
+let lastBannerAction: BannerAction | null;
+let firstRunOpenSettings: (() => void) | null;
+/** Every string the session handed the popup to show (sentences, labels, questions, notes). */
+let shownText: string[];
+let warn: MockInstance;
 
 class FakePort implements CallPort {
   posted: ExplainToBackground[] = [];
@@ -44,8 +53,13 @@ class FakePort implements CallPort {
     this.emit({ type: 'explain-chunk', text });
     this.emit({ type: 'explain-done' });
   }
-  fail(message: string): void {
-    this.emit({ type: 'explain-error', message });
+  /** A background error, as handleExplain.ts sends it. */
+  fail(kind: GeminiErrorKind, detail = 'raw detail', quotaScope: QuotaScope = null): void {
+    this.emit({ type: 'explain-error', kind, quotaScope, detail });
+  }
+  /** The background end closing (worker stopped, extension reloaded). */
+  drop(): void {
+    for (const listener of this.disconnectListeners) listener();
   }
 }
 
@@ -62,7 +76,16 @@ function fakePopup() {
     },
     appendChunk: (text) => void log.push(`appendChunk:${text}`),
     markDone: () => void log.push('markDone'),
-    showError: (message) => void log.push(`showError:${message}`),
+    showErrorBanner: (sentence, action, where) => {
+      lastBannerAction = action;
+      shownText.push(sentence, action?.label ?? '');
+      log.push(`banner:${where}:${sentence}|${action?.label ?? 'no button'}`);
+    },
+    showFirstRun: (onOpenSettings, keyUrl) => {
+      firstRunOpenSettings = onOpenSettings;
+      log.push(`firstRun:${keyUrl}`);
+    },
+    beginRetry: () => void log.push('beginRetry'),
     setSimplerButton: (view) => void log.push(`simpler:${view.visible ? 'shown' : 'hidden'},${view.enabled ? 'enabled' : 'disabled'}`),
     // What the footer shows in a popup whose box was not opened from its button.
     setComposer: (thread) => {
@@ -70,14 +93,18 @@ function fakePopup() {
       log.push(`composer:${view.mode},${view.canSend ? 'can-send' : 'wait'}`);
     },
     beginRegenerate: (title) => void log.push(`beginRegenerate:${title}`),
-    failRegenerate: (message) => void log.push(`failRegenerate:${message}`),
+    failRegenerate: () => void log.push('failRegenerate'),
     beginFollowUp: (question) => {
       sentAny = true;
       log.push(`beginFollowUp:${question}`);
     },
-    failFollowUp: (message, question) => void log.push(`failFollowUp:${message}|${question}`),
+    failFollowUp: (question) => {
+      shownText.push(question);
+      log.push(`failFollowUp:${question}`);
+    },
     setFooter: (line) => {
       footers.push(line);
+      shownText.push(line.short, line.full);
       log.push(`note:${line.full}`);
     },
     setLevelBadge: (text) => void log.push(`badge:${text}`),
@@ -137,9 +164,24 @@ interface Harness {
   releasePrepare: () => void;
   /** connect() throws for the call with this index (0 = the first explanation). */
   throwOnConnect: Set<number>;
+  /** How often Open settings asked the background. */
+  openSettingsCalls: () => number;
+  /** The extension's context: false after a reload under this tab. */
+  setAlive: (alive: boolean) => void;
 }
 
-function start(options: { holdPrepare?: boolean; settings?: Partial<Settings>; theme?: 'light' | 'dark' } = {}): Harness {
+interface StartOptions {
+  holdPrepare?: boolean;
+  settings?: Partial<Settings>;
+  theme?: 'light' | 'dark';
+  /** getSettings, prepare or openSettings throws this (once each, unless `always`). */
+  settingsThrows?: Error;
+  prepareThrows?: Error;
+  prepareThrowsAlways?: boolean;
+  openSettingsThrows?: Error;
+}
+
+function start(options: StartOptions = {}): Harness {
   const popup = fakePopup();
   const ports: FakePort[] = [];
   const recorded: Harness['recorded'] = [];
@@ -148,6 +190,10 @@ function start(options: { holdPrepare?: boolean; settings?: Partial<Settings>; t
   let release: () => void = () => undefined;
   const gate = options.holdPrepare ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
   let connects = 0;
+  let openSettingsCalls = 0;
+  let alive = true;
+  let settingsThrows = options.settingsThrows;
+  let prepareThrows = options.prepareThrows;
   const deps: SessionDeps = {
     popup: popup.popup,
     connect: () => {
@@ -158,13 +204,29 @@ function start(options: { holdPrepare?: boolean; settings?: Partial<Settings>; t
       ports.push(port);
       return port;
     },
-    getSettings: async () => ({ ...SETTINGS, ...options.settings }),
+    getSettings: async () => {
+      log.push('getSettings');
+      const error = settingsThrows;
+      settingsThrows = undefined;
+      if (error) throw error;
+      return { ...SETTINGS, ...options.settings };
+    },
     prepare: async (conversationId, focal) => {
       prepareCalls.push({ conversationId, focal });
       log.push('prepare');
       await gate;
+      const error = prepareThrows;
+      if (!options.prepareThrowsAlways) prepareThrows = undefined;
+      if (error) throw error;
       return prepared(focal);
     },
+    openSettings: async () => {
+      openSettingsCalls++;
+      log.push('openSettings');
+      if (options.openSettingsThrows) throw options.openSettingsThrows;
+    },
+    extensionAlive: () => alive,
+    online: () => true,
     record: (p, label) => {
       recorded.push({ prepared: p, label });
       log.push(`record:${label ?? 'no label'}`);
@@ -179,7 +241,17 @@ function start(options: { holdPrepare?: boolean; settings?: Partial<Settings>; t
     anchorRect: { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect,
     theme: options.theme ?? 'light',
   });
-  return { session, ports, recorded, popup, prepareCalls, releasePrepare: () => release(), throwOnConnect };
+  return {
+    session,
+    ports,
+    recorded,
+    popup,
+    prepareCalls,
+    releasePrepare: () => release(),
+    throwOnConnect,
+    openSettingsCalls: () => openSettingsCalls,
+    setAlive: (value) => void (alive = value),
+  };
 }
 
 /** Lets the session's awaits (settings, prepare) run. */
@@ -202,13 +274,27 @@ beforeEach(() => {
   log = [];
   openedViews = [];
   footers = [];
+  shownText = [];
+  lastBannerAction = null;
+  firstRunOpenSettings = null;
   harness = null;
+  // Failures are logged to the tab console ([gloss-ai]); kept out of the test output, and checked.
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   harness?.session.close(); // cancels any call still open, and its idle timer
+  warn.mockRestore();
   vi.useRealTimers();
 });
+
+const TIMEOUT_SENTENCE = 'The Gemini API took too long to answer.';
+const QUOTA_SENTENCE =
+  "Too many requests to the Gemini API. Try again in a minute; if it keeps happening, today's free quota may be used up.";
+const UPDATED_SENTENCE = 'Gloss-AI was updated. Reload this tab to keep using it.';
+const UNKNOWN_SENTENCE = 'Something went wrong calling the Gemini API. Details are in the console.';
+const BAD_KEY_SENTENCE = 'The Gemini API rejected the key. Paste a fresh key from Google AI Studio in settings.';
+const KEY_URL = 'https://aistudio.google.com/apikey';
 
 describe('startExplainSession', () => {
   it('opens the popup, prepares with the click-time chat id, and sends the level-0 prompt', async () => {
@@ -247,40 +333,35 @@ describe('startExplainSession', () => {
     expect(log).toContain('appendChunk:It pings first.');
   });
 
-  it('a level-0 failure shows the error and leaves Simplify hidden', async () => {
+  it('a level-0 failure shows its banner at the top with Try again, and leaves Simplify hidden', async () => {
     harness = start();
     await flush();
-    harness.ports[0]!.fail('quota exceeded');
-    expect(after('showError:quota exceeded')).toEqual(['showError:quota exceeded', 'simpler:hidden,disabled', 'composer:hidden,wait']);
+    harness.ports[0]!.fail('quota');
+    const banner = `banner:top:${QUOTA_SENTENCE}|Try again`;
+    expect(after(banner)).toEqual([banner, 'simpler:hidden,disabled', 'composer:hidden,wait']);
     expect(log).not.toContain('markDone');
     expect(log.some((line) => line.startsWith('failRegenerate') || line.startsWith('failFollowUp'))).toBe(false);
+    // The detail went to the tab console, with the prefix.
+    expect(warn).toHaveBeenCalledWith('[gloss-ai] the explanation failed (quota):', 'raw detail');
   });
 
-  it('a prepare failure shows it as such and leaves Simplify hidden', async () => {
-    const popup = fakePopup();
-    const session = startExplainSession(
-      {
-        popup: popup.popup,
-        connect: () => {
-          throw new Error('not expected');
-        },
-        getSettings: async () => SETTINGS,
-        prepare: async () => {
-          throw new Error('index unreadable');
-        },
-        record: () => log.push('record'),
-        now: () => 0,
-      },
-      { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchorRect: {} as DOMRect, theme: 'light' },
-    );
+  it('a prepare failure shows a banner, logs the error, and Try again prepares again (one call)', async () => {
+    harness = start({ prepareThrows: new Error('index unreadable') });
     await flush();
-    expect(after('showError:Could not prepare the explanation: index unreadable')).toEqual([
-      'showError:Could not prepare the explanation: index unreadable',
-      'simpler:hidden,disabled',
-      'composer:hidden,wait',
-    ]);
-    expect(log).not.toContain('record');
-    session.close();
+    const banner = `banner:top:${UNKNOWN_SENTENCE}|Try again`;
+    expect(after(banner)).toEqual([banner, 'simpler:hidden,disabled', 'composer:hidden,wait']);
+    expect(log).not.toContain('connect');
+    expect(log).not.toContain('record:no label');
+    expect(shownText.join(' ')).not.toContain('index unreadable'); // the message is for the console
+    expect(warn.mock.calls.some((call) => call[0] === '[gloss-ai] the explanation failed (unknown):' && String(call[1]).includes('index unreadable'))).toBe(true);
+
+    lastBannerAction!.run();
+    expect(after('beginRetry').slice(0, 3)).toEqual(['beginRetry', 'simpler:shown,disabled', 'composer:hidden,wait']);
+    await flush();
+    expect(harness.prepareCalls).toHaveLength(2);
+    expect(harness.ports).toHaveLength(1);
+    harness.ports[0]!.answer('EXPLANATION-TEXT');
+    expect(lastSimpler()).toBe('simpler:shown,enabled');
   });
 
   it('markDone runs before the thread advances', async () => {
@@ -313,14 +394,15 @@ describe('startExplainSession', () => {
     expect(harness.ports[1]!.prompt).toContain('why does it matter?');
   });
 
-  it('a failed follow-up puts its question back and removes the turn', async () => {
+  it('a failed follow-up puts its question back and removes the turn; its banner ends the thread, with no button', async () => {
     harness = start();
     await flush();
     harness.ports[0]!.answer('EXPLANATION-TEXT');
     harness.popup.ask('first question?');
-    harness.ports[1]!.fail('server error');
-    expect(after('failFollowUp:server error|first question?')).toEqual([
-      'failFollowUp:server error|first question?',
+    harness.ports[1]!.fail('timeout');
+    expect(after('failFollowUp:first question?')).toEqual([
+      'failFollowUp:first question?',
+      `banner:thread-end:${TIMEOUT_SENTENCE}|no button`,
       'simpler:shown,enabled',
       'composer:box,can-send',
     ]);
@@ -338,9 +420,10 @@ describe('startExplainSession', () => {
     const label = SIMPLICITY_LEVELS[1]!.badge; // v12: the header shows the level as a badge
     expect(log).toContain(`beginRegenerate:${label}`);
     expect(log.indexOf(`beginRegenerate:${label}`)).toBeLessThan(log.lastIndexOf('connect'));
-    harness.ports[1]!.fail('quota exceeded');
-    expect(after('failRegenerate:quota exceeded')).toEqual([
-      'failRegenerate:quota exceeded',
+    harness.ports[1]!.fail('quota');
+    expect(after('failRegenerate')).toEqual([
+      'failRegenerate',
+      `banner:above-answer:${QUOTA_SENTENCE}|no button`, // retried by pressing Simplify
       'simpler:shown,enabled',
       'composer:button,can-send',
     ]);
@@ -348,7 +431,7 @@ describe('startExplainSession', () => {
     harness.popup.simpler();
     expect(log.filter((line) => line === `beginRegenerate:${label}`)).toHaveLength(2);
     expect(harness.ports[2]!.prompt).toBe(harness.ports[1]!.prompt);
-    harness.ports[2]!.fail('again');
+    harness.ports[2]!.fail('server');
     harness.popup.ask('and then?');
     expect(harness.ports[3]!.prompt).toContain('OLD-ANSWER');
   });
@@ -360,8 +443,8 @@ describe('startExplainSession', () => {
     harness.popup.ask('why?');
     harness.ports[1]!.answer('FOLLOW-UP-ANSWER');
     harness.popup.simpler();
-    harness.ports[2]!.fail('quota exceeded');
-    expect(log).toContain('failRegenerate:quota exceeded');
+    harness.ports[2]!.fail('quota');
+    expect(log).toContain('failRegenerate');
     expect(log.some((line) => line.startsWith('failFollowUp'))).toBe(false);
   });
 
@@ -403,7 +486,7 @@ describe('startExplainSession', () => {
     await flush();
     // connect() threw: nothing was sent, so nothing is recorded, and the click shows why.
     expect(harness.recorded).toHaveLength(0);
-    expect(log).toContain('showError:Could not prepare the explanation: Extension context invalidated.');
+    expect(log).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
   });
 
   it('a connected call is recorded right after it connects, with what it sent', async () => {
@@ -415,7 +498,7 @@ describe('startExplainSession', () => {
     harness.ports[0]!.answer('EXPLANATION-TEXT');
     // A follow-up whose connect throws fails as a follow-up and is not recorded.
     harness.popup.ask('why?');
-    expect(log).toContain('failFollowUp:Extension context invalidated.|why?');
+    expect(after('failFollowUp:why?').slice(0, 2)).toEqual(['failFollowUp:why?', `banner:thread-end:${UPDATED_SENTENCE}|no button`]);
     expect(harness.recorded).toHaveLength(1);
   });
 
@@ -437,7 +520,6 @@ describe('startExplainSession', () => {
   it('a recorder that throws does not fail the call it records', async () => {
     const popup = fakePopup();
     const ports: FakePort[] = [];
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const session = startExplainSession(
       {
         popup: popup.popup,
@@ -451,16 +533,16 @@ describe('startExplainSession', () => {
         record: () => {
           throw new Error('console gone');
         },
+        openSettings: async () => undefined,
         now: () => 0,
       },
       { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchorRect: {} as DOMRect, theme: 'light' },
     );
     await flush();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(log.some((line) => line.startsWith('showError'))).toBe(false);
+    expect(log.some((line) => line.startsWith('banner'))).toBe(false);
     ports[0]!.answer('EXPLANATION-TEXT');
     expect(log).toContain('markDone');
-    warn.mockRestore();
     session.close();
   });
 
@@ -471,7 +553,204 @@ describe('startExplainSession', () => {
     first.answer('EXPLANATION-TEXT');
     harness.popup.ask('why?');
     const before = log.length;
-    first.fail('late');
+    first.fail('server');
     expect(log.length).toBe(before);
+  });
+});
+
+// ---- v12 Task 7: error kinds, Try again, the first run, Open settings (plan sections 5 and 8) -------
+
+const fixtureBody = (name: string): string =>
+  readFileSync(fileURLToPath(new URL(`../../fixtures/gemini-api-errors/${name}`, import.meta.url)), 'utf8');
+
+describe('startExplainSession — the first run (section 8)', () => {
+  it('no key → the first-run card; `prepare` is not called', async () => {
+    harness = start({ settings: { apiKey: '' } });
+    await flush();
+    expect(after(`firstRun:${KEY_URL}`)).toEqual([`firstRun:${KEY_URL}`, 'simpler:hidden,disabled', 'composer:hidden,wait']);
+    expect(harness.prepareCalls).toHaveLength(0);
+    expect(log).not.toContain('connect');
+  });
+
+  it('a key that is only spaces shows the first-run card and sends nothing', async () => {
+    harness = start({ settings: { apiKey: '   \t ' } });
+    await flush();
+    expect(log).toContain(`firstRun:${KEY_URL}`);
+    expect(harness.prepareCalls).toHaveLength(0);
+    expect(harness.ports).toHaveLength(0);
+    expect(log).not.toContain('connect');
+    expect(harness.recorded).toHaveLength(0);
+    expect(log.some((line) => line.startsWith('note:'))).toBe(false);
+  });
+
+  it("its Open settings asks the background, once per click", async () => {
+    harness = start({ settings: { apiKey: '' } });
+    await flush();
+    firstRunOpenSettings!();
+    await flush();
+    expect(harness.openSettingsCalls()).toBe(1);
+    expect(log).not.toContain('connect');
+  });
+
+  it('a no-key error from the background (the key removed since the click) shows the first-run card too', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('no-key');
+    expect(log).toContain(`firstRun:${KEY_URL}`);
+    expect(log.some((line) => line.startsWith('banner'))).toBe(false);
+  });
+});
+
+describe('startExplainSession — Try again (section 5)', () => {
+  it('Try again after a failed first explanation keeps a draft', async () => {
+    // M2: Try again reuses the popup (beginRetry), never re-opens it, so the box and its draft stay.
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('offline');
+    expect(log).toContain("banner:top:Couldn't reach the Gemini API. Check your internet connection.|Try again");
+    lastBannerAction!.run();
+    expect(log.filter((line) => line === 'open')).toHaveLength(1);
+    expect(log).not.toContain('close');
+    // beginRetry before the call is sent; the same prompt, at level 0, no prepare again.
+    expect(after('beginRetry')).toEqual(['beginRetry', 'simpler:shown,disabled', 'composer:hidden,wait', 'connect', 'record:no label']);
+    expect(harness.prepareCalls).toHaveLength(1);
+    expect(harness.ports).toHaveLength(2);
+    expect(harness.ports[1]!.prompt).toBe(harness.ports[0]!.prompt);
+    harness.ports[1]!.answer('SECOND-TRY');
+    expect(lastComposer()).toBe('composer:button,can-send');
+    harness.popup.ask('why?');
+    expect(harness.ports[2]!.prompt).toContain('SECOND-TRY');
+  });
+
+  it('one call per press: a second press of the same banner sends nothing', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('server');
+    const action = lastBannerAction!;
+    action.run();
+    action.run();
+    expect(log.filter((line) => line === 'connect')).toHaveLength(2); // the first call, and one retry
+    expect(log.filter((line) => line === 'beginRetry')).toHaveLength(1);
+  });
+
+  it('a retry that fails again shows its banner again, with Try again', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('server');
+    lastBannerAction!.run();
+    harness.ports[1]!.fail('timeout');
+    expect(log.at(-3)).toBe(`banner:top:${TIMEOUT_SENTENCE}|Try again`);
+    lastBannerAction!.run();
+    expect(harness.ports).toHaveLength(3);
+  });
+
+  it('the kinds with no button get none; blocked has none', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('blocked');
+    expect(log).toContain('banner:top:The Gemini API declined to explain this passage (its safety filter).|no button');
+    expect(lastBannerAction).toBeNull();
+  });
+});
+
+describe('startExplainSession — Open settings', () => {
+  it('a bad key: Open settings, which asks the background', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('bad-key');
+    expect(log).toContain(`banner:top:${BAD_KEY_SENTENCE}|Open settings`);
+    lastBannerAction!.run();
+    await flush();
+    expect(harness.openSettingsCalls()).toBe(1);
+    expect(harness.ports).toHaveLength(1); // no call
+  });
+
+  it('a bad model: Open settings too', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('bad-model');
+    expect(log).toContain("banner:top:The Gemini API doesn't know the model set in settings. Pick a current one.|Open settings");
+  });
+
+  it('Open settings when the extension was reloaded since: the updated sentence, no button', async () => {
+    harness = start({ openSettingsThrows: new Error('Extension context invalidated.') });
+    await flush();
+    harness.ports[0]!.fail('bad-key');
+    lastBannerAction!.run();
+    await flush();
+    expect(log.at(-1)).toBe(`banner:top:${UPDATED_SENTENCE}|no button`);
+  });
+});
+
+describe('startExplainSession — extension-updated (ruling 2)', () => {
+  it('when reading settings throws it: the sentence, no button, nothing prepared', async () => {
+    harness = start({ settingsThrows: new Error('Extension context invalidated.') });
+    await flush();
+    expect(log).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
+    expect(harness.prepareCalls).toHaveLength(0);
+  });
+
+  it('when prepare throws it', async () => {
+    harness = start({ prepareThrows: new Error('Extension context invalidated.') });
+    await flush();
+    expect(log).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
+    expect(log).not.toContain('connect');
+  });
+
+  it('when connect throws it', async () => {
+    harness = start();
+    harness.throwOnConnect.add(0);
+    await flush();
+    expect(log).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
+  });
+
+  it('mid-call: the connection drops and the extension context is gone', async () => {
+    harness = start();
+    await flush();
+    harness.setAlive(false);
+    harness.ports[0]!.drop();
+    expect(log).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
+  });
+
+  it('a drop with the extension still there is connection-lost', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.drop();
+    expect(log).toContain('banner:top:Lost the connection to the extension. Reload this tab and try again.|no button');
+  });
+
+  it('a bad-key banner after a reload offers no Open settings (it needs the background)', async () => {
+    harness = start();
+    await flush();
+    harness.setAlive(false);
+    harness.ports[0]!.fail('bad-key');
+    expect(log).toContain(`banner:top:${BAD_KEY_SENTENCE}|no button`);
+  });
+});
+
+describe('startExplainSession — raw details never reach the popup (ruling 5)', () => {
+  it('a raw 400/401/403/404 body never reaches any popup text', async () => {
+    const bodies: [number, string][] = [
+      [400, fixtureBody('400-api-key-invalid.json')],
+      [401, '{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}'],
+      [403, fixtureBody('403-empty-key-access-denied.json')],
+      [404, fixtureBody('404-bad-model.json')],
+    ];
+    for (const [status, body] of bodies) {
+      harness?.session.close();
+      log = [];
+      shownText = [];
+      harness = start();
+      await flush();
+      // As the background sends it: the kind from the classifier, the raw body only as the detail.
+      const { kind, quotaScope } = classifyHttpError(status, body);
+      harness.ports[0]!.fail(kind, `HTTP ${status}: ${body}`, quotaScope);
+      const shown = [...shownText, ...log].join('\n');
+      for (const fragment of ['{', '"error"', 'API_KEY_INVALID', 'PERMISSION_DENIED', 'NOT_FOUND', 'UNAUTHENTICATED', 'gemini-0-not-a-model', 'Permission denied', 'API key not valid', String(status)]) {
+        expect(shown, `${status}: ${fragment}`).not.toContain(fragment);
+      }
+      // It is in the tab console instead.
+      expect(warn.mock.calls.some((call) => String(call[1]).includes(body))).toBe(true);
+    }
   });
 });

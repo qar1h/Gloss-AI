@@ -10,6 +10,11 @@
 //     next prompt would quote the thread wrong without any error (the project's recurring bug);
 //   - the level is the popup's: a follow-up is asked at the level of the latest answer.
 // One call at a time: a press or a question in any phase but idle does nothing. Pure.
+//
+// v12 (plan section 5): after the first explanation failed, Try again (`retry`) sends it again, at
+// level 0, as the next request: `unavailable → first`, one call per press. It is the only way out
+// of `unavailable`. A failed follow-up or Simplify needs no retry event: the question goes back in
+// the box, and Simplify is pressed again.
 
 import { MAX_SIMPLICITY_LEVEL } from '@/context/levels';
 import type { FollowUpInput } from '@/context/thread';
@@ -25,7 +30,8 @@ export interface FinishedTurn {
  *   idle         — the latest answer is finished; a press or a question may send
  *   asking       — a follow-up question is being answered
  *   regenerating — Simpler is rewriting the latest answer (the old text stays until its first chunk)
- *   unavailable  — the first explanation failed, so there is nothing to simplify or ask about
+ *   unavailable  — the first explanation failed (or there is no API key yet: the first-run card), so
+ *                  there is nothing to simplify or ask about; Try again (`retry`) leaves it
  */
 export type ThreadPhase = 'first' | 'idle' | 'asking' | 'regenerating' | 'unavailable';
 
@@ -47,7 +53,9 @@ export type ThreadEvent =
   | { type: 'press' }
   | { type: 'ask'; question: string }
   | { type: 'done'; request: number; text: string }
-  | { type: 'error'; request: number };
+  | { type: 'error'; request: number }
+  /** Try again, after the first explanation failed. */
+  | { type: 'retry' };
 
 export type ThreadSend =
   | { kind: 'explanation'; level: number; request: number }
@@ -139,6 +147,12 @@ export function threadReduce(state: ThreadState, event: ThreadEvent): { state: T
     };
   }
 
+  if (event.type === 'retry') {
+    if (state.phase !== 'unavailable') return unchanged;
+    const request = state.request + 1;
+    return { state: { ...state, phase: 'first', request }, send: { kind: 'explanation', level: 0, request } };
+  }
+
   if (event.request !== state.request) return unchanged;
 
   switch (state.phase) {
@@ -200,8 +214,8 @@ export function composerView(state: ThreadState, ui: ComposerUi): ComposerView {
   switch (state.phase) {
     case 'first':
     case 'unavailable':
-      // Task 7: its error banner and its first-run card show neither, as this failed first
-      // explanation does; a state that needs a fix first belongs here.
+      // Loading and streaming; the first explanation's error banner and the first-run card (both
+      // `unavailable`, v12 Task 7): neither the button nor the box.
       return { mode: 'hidden', canSend: false };
     case 'asking':
       return { mode: 'box', canSend: false };

@@ -109,11 +109,12 @@ describe('popup — Simpler (v9 behaviour on the latest answer)', () => {
 
     popup.beginRegenerate('Explain · simpler');
     popup.appendChunk('Half of a new');
-    popup.failRegenerate('quota exceeded');
+    popup.failRegenerate();
+    popup.showErrorBanner('The Gemini API is having trouble right now.', null, 'above-answer');
 
     const first = thread().firstElementChild as HTMLElement;
-    expect(first.className).toBe('popup-error');
-    expect(first.textContent).toBe("Couldn't simplify: quota exceeded");
+    expect(first.className).toBe('popup-banner');
+    expect(first.textContent).toBe('The Gemini API is having trouble right now.');
     expect(first.nextElementSibling).toBe(answers()[0]);
     expect(thread().textContent).toContain('The original explanation.');
     expect(thread().textContent).not.toContain('Half of a new');
@@ -153,10 +154,12 @@ describe('popup — follow-ups', () => {
     explained('EXPL');
     popup.beginFollowUp('why?');
     popup.appendChunk('half');
-    popup.failFollowUp('quota exceeded', 'why?');
+    popup.failFollowUp('why?');
+    popup.showErrorBanner('Too many requests to the Gemini API.', null, 'thread-end');
     expect(container.querySelector('.popup-question')).toBeNull();
     expect(answers()).toHaveLength(1);
-    expect(thread().lastElementChild!.textContent).toBe("Couldn't answer: quota exceeded");
+    expect(thread().lastElementChild!.className).toBe('popup-banner');
+    expect(thread().lastElementChild!.textContent).toBe('Too many requests to the Gemini API.');
     expect(input().value).toBe('why?');
     // The latest answer is the explanation again: a Simpler press now targets it.
     popup.beginRegenerate('Explain · simpler');
@@ -168,16 +171,18 @@ describe('popup — follow-ups', () => {
     explained();
     popup.beginFollowUp('why?');
     input().value = 'a new draft';
-    popup.failFollowUp('quota exceeded', 'why?');
+    popup.failFollowUp('why?');
     expect(input().value).toBe('a new draft');
   });
 
-  it('a new follow-up clears an earlier error line', () => {
+  it('a new follow-up clears an earlier error banner', () => {
     explained();
     popup.beginFollowUp('q1');
-    popup.failFollowUp('quota exceeded', 'q1');
+    popup.failFollowUp('q1');
+    popup.showErrorBanner('Too many requests to the Gemini API.', null, 'thread-end');
+    expect(container.querySelector('.popup-banner')).not.toBeNull();
     popup.beginFollowUp('q1');
-    expect(container.querySelector('.popup-error')).toBeNull();
+    expect(container.querySelector('.popup-banner')).toBeNull();
   });
 });
 
@@ -392,7 +397,7 @@ describe('popup — each state (v12)', () => {
     expect(caret()).toBeNull();
     popup.appendChunk('Simpler');
     expect(caret()).not.toBeNull();
-    popup.failRegenerate('quota exceeded');
+    popup.failRegenerate();
     expect(caret()).toBeNull();
 
     expect(rule('.popup-caret')).toMatch(/width:\s*2px/);
@@ -426,19 +431,23 @@ describe('popup — each state (v12)', () => {
   it('the quote is absent while loading, on errors and on first run', () => {
     popup.open(rect, handlers(), view());
     expect(quoteEl().hidden).toBe(true); // loading
-    popup.showError('Could not prepare the explanation: index unreadable');
+    popup.showErrorBanner('Could not prepare the explanation: index unreadable', null, 'top');
     expect(quoteEl().hidden).toBe(true);
 
     // A first explanation that failed after it began streaming: the error replaces it, so does the quote.
     popup.open(rect, handlers(), view());
     popup.appendChunk('Half');
-    popup.showError('the connection closed');
+    popup.showErrorBanner('the connection closed', null, 'top');
     expect(quoteEl().hidden).toBe(true);
 
-    // The first run today (no key yet): the call fails before any text, through showError, as does an
-    // unreadable selection (index.ts). The first-run card itself is Task 7's.
+    // An unreadable selection (index.ts) shows its reason as a banner too.
     popup.open(rect, { onClose: () => undefined }, view());
-    popup.showError('Add your Gemini API key on the options page.');
+    popup.showErrorBanner('This message is still being written.', null, 'top');
+    expect(quoteEl().hidden).toBe(true);
+
+    // The first-run card (no key yet).
+    popup.open(rect, handlers(), view());
+    popup.showFirstRun(() => undefined, 'https://aistudio.google.com/apikey');
     expect(quoteEl().hidden).toBe(true);
     // And the footer no longer says it is reading the chat.
     expect(contextText().textContent).not.toBe('Reading the chat…');
@@ -470,7 +479,7 @@ describe('popup — each state (v12)', () => {
     popup.markDone();
     popup.beginRegenerate('even simpler');
     popup.appendChunk('Even simpler');
-    popup.failRegenerate('quota exceeded');
+    popup.failRegenerate();
     expect(badgeEl().textContent).toBe('simpler');
     expect(title.textContent).toBe('Explain');
 
@@ -985,13 +994,13 @@ describe('popup — accessibility (v12 Task 5)', () => {
 
     popup.beginRegenerate('simpler');
     expect(thread().getAttribute('aria-busy')).toBe('true');
-    popup.failRegenerate('quota exceeded');
+    popup.failRegenerate();
     expect(thread().getAttribute('aria-busy')).toBe('false');
     popup.beginFollowUp('again?');
-    popup.failFollowUp('quota exceeded', 'again?');
+    popup.failFollowUp('again?');
     expect(thread().getAttribute('aria-busy')).toBe('false');
     popup.open(rect, handlers(), view());
-    popup.showError('the connection closed');
+    popup.showErrorBanner('the connection closed', null, 'top');
     expect(thread().getAttribute('aria-busy')).toBe('false');
     // The pill is not read out as part of the answer.
     expect(newPill().closest('[aria-live]')).toBeNull();
@@ -1028,18 +1037,35 @@ describe('popup — accessibility (v12 Task 5)', () => {
 
     popup.beginRegenerate('even simpler');
     popup.appendChunk('Even');
-    finalOnly(() => popup.failRegenerate('quota exceeded'), 'failRegenerate');
+    finalOnly(() => popup.failRegenerate(), 'failRegenerate');
 
     popup.beginFollowUp('and then?');
     popup.appendChunk('half');
-    finalOnly(() => popup.failFollowUp('quota exceeded', 'and then?'), 'failFollowUp');
+    finalOnly(() => popup.failFollowUp('and then?'), 'failFollowUp');
 
     popup.open(rect, handlers(), view());
     finalOnly(() => popup.markDone(), 'markDone with nothing returned');
 
     popup.open(rect, handlers(), view());
     popup.appendChunk('Half');
-    finalOnly(() => popup.showError('the connection closed'), 'showError');
+    finalOnly(() => popup.showErrorBanner('the connection closed', null, 'top'), 'top banner');
+
+    // A failed Simplify's and a failed follow-up's banners: each made with the region not busy.
+    explained();
+    popup.beginRegenerate('simpler');
+    popup.appendChunk('Simpler');
+    popup.failRegenerate();
+    finalOnly(() => popup.showErrorBanner('The Gemini API took too long to answer.', null, 'above-answer'), 'above-answer banner');
+    popup.beginFollowUp('why?');
+    popup.failFollowUp('why?');
+    finalOnly(() => popup.showErrorBanner('The Gemini API took too long to answer.', null, 'thread-end'), 'thread-end banner');
+
+    // The first-run card is announced once too; Try again starts a new answer, busy.
+    popup.open(rect, handlers(), view());
+    finalOnly(() => popup.showFirstRun(() => undefined, 'https://aistudio.google.com/apikey'), 'first run');
+    popup.open(rect, handlers(), view());
+    popup.showErrorBanner('The Gemini API took too long to answer.', { label: 'Try again', run: () => undefined }, 'top');
+    busyOnly(() => popup.beginRetry(), 'beginRetry');
   });
 
   it('focus stays on the page for a fresh popup; returns to the page on close after clicking in', () => {
@@ -1397,7 +1423,7 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
     expect(footerMode()).toBe('box');
     // A failed follow-up too: its question comes back into the box, which stays.
     popup.beginFollowUp('and then?');
-    popup.failFollowUp('quota exceeded', 'and then?');
+    popup.failFollowUp('and then?');
     popup.setComposer(THREAD.idle());
     expect(footerMode()).toBe('box');
     expect(input().value).toBe('and then?');
@@ -1418,7 +1444,7 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
   it('an error (the failed first explanation): no button, no box', () => {
     popup.open(rect, handlers(), view());
     popup.setComposer(THREAD.loading());
-    popup.showError('quota exceeded');
+    popup.showErrorBanner('quota exceeded', null, 'top');
     popup.setComposer(THREAD.failed());
     expect(footerMode()).toBe('hidden');
     fire(popupEl(), 'keydown', { key: '/' });
@@ -1484,7 +1510,7 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
     explained();
     popup.beginFollowUp('why?');
     type('   ');
-    popup.failFollowUp('quota exceeded', 'why?');
+    popup.failFollowUp('why?');
     expect(input().value).toBe('why?');
     expect(send().disabled).toBe(false);
   });
@@ -1549,7 +1575,7 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
     expect(send().disabled).toBe(true);
     // A failed follow-up's question comes back: the arrow is ready again.
     popup.beginFollowUp('why?');
-    popup.failFollowUp('quota exceeded', 'why?');
+    popup.failFollowUp('why?');
     popup.setComposer(THREAD.idle());
     expect(send().disabled).toBe(false);
   });
@@ -1580,5 +1606,238 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
     popup.beginFollowUp('why?');
     expect(thread().scrollTop).toBe(780);
     expect(newPill().hidden).toBe(true);
+  });
+});
+
+// ---- v12 Task 7: error banners, Try again, the first-run card (plan sections 5 and 8) --------------
+
+const banner = () => container.querySelector('.popup-banner') as HTMLElement | null;
+const footerEl = () => container.querySelector('.popup-footer') as HTMLElement;
+const firstRun = () => container.querySelector('.popup-first-run') as HTMLElement | null;
+const KEY_URL = 'https://aistudio.google.com/apikey';
+const BAD_KEY = 'The Gemini API rejected the key. Paste a fresh key from Google AI Studio in settings.';
+
+/** A popup whose first explanation failed, with a Try again banner; returns the press count. */
+function failedFirst(): { presses: () => number } {
+  let presses = 0;
+  popup.open(rect, handlers(), view());
+  popup.setComposer(THREAD.loading());
+  popup.showErrorBanner('The Gemini API took too long to answer.', { label: 'Try again', run: () => void presses++ }, 'top');
+  popup.setComposer(THREAD.failed());
+  return { presses: () => presses };
+}
+
+describe('popup — error banners (v12 Task 7)', () => {
+  it("the banner's sentence and button are text, never HTML", () => {
+    popup.open(rect, handlers(), view());
+    popup.showErrorBanner('<b>bold</b> & <img src=x onerror=alert(1)>', { label: '<i>Go</i>', run: () => undefined }, 'top');
+    const b = banner()!;
+    expect(b.querySelector('.popup-banner-text')!.textContent).toBe('<b>bold</b> & <img src=x onerror=alert(1)>');
+    expect(b.querySelector('.popup-banner-action')!.textContent).toBe('<i>Go</i>');
+    expect(b.querySelector('b, img, i')).toBeNull();
+  });
+
+  it('the error banner has no Ask a follow-up button', () => {
+    failedFirst();
+    expect(footerMode()).toBe('hidden');
+    const buttons = [...banner()!.querySelectorAll('button')];
+    expect(buttons.map((el) => el.textContent)).toEqual(['Try again']);
+    expect(container.textContent).not.toContain('Ask a follow-up question'); // nor the box (its placeholder is an attribute)
+    expect(askButton().hidden).toBe(true);
+    // Simplify stays hidden on it (conflict 2): it is hidden until the session shows it.
+    expect((container.querySelector('.popup-simpler') as HTMLElement).hidden).toBe(true);
+  });
+
+  it('the look: Surface 2, a warning icon, the sentence bold in text colour, a filled Strong action (no colour)', () => {
+    failedFirst();
+    const b = banner()!;
+    expect(rule('.popup-banner')).toMatch(/background:\s*var\(--gl-surface-2\)/);
+    const icon = b.querySelector('svg')!;
+    expect(icon.getAttribute('aria-hidden')).toBe('true');
+    expect(icon.getAttribute('focusable')).toBe('false');
+    expect(icon.innerHTML).toContain('currentColor');
+    expect(rule('.popup-banner-text')).toMatch(/font-weight:\s*600/);
+    expect(rule('.popup-banner-text')).toMatch(/color:\s*var\(--gl-text\)/);
+    const action = b.querySelector('.popup-banner-action') as HTMLElement;
+    expect(action.classList.contains('popup-button')).toBe(true);
+    expect(action.classList.contains('popup-strong')).toBe(true);
+    expect(rule('.popup-strong')).toMatch(/background:\s*var\(--gl-strong\)/);
+    expect(rule('.popup-strong')).toMatch(/color:\s*var\(--gl-strong-text\)/);
+  });
+
+  it('with no action there is no button; the action runs once per click', () => {
+    popup.open(rect, handlers(), view());
+    popup.showErrorBanner('Gloss-AI was updated. Reload this tab to keep using it.', null, 'top');
+    expect(banner()!.querySelector('button')).toBeNull();
+
+    const { presses } = failedFirst();
+    (banner()!.querySelector('button') as HTMLButtonElement).click();
+    expect(presses()).toBe(1);
+  });
+
+  it('the first explanation\'s banner is at the top of the body, with no quote, no answer and no footer', () => {
+    popup.open(rect, handlers(), view());
+    popup.appendChunk('Half an answ');
+    popup.setFooter({ short: 'Whole chat · 3 messages indexed', full: 'Whole indexed chat included · 3 messages indexed' });
+    popup.showErrorBanner(BAD_KEY, { label: 'Open settings', run: () => undefined }, 'top');
+    expect(thread().firstElementChild).toBe(banner());
+    expect(thread().textContent).not.toContain('Half an answ');
+    expect(answers()).toHaveLength(0);
+    expect(quoteEl().hidden).toBe(true);
+    expect(footerEl().hidden).toBe(true); // picture 08: the banner alone
+  });
+
+  it("a failed Simplify's banner is right above the answer it was about; a failed follow-up's ends the thread, scrolled to", () => {
+    explained('EXPL');
+    popup.beginFollowUp('why?');
+    popup.appendChunk('because');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    popup.beginRegenerate('simpler');
+    popup.failRegenerate();
+    popup.showErrorBanner('The Gemini API is having trouble right now. Try again in a moment.', null, 'above-answer');
+    expect(banner()!.nextElementSibling).toBe(answers()[1]);
+    expect(quoteEl().hidden).toBe(false);
+    expect(footerEl().hidden).toBe(false);
+
+    popup.beginFollowUp('and then?');
+    expect(banner()).toBeNull(); // a new call clears it
+    popup.failFollowUp('and then?');
+    popup.showErrorBanner('The Gemini API took too long to answer.', null, 'thread-end');
+    expect(thread().lastElementChild).toBe(banner());
+    expect(container.querySelectorAll('.popup-banner')).toHaveLength(1);
+    expect(input().value).toBe('and then?');
+  });
+
+  it('is announced once: inside the polite live region, not busy, and not an alert too', () => {
+    failedFirst();
+    expect(banner()!.closest('[aria-live]')).toBe(thread());
+    expect(thread().getAttribute('aria-live')).toBe('polite');
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('banner CSS uses only var(--gl-*) and a filled pill at least 28 px tall', () => {
+    for (const selector of ['.popup-banner', '.popup-banner-text', '.popup-strong', '.popup-outlined', '.popup-first-run']) {
+      expect(rule(selector), selector).not.toBe('');
+      expect(rule(selector), selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl/i);
+    }
+    expect(rule('.popup-button')).toMatch(/height:\s*28px/);
+  });
+});
+
+describe('popup — Try again (v12 Task 7)', () => {
+  it('Try again after a failed first explanation keeps a draft', () => {
+    // M2: whatever the box holds, and the popup's stickiness, survive Try again: the same popup is
+    // reused (beginRetry), never re-opened. (In v12 the box is hidden while the first explanation
+    // loads, so the draft here is put in directly.)
+    const { presses } = failedFirst();
+    input().value = 'my draft';
+    fire(input(), 'input');
+    (banner()!.querySelector('button') as HTMLButtonElement).click();
+    expect(presses()).toBe(1);
+    popup.beginRetry();
+    expect(input().value).toBe('my draft');
+    fire(doc.body, 'pointerdown'); // still sticky: an outside click does not close it
+    expect(closed).toBe(0);
+    popup.appendChunk('Second try');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    expect(input().value).toBe('my draft');
+  });
+
+  it('beginRetry removes the banner and shows the loading lines and the footer again, busy', () => {
+    failedFirst();
+    popup.beginRetry();
+    expect(banner()).toBeNull();
+    expect(container.querySelector('.popup-skeleton')).not.toBeNull();
+    expect(answers()).toHaveLength(1);
+    expect(footerEl().hidden).toBe(false);
+    expect(thread().getAttribute('aria-busy')).toBe('true');
+    popup.appendChunk('Second try');
+    expect(quoteEl().hidden).toBe(false);
+    expect(answers()[0]!.textContent).toContain('Second try');
+  });
+
+  it('a Try again pressed from the keyboard leaves focus in the popup, not on the page', () => {
+    const proto = (win.HTMLElement as { prototype: Record<string, unknown> }).prototype;
+    const hadFocus = proto.focus;
+    const focused: string[] = [];
+    proto.focus = function (this: Element) {
+      focused.push(this.className);
+    };
+    let active: Element | null = null;
+    // The stub mounts in the document itself, so the popup's root (its getRootNode()) is the document.
+    Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => active });
+    try {
+      failedFirst();
+      active = banner()!.querySelector('button');
+      popup.beginRetry();
+      expect(focused).toEqual(['popup visible']);
+      // Not pressed from the keyboard (focus elsewhere): focus is left alone.
+      focused.length = 0;
+      failedFirst();
+      active = doc.body;
+      popup.beginRetry();
+      expect(focused).toEqual([]);
+    } finally {
+      proto.focus = hadFocus;
+      delete (doc as unknown as Record<string, unknown>).activeElement;
+    }
+  });
+});
+
+describe('popup — the first-run card (v12 Task 7, picture 09)', () => {
+  it('the mark, the bold line, the muted line, Open settings (filled) and Get a free key (an outlined link)', () => {
+    let opened = 0;
+    popup.open(rect, handlers(), view());
+    popup.setComposer(THREAD.loading());
+    popup.showFirstRun(() => void opened++, KEY_URL);
+    popup.setComposer(THREAD.failed());
+    const card = firstRun()!;
+    expect(thread().contains(card)).toBe(true);
+    const mark = card.querySelector('svg')!;
+    expect(mark.getAttribute('width')).toBe('32');
+    expect(mark.getAttribute('aria-hidden')).toBe('true');
+    expect(card.querySelector('.popup-first-run-title')!.textContent).toBe('To explain text, add a free Gemini API key.');
+    expect(card.querySelector('.popup-first-run-sub')!.textContent).toBe('It takes about a minute, and the free tier costs nothing.');
+    expect(rule('.popup-first-run-title')).toMatch(/font-weight:\s*600/);
+    expect(rule('.popup-first-run-sub')).toMatch(/color:\s*var\(--gl-muted\)/);
+
+    const settings = card.querySelector('button') as HTMLButtonElement;
+    expect(settings.textContent).toBe('Open settings');
+    expect(settings.classList.contains('popup-strong')).toBe(true);
+    settings.click();
+    expect(opened).toBe(1);
+
+    const link = card.querySelector('a') as HTMLAnchorElement;
+    expect(link.textContent).toBe('Get a free key');
+    expect(link.getAttribute('href')).toBe(KEY_URL);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.classList.contains('popup-outlined')).toBe(true);
+    expect(rule('.popup-outlined')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
+  });
+
+  it('no quote, no Ask a follow-up, no box, no footer, no loading lines; not busy', () => {
+    popup.open(rect, handlers(), view());
+    popup.setComposer(THREAD.loading());
+    popup.showFirstRun(() => undefined, KEY_URL);
+    popup.setComposer(THREAD.failed());
+    expect(quoteEl().hidden).toBe(true);
+    expect(footerMode()).toBe('hidden');
+    expect(footerEl().hidden).toBe(true);
+    expect(container.querySelector('.popup-skeleton')).toBeNull();
+    expect(answers()).toHaveLength(0);
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('a new popup after it starts as usual', () => {
+    popup.open(rect, handlers(), view());
+    popup.showFirstRun(() => undefined, KEY_URL);
+    popup.open(rect, handlers(), view());
+    expect(firstRun()).toBeNull();
+    expect(footerEl().hidden).toBe(false);
+    expect(container.querySelector('.popup-skeleton')).not.toBeNull();
   });
 });

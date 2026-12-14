@@ -17,6 +17,11 @@
 // lines (field-sizing), then scrolls. The Send arrow is a round Strong pill inside the box, at its
 // bottom right, faded while it is disabled (an empty box, or an answer still on its way).
 //
+// Task 7: the error banner (Surface 2, a warning icon, the sentence in bold, a filled Strong pill) and
+// the first-run card (the mark, a bold line, a muted line, a filled and an outlined pill), centred.
+// `.popup-strong` is the filled Strong pill (Try again, Open settings), `.popup-outlined` the outlined
+// one (Get a free key).
+//
 // Not here yet, on purpose (a later v12 task): the grip and dragging (Task 9).
 
 export const POPUP_STYLE = `
@@ -265,7 +270,51 @@ export const POPUP_STYLE = `
   }
 
   .popup-loading { color: var(--gl-muted); margin: 0; }
-  .popup-error { color: var(--gl-text); margin: 0; }
+
+  .popup-strong {
+    padding: 0 14px;
+    border: 1px solid var(--gl-strong);
+    border-radius: 999px;
+    background: var(--gl-strong);
+    color: var(--gl-strong-text);
+  }
+  .popup-strong:hover { background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface)); }
+  .popup-outlined {
+    padding: 0 14px;
+    border: 1px solid var(--gl-control-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--gl-text);
+    text-decoration: none;
+  }
+  .popup-outlined:hover { background: var(--gl-surface-2); }
+
+  .popup-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--gl-surface-2);
+    color: var(--gl-text);
+  }
+  .popup-banner-icon { flex: none; margin-top: 4px; }
+  .popup-banner-content { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+  .popup-banner-text { margin: 0; font-weight: 600; color: var(--gl-text); overflow-wrap: anywhere; }
+
+  .popup-first-run {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 12px 8px 4px;
+    text-align: center;
+    color: var(--gl-text);
+  }
+  .popup-first-run-mark { flex: none; margin-bottom: 8px; }
+  .popup-first-run-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--gl-text); }
+  .popup-first-run-sub { margin: 0; font-size: 14px; line-height: 1.45; color: var(--gl-muted); }
+  .popup-first-run-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
 
   .popup-question {
     align-self: flex-end;

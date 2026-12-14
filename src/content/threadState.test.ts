@@ -14,6 +14,7 @@ const press: ThreadEvent = { type: 'press' };
 const ask = (question: string): ThreadEvent => ({ type: 'ask', question });
 const done = (request: number, text = `answer ${request}`): ThreadEvent => ({ type: 'done', request, text });
 const error = (request: number): ThreadEvent => ({ type: 'error', request });
+const retry: ThreadEvent = { type: 'retry' };
 
 function run(events: ThreadEvent[], from: ThreadState = initialThreadState()): { state: ThreadState; sends: ThreadSend[] } {
   let state = from;
@@ -96,7 +97,7 @@ describe('threadReduce — Simpler (ported from v9)', () => {
     }
   });
 
-  it('a failed first explanation hides the button and the text box for good', () => {
+  it('a failed first explanation hides the button and the text box (until Try again)', () => {
     const { state, sends } = run([error(0), press, ask('why?'), done(0)]);
     expect(simplerButtonView(state).visible).toBe(false);
     expect(composerView(state, { boxOpened: false, sentAny: false })).toEqual({ mode: 'hidden', canSend: false });
@@ -225,6 +226,40 @@ describe('threadReduce — follow-ups', () => {
   });
 });
 
+describe('threadReduce — Try again (v12 section 5)', () => {
+  it('retry from unavailable sends level 0 once', () => {
+    const { state, sends } = run([error(0), retry, retry, press, ask('why?')]);
+    expect(sends).toEqual([{ kind: 'explanation', level: 0, request: 1 }]);
+    expect(state.phase).toBe('first');
+    expect(state.request).toBe(1);
+    expect(simplerButtonView(state)).toMatchObject({ visible: true, enabled: false });
+  });
+
+  it('its answer is the explanation; a late answer from the failed request is ignored', () => {
+    const { state } = run([error(0), retry, done(0, 'late'), done(1, 'second try')]);
+    expect(state.phase).toBe('idle');
+    expect(state.level).toBe(0);
+    expect(state.turns).toEqual([{ question: null, answer: 'second try' }]);
+  });
+
+  it('a retry that fails again can be retried again, one call per press', () => {
+    const { sends } = run([error(0), retry, error(1), retry]);
+    expect(sends).toEqual([
+      { kind: 'explanation', level: 0, request: 1 },
+      { kind: 'explanation', level: 0, request: 2 },
+    ]);
+  });
+
+  it('retry does nothing in any other phase', () => {
+    for (const events of [[], [done(0)], [done(0), press], [done(0), ask('q')], [done(0), press, error(1)]]) {
+      const before = run(events).state;
+      const result = threadReduce(before, retry);
+      expect(result.send, JSON.stringify(events)).toBeNull();
+      expect(result.state).toBe(before);
+    }
+  });
+});
+
 describe('describeSend', () => {
   it('labels each kind of call for the debug report', () => {
     expect(describeSend({ kind: 'explanation', level: 0, request: 0 })).toBe('');
@@ -291,10 +326,14 @@ describe('composerView — the follow-up box hidden until asked (v12 section 11)
     expect(composerView(run([done(0), ask('q')]).state, closed).mode).toBe('box');
   });
 
-  it('an error (the failed first explanation; later the banner and the first-run card): no button, no box', () => {
+  it('an error banner (the failed first explanation) and the first-run card: no button, no box', () => {
+    // Both are the `unavailable` phase: the session ends the first request with an error for each.
     for (const ui of [closed, opened, sent]) {
       expect(composerView(run([error(0)]).state, ui)).toEqual({ mode: 'hidden', canSend: false });
     }
+    // Try again: loading again, still nothing; then the button as after any first explanation.
+    expect(composerView(run([error(0), retry]).state, closed)).toEqual({ mode: 'hidden', canSend: false });
+    expect(composerView(run([error(0), retry, done(1)]).state, closed)).toEqual({ mode: 'button', canSend: true });
   });
 
   it('Simplify pressed: unchanged, and Simplify never opens the box', () => {

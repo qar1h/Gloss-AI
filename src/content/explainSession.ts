@@ -11,6 +11,15 @@
 // orderings that matter are tested with fakes (explainSession.test.ts): which failure path a call
 // takes, a begin* before its call is sent, markDone before the thread advances, nothing sent after
 // a close, and (M5) a prompt recorded for __glossLastPrompt() only once its call has connected.
+//
+// v12 Task 7 (plan sections 5 and 8): the API key is checked first, before anything is read or sent;
+// with none (or only spaces) the popup shows the first-run card and nothing else happens. Every
+// failure (a settings read, prepare, connect, or the call) becomes one kind (geminiErrors.ts) and one
+// banner (errorCopy.ts); its detail is logged here with the [gloss-ai] prefix, never shown. A content
+// script that outlived an extension reload says so ("Gloss-AI was updated…") wherever that surfaces,
+// and is never offered Open settings, which needs the background. Try again appears only after the
+// first explanation failed; it reuses this popup (the box and its draft stay, M2) and is one call per
+// press (or, if preparing failed, prepares again and makes that one call).
 
 import type { PreparedExplain } from '@/context/gather';
 import { finalizeFocal } from '@/context/focal';
@@ -20,6 +29,8 @@ import { promptAtLevel } from '@/context/simplicity';
 import { followUpPrompt } from '@/context/thread';
 import type { FocalInput, RawFocal } from '@/context/types';
 import type { Settings } from '@/options/storage';
+import { browserOnline, describeFailure, type ExplainFailure } from '@/llm/geminiErrors';
+import { ACTION_LABELS, errorCopy, FIRST_RUN } from './errorCopy';
 import { startExplainCall, type CallPort, type ExplainCall } from './explainCall';
 import {
   describeSend,
@@ -30,7 +41,7 @@ import {
   type ThreadSend,
 } from './threadState';
 import { footerLine } from './ui/footerLine';
-import type { PopupHandle } from './ui/popup';
+import type { BannerAction, BannerPlace, PopupHandle } from './ui/popup';
 import type { ThemeName } from './ui/theme';
 
 export interface SessionDeps {
@@ -41,6 +52,12 @@ export interface SessionDeps {
   prepare: (conversationId: string | null, focal: FocalInput, settings: Settings) => Promise<PreparedExplain>;
   /** Keeps a sent prompt for __glossLastPrompt(); with a label (the debug toggle on) it also prints it. */
   record: (prepared: PreparedExplain, label: string | null) => void;
+  /** Open settings: asks the background to open the options page. Rejects if the extension is gone. */
+  openSettings: () => Promise<void>;
+  /** The extension's context is still there (false after a reload under this tab). Default: yes. */
+  extensionAlive?: () => boolean;
+  /** The browser says it is online (navigator.onLine). Default: navigator's. */
+  online?: () => boolean;
   now: () => number;
 }
 
@@ -68,32 +85,87 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   // One thread state per popup; startRequest is set once the prompt is prepared.
   let thread = initialThreadState();
   let startRequest: ((send: ThreadSend) => void) | null = null;
+  const extensionAlive = deps.extensionAlive ?? (() => true);
+  const online = deps.online ?? browserOnline;
 
   const finish = (): void => {
     state.closed = true;
     state.call?.cancel();
   };
 
-  // How a failed call shows itself depends on what it was.
-  const showFailure = (send: ThreadSend, message: string): void => {
-    if (send.kind === 'follow-up' && !send.regenerate) popup.failFollowUp(message, send.input.question);
-    else if (send.kind === 'explanation' && send.level === 0) popup.showError(message);
-    else popup.failRegenerate(message);
+  /** Anything thrown here (settings, prepare, connect) as a failure. */
+  const thrownFailure = (error: unknown): ExplainFailure => describeFailure(error, online());
+
+  /** A dropped connection is the extension's reload when its context is gone with it. */
+  const withContext = (failure: ExplainFailure): ExplainFailure =>
+    failure.kind === 'connection-lost' && !extensionAlive() ? { ...failure, kind: 'extension-updated' } : failure;
+
+  /** Open settings goes through the background; if the extension is gone by then, the banner says so. */
+  const openSettings = (where: BannerPlace): void => {
+    deps.openSettings().catch((error: unknown) => {
+      const failure = withContext(thrownFailure(error));
+      console.warn(`[gloss-ai] could not open the settings (${failure.kind}):`, failure.detail);
+      if (state.closed || failure.kind !== 'extension-updated') return;
+      popup.showErrorBanner(errorCopy('extension-updated', null).sentence, null, where);
+    });
+  };
+
+  /** The banner for a failure at `where`: its sentence, and its button where one can work. */
+  const showBanner = (failure: ExplainFailure, where: BannerPlace): void => {
+    const copy = errorCopy(failure.kind, failure.quotaScope);
+    let action: BannerAction | null = null;
+    // Open settings needs the background: never offered once the extension context is gone.
+    if (copy.action === 'open-settings' && extensionAlive()) {
+      action = { label: ACTION_LABELS['open-settings'], run: () => openSettings(where) };
+    } else if (copy.action === 'retry' && where === 'top') {
+      // Try again only after the first explanation failed; a follow-up is re-asked from the box and a
+      // Simplify by pressing it again.
+      action = { label: ACTION_LABELS.retry, run: () => dispatch({ type: 'retry' }) };
+    }
+    popup.showErrorBanner(copy.sentence, action, where);
+  };
+
+  /** The first explanation could not be made (prepare, or its call, failed). */
+  const showFirstFailure = (failure: ExplainFailure): void => {
+    if (failure.kind === 'no-key') popup.showFirstRun(() => openSettings('top'), FIRST_RUN.keyUrl);
+    else showBanner(failure, 'top');
+  };
+
+  // How a failed call shows itself depends on what it was. The detail goes to the tab console.
+  const showFailure = (send: ThreadSend, raw: ExplainFailure): void => {
+    const failure = withContext(raw);
+    console.warn(`[gloss-ai] the explanation failed (${failure.kind}):`, failure.detail);
+    if (send.kind === 'follow-up' && !send.regenerate) {
+      popup.failFollowUp(send.input.question);
+      showBanner(failure, 'thread-end');
+    } else if (send.kind === 'explanation' && send.level === 0) {
+      showFirstFailure(failure);
+    } else {
+      popup.failRegenerate();
+      showBanner(failure, 'above-answer');
+    }
   };
 
   const dispatch = (event: ThreadEvent): void => {
     if (state.closed) return;
     const result = threadReduce(thread, event);
     thread = result.state;
+    // Try again: the banner goes and the loading lines come back before anything is sent or read.
+    if (event.type === 'retry' && result.send) popup.beginRetry();
     popup.setSimplerButton(simplerButtonView(thread));
     popup.setComposer(thread);
     const send = result.send;
-    if (!send || !startRequest) return;
+    if (!send) return;
+    if (!startRequest) {
+      // Preparing failed before: Try again prepares again, then makes its one call.
+      if (event.type === 'retry') runLogged(send.request);
+      return;
+    }
     try {
       startRequest(send);
     } catch (error) {
       // e.g. the extension was reloaded under this tab: connect() throws, and the press must not hang.
-      showFailure(send, error instanceof Error ? error.message : String(error));
+      showFailure(send, thrownFailure(error));
       dispatch({ type: 'error', request: send.request });
     }
   };
@@ -110,9 +182,17 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   popup.setSimplerButton(simplerButtonView(thread));
   popup.setComposer(thread);
 
-  async function run(): Promise<void> {
+  /** Reads the settings, prepares the prompt and sends the first explanation as `request`. */
+  async function run(request: number): Promise<void> {
     try {
       const settings = await deps.getSettings();
+      if (state.closed) return;
+      if (!settings.apiKey.trim()) {
+        // No key (or only spaces): the first-run card. Nothing is read from the index or sent.
+        popup.showFirstRun(() => openSettings('top'), FIRST_RUN.keyUrl);
+        dispatch({ type: 'error', request });
+        return;
+      }
       const focal = finalizeFocal(input.raw, resolveRecentCount(settings.recentMessageCount));
       const prepared = await deps.prepare(input.conversationId, focal, settings);
       if (state.closed) return; // popup was closed while retrieval ran — send nothing
@@ -138,8 +218,8 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
             popup.setFooter(footerLine(clickReport, prepared.coverage, assembled.report.thread));
             dispatch({ type: 'done', request: send.request, text });
           },
-          onError: (message) => {
-            showFailure(send, message);
+          onError: (failure) => {
+            showFailure(send, failure);
             dispatch({ type: 'error', request: send.request });
           },
         });
@@ -156,19 +236,22 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
           console.warn('[gloss-ai] could not record the prompt for __glossLastPrompt():', error);
         }
       };
-      startRequest({ kind: 'explanation', level: 0, request: 0 });
+      startRequest({ kind: 'explanation', level: 0, request });
     } catch (error) {
       if (state.closed) return;
-      const message = error instanceof Error ? error.message : String(error);
-      popup.showError(`Could not prepare the explanation: ${message}`);
-      dispatch({ type: 'error', request: 0 });
+      showFailure({ kind: 'explanation', level: 0, request }, thrownFailure(error));
+      dispatch({ type: 'error', request });
     }
   }
 
-  run().catch((error: unknown) => {
-    // Only reachable if the popup itself throws while showing a failure.
-    console.warn('[gloss-ai] could not start an explanation:', error);
-  });
+  function runLogged(request: number): void {
+    run(request).catch((error: unknown) => {
+      // Only reachable if the popup itself throws while showing a failure.
+      console.warn('[gloss-ai] could not start an explanation:', error);
+    });
+  }
+
+  runLogged(0);
 
   return {
     close() {

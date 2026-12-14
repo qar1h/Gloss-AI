@@ -5,8 +5,12 @@
 // background's end, or a long silence. After that, and after cancel(), everything is ignored,
 // so a late message from this call can never reach a later one. The port is injected, so this
 // is tested without Chrome.
+//
+// v12: a failure arrives as a kind (geminiErrors.ts), from which the popup picks its sentence; the
+// detail is for the console. An answer of nothing but whitespace is no answer (`no-text`, M4).
 
 import type { ExplainToBackground, ExplainToContent } from '@/messaging/types';
+import type { ExplainFailure, GeminiErrorKind } from '@/llm/geminiErrors';
 
 export interface CallPort {
   postMessage(message: ExplainToBackground): void;
@@ -17,9 +21,9 @@ export interface CallPort {
 
 export interface CallHandlers {
   onChunk(text: string): void;
-  /** The whole answer (all chunks joined). Never empty: an empty answer is an error. */
+  /** The whole answer (all chunks joined). Never empty or only whitespace: that is an error. */
   onDone(text: string): void;
-  onError(message: string): void;
+  onError(failure: ExplainFailure): void;
 }
 
 export interface ExplainCall {
@@ -29,10 +33,10 @@ export interface ExplainCall {
 /** Above the worst case of the background's 429 retries (about 20 s of sleeps in total). */
 export const CALL_IDLE_TIMEOUT_MS = 60_000;
 
-export const CONNECTION_LOST_MESSAGE =
-  'Lost the connection to the extension before the answer finished. Try again; if it keeps happening, reload this tab.';
-export const NO_TEXT_MESSAGE = 'No explanation was returned.';
-export const TIMEOUT_MESSAGE = 'No reply from the Gemini API for 60 seconds, so I stopped waiting. Try again.';
+/** The console details of the failures this file detects itself. */
+const CONNECTION_LOST_DETAIL = 'The connection to the background worker closed before the answer finished.';
+const NO_TEXT_DETAIL = 'The answer was empty or only whitespace.';
+const TIMEOUT_DETAIL = `No reply from the Gemini API for ${CALL_IDLE_TIMEOUT_MS / 1000} seconds, so the call was stopped.`;
 
 export function startExplainCall(
   connect: () => CallPort,
@@ -58,8 +62,8 @@ export function startExplainCall(
     return true;
   }
 
-  function fail(message: string): void {
-    if (settle()) handlers.onError(message);
+  function fail(kind: GeminiErrorKind, detail: string, quotaScope: ExplainFailure['quotaScope'] = null): void {
+    if (settle()) handlers.onError({ kind, quotaScope, detail });
   }
 
   function armTimer(): void {
@@ -67,7 +71,7 @@ export function startExplainCall(
     timer = setTimeout(() => {
       if (settled) return;
       port.disconnect(); // aborts the background's fetch
-      fail(TIMEOUT_MESSAGE);
+      fail('timeout', TIMEOUT_DETAIL);
     }, idleTimeoutMs);
   }
 
@@ -80,15 +84,15 @@ export function startExplainCall(
       text += message.text;
       handlers.onChunk(message.text);
     } else if (message.type === 'explain-done') {
-      if (text === '') fail(NO_TEXT_MESSAGE);
+      if (text.trim() === '') fail('no-text', NO_TEXT_DETAIL);
       else if (settle()) handlers.onDone(text);
     } else if (message.type === 'explain-error') {
-      fail(message.message);
+      fail(message.kind, message.detail, message.quotaScope ?? null);
     }
   });
 
   // Chrome fires this only when the OTHER end closes, so our own cancel() can't trigger it.
-  port.onDisconnect.addListener(() => fail(CONNECTION_LOST_MESSAGE));
+  port.onDisconnect.addListener(() => fail('connection-lost', CONNECTION_LOST_DETAIL));
 
   port.postMessage({ type: 'explain-request', requestId, prompt });
   armTimer();
