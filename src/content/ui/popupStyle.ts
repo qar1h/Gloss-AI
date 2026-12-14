@@ -3,8 +3,15 @@
 // folder for colour literals). Sizes: body 15 px at 1.55, inner padding 16 px, buttons 28 px tall.
 // The width and the maximum height come from placement.ts at open.
 //
-// Not here yet, on purpose (later v12 tasks): the open and close motion and the reduce-motion rules,
-// the focus ring, the bottom fade and the "↓ New" pill (Task 5); the grip and dragging (Task 9).
+// Task 5: opening fades and grows (150 ms), closing fades (100 ms; popup.ts keeps `.closing` on for
+// that long); with reduce-motion on nothing moves at all: no open or close motion, the placeholder
+// lines still, the caret steady (spec "Body" and "Motion and accessibility"). A 2 px Strong focus
+// ring on every control (:focus-visible); every button at least 24 × 24. The thread sits in
+// `.popup-body`, which draws a fade at the top edge (under the quote line) and at the bottom edge
+// while there is more that way (`more-above` / `more-below`, set by popup.ts), and holds the "↓ New"
+// pill over the thread's bottom.
+//
+// Not here yet, on purpose (a later v12 task): the grip and dragging (Task 9).
 
 export const POPUP_STYLE = `
   .popup {
@@ -23,12 +30,25 @@ export const POPUP_STYLE = `
     font-size: 15px;
     line-height: 1.55;
   }
-  .popup.visible { display: flex; }
+  .popup.visible { display: flex; animation: gl-open 150ms ease-out; }
+  .popup.closing { display: flex; animation: gl-close 100ms ease-in forwards; pointer-events: none; }
+  @keyframes gl-open {
+    from { opacity: 0; transform: scale(0.97); }
+  }
+  @keyframes gl-close {
+    to { opacity: 0; }
+  }
+  .popup:focus {
+    /* The dialog takes focus from a click inside it (popup.ts), never from Tab: no ring around it all. */
+    outline: none;
+  }
+  .popup :focus-visible { outline: 2px solid var(--gl-strong); outline-offset: 2px; }
   .popup [hidden] { display: none !important; }
 
   .popup-button {
     box-sizing: border-box;
     height: 28px;
+    min-width: 28px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -67,7 +87,14 @@ export const POPUP_STYLE = `
     background: transparent;
     color: var(--gl-text);
   }
-  .popup-simpler:disabled { color: var(--gl-muted); border-color: var(--gl-border); cursor: default; }
+  .popup-simpler:disabled {
+    /* Greyed (while loading, at the simplest level): a dashed, lighter outline and muted words, so it
+       reads as unavailable in both modes and not by colour alone. Its tooltip says why. */
+    color: var(--gl-muted);
+    border-color: var(--gl-border);
+    border-style: dashed;
+    cursor: default;
+  }
   .popup-close, .popup-info {
     flex: none;
     padding: 0;
@@ -75,6 +102,7 @@ export const POPUP_STYLE = `
     border-radius: 999px;
     background: transparent;
     color: var(--gl-muted);
+    font: inherit;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -82,7 +110,11 @@ export const POPUP_STYLE = `
   }
   .popup-close { width: 28px; height: 28px; }
   .popup-info { min-width: 24px; height: 24px; margin-left: -4px; gap: 4px; }
-  .popup-info:has(.popup-context-more:not([hidden])) { padding-right: 6px; }
+  .popup-info:has(.popup-context-more:not([hidden])) {
+    /* With "+N more" the hover pill is even on both sides; the icon stays where it was without it. */
+    padding: 0 6px;
+    margin-left: -6px;
+  }
   .popup-info:disabled { cursor: default; }
   .popup-simpler:hover:not(:disabled), .popup-close:hover, .popup-info:hover:not(:disabled) {
     background: var(--gl-surface-2);
@@ -105,6 +137,51 @@ export const POPUP_STYLE = `
   .popup-quote::before { content: '\\201C'; }
   .popup-quote::after { content: '\\201D'; }
 
+  .popup-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .popup-body::before, .popup-body::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0;
+  }
+  .popup-body::before {
+    /* Under the quote line: a line cut by the thread's top edge fades out instead of showing half. */
+    top: 0;
+    height: 24px;
+    background: linear-gradient(180deg, var(--gl-surface) 45%, transparent);
+  }
+  .popup-body::after { bottom: 0; height: 28px; background: linear-gradient(180deg, transparent, var(--gl-surface)); }
+  .popup-body.more-above::before, .popup-body.more-below::after { opacity: 1; }
+  .popup-body:has(> .popup-thread:focus-visible)::before, .popup-body:has(> .popup-thread:focus-visible)::after {
+    /* The thread has the keyboard: its whole ring shows, uncovered by the fades. */
+    opacity: 0;
+  }
+  .popup-new {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    z-index: 2;
+    transform: translateX(-50%);
+    gap: 4px;
+    padding: 0 12px;
+    border: 1px solid var(--gl-strong);
+    border-radius: 999px;
+    background: var(--gl-strong);
+    color: var(--gl-strong-text);
+    font-size: 13px;
+    box-shadow: 0 2px 8px var(--gl-shadow);
+  }
+  .popup-new:hover { background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface)); }
+
   .popup-thread {
     flex: 1 1 auto;
     min-height: 0;
@@ -119,6 +196,11 @@ export const POPUP_STYLE = `
     scrollbar-color: transparent transparent;
   }
   .popup-thread:hover { scrollbar-color: var(--gl-border) transparent; }
+  .popup-thread:focus-visible {
+    /* Chrome lets Tab reach a scrolling box (to scroll it by keys): its ring goes inside, as the
+       popup's edge would cut an outer one. */
+    outline-offset: -2px;
+  }
   .popup-thread > * { flex: none; }
   .popup-answer { overflow-wrap: anywhere; }
   .popup-answer.stale { opacity: 0.45; }
@@ -252,4 +334,11 @@ export const POPUP_STYLE = `
   .popup-send:hover:not(:disabled) { background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface)); }
   .popup-send:disabled { opacity: 0.4; cursor: default; }
   .popup-input:placeholder-shown + .popup-send { opacity: 0.4; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .popup.visible, .popup.closing { animation: none; }
+    .popup.closing { display: none; }
+    .popup-skeleton-line { animation: none; }
+    .popup-caret { animation: none; }
+  }
 `;

@@ -10,7 +10,7 @@
 // page applies to the next button and popup without a reload.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
-import { isInsideHosts, onSelectionChange, type SelectionInfo } from './ui/selection';
+import { isInsideHosts, onSelectionChange, onSelectionReshow, type SelectionInfo } from './ui/selection';
 import { createExplainButton } from './ui/explainButton';
 import { createPopup } from './ui/popup';
 import { readRawFocal, whyNotExplainable } from './readFocal';
@@ -70,11 +70,21 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   const ownHosts = (): HTMLElement[] =>
     [popup.hostElement(), button.hostElement()].filter((host): host is HTMLElement => host !== null);
 
-  onSelectionChange((info) => {
+  const showButton = (info: SelectionInfo): void => {
     lastSelection = info;
-    if (info) button.show(info.rect, themeAt(info.range.startContainer));
-    else button.hide();
+    button.show(info.rect, themeAt(info.range.startContainer));
+  };
+  onSelectionChange((info) => {
+    if (info) showButton(info);
+    else {
+      lastSelection = null;
+      button.hide();
+    }
   }, ownHosts);
+  // v12 Task 5: after Escape hid the button over a selection that is still there, the next mouse-up,
+  // key-up or drag end brings it back (a press-drag inside a selection never changes it). Never while
+  // a popup is open.
+  ctx.onInvalidated(onSelectionReshow(showButton, () => !popup.isOpen(), ownHosts));
 
   async function handleExplainClick(): Promise<void> {
     const selection = lastSelection;

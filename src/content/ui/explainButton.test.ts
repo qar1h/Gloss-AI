@@ -144,6 +144,13 @@ describe('the button look (v12, plan section 13, spec item 2)', () => {
     expect(rule('.explain-button:hover')).toContain('color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface))');
   });
 
+  it('the Explain button is at least 24 × 24 and has the 2 px Strong focus ring (v12 Task 5)', () => {
+    expect(rule('.explain-button')).toMatch(/\bheight:\s*28px;/);
+    expect(rule('.explain-button')).toMatch(/min-width:\s*(2[4-9]|[3-9]\d)px;/);
+    expect(rule('.explain-button:focus-visible')).toMatch(/outline:\s*2px solid var\(--gl-strong\);/);
+    expect(rule('.explain-button:focus-visible')).toMatch(/outline-offset:\s*\d+px;/);
+  });
+
   it('shows as a flex row so the mark sits before the word, and stays hidden until shown', () => {
     expect(rule('.explain-button')).toMatch(/display:\s*none;/);
     expect(rule('.explain-button.visible')).toMatch(/display:\s*inline-flex;/);

@@ -2,7 +2,7 @@
 // Lives in a Shadow DOM (via WXT's createShadowRootUi) so the host page's CSS can't
 // distort it and it can never leak styles onto the host page either.
 // v12: its colours are `var(--gl-*)` from theme.ts; `show` sets its `data-theme`, read at every
-// show, so it follows the site's theme like the popup.
+// show, so it follows the site's theme like the popup. Task 5: a 2 px Strong focus ring, at least 24 × 24.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { glossMark } from './mark';
@@ -15,6 +15,7 @@ const STYLE = `
     z-index: 2147483647;
     box-sizing: border-box;
     height: 28px;
+    min-width: 28px;
     gap: 6px;
     padding: 0 12px;
     font-family: system-ui, sans-serif;
@@ -30,6 +31,10 @@ const STYLE = `
   }
   .explain-button:hover {
     background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface));
+  }
+  .explain-button:focus-visible {
+    outline: 2px solid var(--gl-strong);
+    outline-offset: 2px;
   }
   .explain-button.visible {
     display: inline-flex;

@@ -53,3 +53,44 @@ export function onSelectionChange(
   document.addEventListener('selectionchange', handler);
   return () => document.removeEventListener('selectionchange', handler);
 }
+
+/** Events after which a selection that did not change may need the Explain button again. */
+const RESHOW_EVENTS = ['mouseup', 'keyup', 'dragend'] as const;
+
+/**
+ * v12 Task 5 (decided 2026-12-14): Escape hides the Explain button but leaves the text selected, and
+ * the button only comes back on a selectionchange. A press-drag inside an existing selection starts
+ * the browser's drag of that text, so the selection never changes (inferred from the code, not
+ * reproduced). So after every mouse-up, key-up (not Escape's own) and drag end, with no popup open
+ * (`canShow`), a selection that is still there is reported to `show` again; Escape keeps it hidden
+ * until that next click or key. The check waits one task, so a click that collapses the selection
+ * (the browser does that after mouseup) shows nothing. Selections touching `ignoreHosts()` never
+ * count. Listened for on `target` (window) in the capture phase, so a page that stops these events
+ * on their way down can't hide them from us. Returns an unsubscribe function.
+ */
+export function onSelectionReshow(
+  show: (info: SelectionInfo) => void,
+  canShow: () => boolean,
+  ignoreHosts: () => readonly Node[] = () => [],
+  target: EventTarget = window,
+): () => void {
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const handler = (event: Event): void => {
+    if (event.type === 'keyup' && (event as KeyboardEvent).key === 'Escape') return;
+    if (!canShow()) return; // e.g. the mouse-up of a click on the popup's ×
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (!canShow()) return;
+      const info = getCurrentSelectionInfo(ignoreHosts());
+      if (info) show(info);
+    }, 0);
+    timers.add(timer);
+  };
+  const options = { capture: true };
+  for (const type of RESHOW_EVENTS) target.addEventListener(type, handler, options);
+  return () => {
+    for (const type of RESHOW_EVENTS) target.removeEventListener(type, handler, options);
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  };
+}

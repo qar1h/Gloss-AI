@@ -71,6 +71,7 @@ function fakePopup() {
     },
     setLevelBadge: (text) => void log.push(`badge:${text}`),
     hostElement: () => null,
+    isOpen: () => handlers !== null,
     // Like the real popup: closing runs the open session's onClose once.
     close: () => {
       log.push('close');

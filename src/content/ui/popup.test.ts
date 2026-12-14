@@ -2,7 +2,7 @@
 // is stubbed with a plain container; everything else is the real popup. linkedom has no layout and
 // no KeyboardEvent: events are plain Events with `key` set, and the window size is set by hand.
 
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseHTML } from 'linkedom';
 import type { PopupHandle, PopupHandlers } from './popup';
 
@@ -391,7 +391,7 @@ describe('popup — each state (v12)', () => {
     expect(rule('.popup-quote')).toMatch(/text-overflow:\s*ellipsis/);
     expect(rule('.popup-quote')).toMatch(/background:\s*var\(--gl-surface-2\)/);
     expect(quoteEl().previousElementSibling?.className).toBe('popup-header');
-    expect(quoteEl().nextElementSibling).toBe(thread());
+    expect(quoteEl().nextElementSibling).toBe(thread().parentElement); // the thread's box (Task 5: it draws the fades)
     // Still there once finished, and through a thread.
     popup.markDone();
     popup.beginFollowUp('why?');
@@ -623,5 +623,440 @@ describe('popup — each state (v12)', () => {
     }
     expect(checked).toBeGreaterThan(10);
     expect(popupCss).toContain(POPUP_STYLE);
+  });
+});
+
+// ---- v12 Task 5: motion, scrolling details and accessibility (plan section 12) -------------------
+
+const bodyEl = () => container.querySelector('.popup-body') as HTMLElement;
+const newPill = () => container.querySelector('.popup-new') as HTMLButtonElement;
+const closing = () => popupEl().classList.contains('closing');
+
+/** linkedom has no layout: give the thread a view height and a content height (changeable). */
+function sized(content: number, view = 300): { content: number; view: number } {
+  const size = { content, view };
+  Object.defineProperty(thread(), 'scrollHeight', { configurable: true, get: () => size.content });
+  Object.defineProperty(thread(), 'clientHeight', { configurable: true, get: () => size.view });
+  return size;
+}
+
+/** The user scrolls the thread (a scroll the popup did not make). */
+function userScroll(top: number): void {
+  thread().scrollTop = top;
+  fire(thread(), 'scroll');
+}
+
+afterEach(() => {
+  const t = thread() as unknown as Record<string, unknown>;
+  delete t.scrollHeight;
+  delete t.clientHeight;
+});
+
+/** The body of the first `@media (<query>) { … }` block, braces balanced. */
+function mediaBlock(css: string, query: string): string {
+  const start = css.indexOf(`@media (${query})`);
+  expect(start, query).toBeGreaterThanOrEqual(0);
+  const open = css.indexOf('{', start);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}' && --depth === 0) return css.slice(open + 1, i);
+  }
+  throw new Error(`unbalanced @media (${query})`);
+}
+
+/** The CSS without its @media and @keyframes blocks: the rules that always apply. */
+function plainRules(css: string): string {
+  let out = '';
+  let i = 0;
+  while (i < css.length) {
+    const at = css.indexOf('@', i);
+    if (at < 0) return out + css.slice(i);
+    out += css.slice(i, at);
+    let depth = 0;
+    let j = css.indexOf('{', at);
+    for (; j < css.length; j++) {
+      if (css[j] === '{') depth++;
+      else if (css[j] === '}' && --depth === 0) break;
+    }
+    i = j + 1;
+  }
+  return out;
+}
+
+/** Declarations of every rule in `css` whose selector list names `selector` exactly. */
+function ruleIn(css: string, selector: string): string {
+  return [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter((m) => m[1]!.split(',').map((part) => part.trim()).includes(selector))
+    .map((m) => m[2]!)
+    .join(';');
+}
+
+describe('popup — motion (v12 Task 5)', () => {
+  it('open fades and grows 150 ms; close fades 100 ms', () => {
+    const always = plainRules(popupCss);
+    expect(ruleIn(always, '.popup.visible')).toMatch(/animation:\s*gl-open 150ms/);
+    expect(popupCss).toMatch(/@keyframes gl-open\s*\{\s*from\s*\{[^}]*opacity:\s*0;[^}]*transform:\s*scale\(0\.9\d\)/);
+    expect(ruleIn(always, '.popup.closing')).toMatch(/animation:\s*gl-close 100ms/);
+    // Still drawn while it fades, but it takes no clicks.
+    expect(ruleIn(always, '.popup.closing')).toMatch(/display:\s*flex/);
+    expect(ruleIn(always, '.popup.closing')).toMatch(/pointer-events:\s*none/);
+    // Closing only fades: no movement.
+    const close = /@keyframes gl-close\s*\{([^}]*\{[^}]*\})*\s*\}/.exec(popupCss)?.[0] ?? '';
+    expect(close).toMatch(/opacity:\s*0/);
+    expect(close).not.toMatch(/transform/);
+
+    vi.useFakeTimers();
+    try {
+      explained();
+      popup.close();
+      // At once: the session is told (its call cancelled) without waiting for the fade.
+      expect(closed).toBe(1);
+      expect(popupEl().classList.contains('visible')).toBe(false);
+      expect(closing()).toBe(true);
+      vi.advanceTimersByTime(99);
+      expect(closing()).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(closing()).toBe(false);
+
+      // A new open during the fade shows at once, and the old fade's end does not hide it.
+      explained();
+      popup.close();
+      explained();
+      expect(closing()).toBe(false);
+      vi.advanceTimersByTime(500);
+      expect(popupEl().classList.contains('visible')).toBe(true);
+      expect(closing()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reduce-motion: no animation, still shimmer, steady caret', () => {
+    // Spec "Motion and accessibility": all motion off. Spec "Body": the placeholder lines are still
+    // (no shimmer) and the caret steady: both stay drawn, neither moves.
+    const reduced = mediaBlock(popupCss, 'prefers-reduced-motion: reduce');
+    const always = plainRules(popupCss);
+    // Every rule that animates or transitions outside is stopped inside.
+    const moving = [...always.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => /(?:^|[;\s])(animation|transition):\s*(?!none)/.test(m[2]!))
+      .flatMap((m) => m[1]!.split(',').map((s) => s.trim()));
+    expect(moving).toEqual(expect.arrayContaining(['.popup.visible', '.popup.closing', '.popup-skeleton-line', '.popup-caret']));
+    for (const selector of moving) expect(ruleIn(reduced, selector), selector).toMatch(/animation:\s*none/);
+    // Closing is instant: nothing left on screen to fade.
+    expect(ruleIn(reduced, '.popup.closing')).toMatch(/display:\s*none/);
+    // The placeholder lines and the caret are still there, only still.
+    for (const selector of ['.popup-skeleton-line', '.popup-caret']) {
+      expect(ruleIn(reduced, selector), selector).not.toMatch(/display|opacity|visibility|background|height/);
+    }
+  });
+});
+
+describe('popup — scrolling (v12 Task 5)', () => {
+  it('the ↓ New pill appears only when scrolled up during streaming, and scrolls down on click', () => {
+    popup.open(rect, handlers(), view());
+    const size = sized(300);
+    expect(newPill().hidden).toBe(true);
+    popup.appendChunk('Refraction');
+    size.content = 1000;
+    popup.appendChunk(' is the bending of light.');
+    // At the bottom: the view follows the new text.
+    expect(thread().scrollTop).toBe(700);
+    expect(newPill().hidden).toBe(true);
+
+    userScroll(200); // the reader scrolls up
+    expect(newPill().hidden).toBe(true); // scrolling alone brings no pill
+    size.content = 1200;
+    popup.appendChunk(' It slows down in water.');
+    expect(thread().scrollTop).toBe(200); // the view stays put
+    expect(newPill().hidden).toBe(false);
+    expect(newPill().textContent).toBe('↓ New');
+
+    newPill().click();
+    expect(thread().scrollTop).toBe(900);
+    expect(newPill().hidden).toBe(true);
+    size.content = 1300;
+    popup.appendChunk(' More.');
+    expect(thread().scrollTop).toBe(1000); // following again
+
+    // Scrolling back to the bottom by hand hides it too.
+    userScroll(100);
+    size.content = 1400;
+    popup.appendChunk(' And more.');
+    expect(newPill().hidden).toBe(false);
+    userScroll(1100);
+    expect(newPill().hidden).toBe(true);
+
+    // Once the answer is done, scrolling up brings no pill.
+    popup.markDone();
+    userScroll(0);
+    expect(newPill().hidden).toBe(true);
+
+    // It floats over the bottom of the thread (it never scrolls away) and is not part of the answer.
+    expect(newPill().tagName.toLowerCase()).toBe('button');
+    expect(newPill().parentElement).toBe(bodyEl());
+    expect(thread().contains(newPill())).toBe(false);
+    expect(ruleIn(plainRules(popupCss), '.popup-new')).toMatch(/position:\s*absolute/);
+
+    // A new popup starts without it.
+    userScroll(0);
+    popup.appendChunk('x');
+    expect(newPill().hidden).toBe(false);
+    size.content = 300; // the new popup's thread holds only its placeholder lines
+    popup.open(rect, handlers(), view());
+    expect(newPill().hidden).toBe(true);
+    expect(thread().scrollTop).toBe(0);
+  });
+
+  it('a follow-up answer that arrives below the visible area brings up "↓ New" (or scrolls to it when the view was already at the bottom)', () => {
+    // At the bottom when Send is pressed: the question and its answer are followed, even though the
+    // text box appearing under the finished explanation moved the bottom out of view (no scroll event).
+    explained('EXPL');
+    const size = sized(1000, 250);
+    popup.beginFollowUp('why?');
+    expect(thread().scrollTop).toBe(750);
+    expect(newPill().hidden).toBe(true);
+    size.content = 1400;
+    popup.appendChunk('Because');
+    expect(thread().scrollTop).toBe(1150);
+    popup.markDone();
+
+    // Scrolled up when Send is pressed: the view stays, and "↓ New" says there is more below.
+    userScroll(300);
+    size.content = 1500;
+    popup.beginFollowUp('and then?');
+    expect(thread().scrollTop).toBe(300);
+    expect(newPill().hidden).toBe(false);
+    size.content = 1900;
+    popup.appendChunk('Then');
+    expect(thread().scrollTop).toBe(300);
+    expect(newPill().hidden).toBe(false);
+    newPill().click();
+    expect(thread().scrollTop).toBe(1650);
+    expect(newPill().hidden).toBe(true);
+    size.content = 2000;
+    popup.appendChunk(' it bends.');
+    expect(thread().scrollTop).toBe(1750);
+  });
+
+  it('bottom fade only when there is more', () => {
+    popup.open(rect, handlers(), view());
+    const size = sized(300);
+    popup.appendChunk('short');
+    expect(bodyEl().classList.contains('more-below')).toBe(false);
+    size.content = 1000;
+    popup.appendChunk(' and long');
+    expect(bodyEl().classList.contains('more-below')).toBe(false); // followed to the bottom
+    userScroll(200);
+    expect(bodyEl().classList.contains('more-below')).toBe(true);
+    userScroll(700);
+    expect(bodyEl().classList.contains('more-below')).toBe(false);
+    // The text box appearing under a finished answer can push text below the view.
+    userScroll(600);
+    popup.markDone();
+    expect(bodyEl().classList.contains('more-below')).toBe(true);
+
+    // Drawn only with the class, in the surface colour, over the thread, never taking a click.
+    const always = plainRules(popupCss);
+    expect(ruleIn(always, '.popup-body::after')).toMatch(/bottom:\s*0/);
+    expect(ruleIn(always, '.popup-body::after')).toMatch(/linear-gradient\([^;]*var\(--gl-surface\)\)/);
+    expect(ruleIn(always, '.popup-body::after')).toMatch(/pointer-events:\s*none/);
+    expect(ruleIn(always, '.popup-body::after')).toMatch(/opacity:\s*0/);
+    expect(ruleIn(always, '.popup-body.more-below::after')).toMatch(/opacity:\s*1/);
+    // The hover-only thin scrollbar from Task 4 stays.
+    expect(ruleIn(always, '.popup-thread')).toMatch(/scrollbar-width:\s*thin/);
+  });
+
+  it('a gap or fade under the quote line, so thread text never shows half a line under it', () => {
+    popup.open(rect, handlers(), view());
+    sized(1000);
+    popup.appendChunk('Refraction');
+    expect(quoteEl().hidden).toBe(false);
+    // quote line, then the thread's box (which holds the thread and draws the fades)
+    expect(quoteEl().nextElementSibling).toBe(bodyEl());
+    expect(thread().parentElement).toBe(bodyEl());
+    expect(bodyEl().classList.contains('more-above')).toBe(true); // followed down: text above
+    userScroll(0);
+    expect(bodyEl().classList.contains('more-above')).toBe(false);
+    userScroll(40);
+    expect(bodyEl().classList.contains('more-above')).toBe(true);
+
+    // A fade from the surface colour at the thread's top edge, at least its 16 px top padding tall,
+    // so a line cut by the edge fades out instead of showing half under the quote.
+    const always = plainRules(popupCss);
+    const top = ruleIn(always, '.popup-body::before');
+    expect(top).toMatch(/top:\s*0/);
+    expect(Number(/(?:^|[;\s])height:\s*(\d+)px/.exec(top)?.[1])).toBeGreaterThanOrEqual(16);
+    expect(top).toMatch(/linear-gradient\(\s*(180deg,\s*)?var\(--gl-surface\)/);
+    expect(top).toMatch(/pointer-events:\s*none/);
+    expect(top).toMatch(/opacity:\s*0/);
+    expect(ruleIn(always, '.popup-body.more-above::before')).toMatch(/opacity:\s*1/);
+  });
+});
+
+describe('popup — accessibility (v12 Task 5)', () => {
+  it('role=dialog named Explanation; answer in a polite live region', () => {
+    popup.open(rect, handlers(), view());
+    expect(popupEl().getAttribute('role')).toBe('dialog');
+    expect(popupEl().getAttribute('aria-label')).toBe('Explanation');
+    expect(popupEl().getAttribute('aria-modal')).toBeNull(); // the page stays usable
+    expect(answers()[0]!.closest('[aria-live]')).toBe(thread());
+    expect(thread().getAttribute('aria-live')).toBe('polite');
+    // Busy while waiting and streaming, so a screen reader reads the answer once it is whole,
+    // instead of re-reading it for every chunk (each chunk re-renders the answer).
+    expect(thread().getAttribute('aria-busy')).toBe('true');
+    popup.appendChunk('Refraction');
+    expect(thread().getAttribute('aria-busy')).toBe('true');
+    popup.markDone();
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+
+    popup.setComposer({ visible: true, canSend: true });
+    popup.beginFollowUp('why?');
+    expect(thread().getAttribute('aria-busy')).toBe('true');
+    popup.appendChunk('Because');
+    expect(answers()[1]!.closest('[aria-live]')).toBe(thread());
+    popup.markDone();
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+
+    popup.beginRegenerate('simpler');
+    expect(thread().getAttribute('aria-busy')).toBe('true');
+    popup.failRegenerate('quota exceeded');
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+    popup.beginFollowUp('again?');
+    popup.failFollowUp('quota exceeded', 'again?');
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+    popup.open(rect, handlers(), view());
+    popup.showError('the connection closed');
+    expect(thread().getAttribute('aria-busy')).toBe('false');
+    // The pill is not read out as part of the answer.
+    expect(newPill().closest('[aria-live]')).toBeNull();
+  });
+
+  it('focus stays on the page for a fresh popup; returns to the page on close after clicking in', () => {
+    const pageBox = doc.createElement('textarea'); // the chat's own box, with the caret in it
+    doc.body.append(pageBox);
+    const calls: string[] = [];
+    (pageBox as unknown as { focus: () => void }).focus = () => void calls.push('page box focused');
+    const proto = (win.HTMLElement as { prototype: Record<string, unknown> }).prototype;
+    const hadFocus = proto.focus;
+    proto.focus = function (this: Element) {
+      calls.push(`focused ${this.className}`);
+    };
+    let active: Element | null = pageBox;
+    Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => active });
+    const blurred: string[] = [];
+    const onBlur = (event: Event) => void blurred.push((event.target as Element).className || 'host');
+    container.addEventListener('blur', onBlur, true);
+    try {
+      // A fresh popup takes no focus, and closing it leaves focus alone.
+      explained();
+      expect(calls).toEqual([]);
+      fire(pageBox, 'keydown', { key: 'Escape' });
+      expect(closed).toBe(1);
+      expect(calls).toEqual([]);
+      expect(blurred).toEqual([]);
+
+      // A click anywhere in it moves focus in (the dialog itself is focusable by click, not by Tab).
+      expect(popupEl().getAttribute('tabindex')).toBe('-1');
+
+      // After clicking in, closing gives focus back to the element that had it.
+      explained();
+      const closeButton = container.querySelector('.popup-close') as HTMLButtonElement;
+      active = container; // focus inside the popup: the document reports its host
+      fire(closeButton, 'focusin', { relatedTarget: pageBox });
+      fire(popupEl().querySelector('.popup-simpler')!, 'focusin', { relatedTarget: closeButton }); // moving inside
+      closeButton.click();
+      expect(calls).toEqual(['page box focused']);
+
+      // That element is gone: focus is let go, and nothing else on the page is focused.
+      calls.length = 0;
+      active = pageBox;
+      explained();
+      const gone = doc.createElement('input');
+      active = container;
+      fire(closeButton, 'focusin', { relatedTarget: gone });
+      fire(closeButton, 'keydown', { key: 'Escape' });
+      expect(closed).toBe(1 + 1 + 1);
+      expect(calls).toEqual([]);
+      expect(blurred.length).toBe(1);
+
+      // Clicked in, then back on the page before an outside close: focus is where the user put it.
+      blurred.length = 0;
+      active = pageBox;
+      explained();
+      active = container;
+      fire(closeButton, 'focusin', { relatedTarget: pageBox });
+      active = pageBox;
+      fire(doc.body, 'pointerdown');
+      expect(calls).toEqual([]);
+      expect(blurred).toEqual([]);
+    } finally {
+      proto.focus = hadFocus;
+      delete (doc as unknown as Record<string, unknown>).activeElement;
+      container.removeEventListener('blur', onBlur, true);
+      pageBox.remove();
+    }
+  });
+
+  it('every button ≥ 24 × 24', () => {
+    explained();
+    popup.setFooter({ short: 'a', full: 'a · b', more: 1 });
+    const buttons = [...container.querySelectorAll('button')] as HTMLElement[];
+    // Simplify, ×, ⓘ, Send, ↓ New
+    expect(buttons.length).toBeGreaterThanOrEqual(5);
+    const always = plainRules(popupCss);
+    for (const b of buttons) {
+      const decls = [...b.classList].map((c) => ruleIn(always, `.${c}`)).join(';');
+      const px = (prop: string): number =>
+        Math.max(0, ...[...decls.matchAll(new RegExp(`(?:^|[;\\s])${prop}:\\s*(\\d+)px`, 'g'))].map((m) => Number(m[1])));
+      expect(Math.max(px('height'), px('min-height')), `${b.className} height`).toBeGreaterThanOrEqual(24);
+      expect(Math.max(px('width'), px('min-width')), `${b.className} width`).toBeGreaterThanOrEqual(24);
+    }
+  });
+
+  it('a 2 px Strong focus ring on every control, on :focus-visible', () => {
+    const always = plainRules(popupCss);
+    expect(ruleIn(always, '.popup :focus-visible')).toMatch(/outline:\s*2px solid var\(--gl-strong\)/);
+    expect(ruleIn(always, '.popup :focus-visible')).toMatch(/outline-offset:\s*\d+px/);
+    // The dialog itself takes focus from a click only: no ring around the whole popup.
+    expect(ruleIn(always, '.popup:focus')).toMatch(/outline:\s*none/);
+    // Nothing else takes the ring away.
+    const removers = [...always.matchAll(/([^{}]+)\{([^}]*outline:\s*(none|0)[^}]*)\}/g)].map((m) => m[1]!.trim());
+    expect(removers).toEqual(['.popup:focus']);
+    // Chrome lets Tab reach the scrolling thread: its ring is drawn inside (the popup's edge would cut
+    // an outer one), and the fades do not cover it (visual check).
+    expect(ruleIn(always, '.popup-thread:focus-visible')).toMatch(/outline-offset:\s*-2px/);
+    expect(ruleIn(always, '.popup-body:has(> .popup-thread:focus-visible)::before')).toMatch(/opacity:\s*0/);
+  });
+
+  it('the disabled Simplify is visibly different from the enabled one in light mode', async () => {
+    const { TOKENS, contrastRatio } = await import('./theme');
+    const always = plainRules(popupCss);
+    expect(ruleIn(always, '.popup-simpler')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
+    expect(ruleIn(always, '.popup-simpler')).toMatch(/\bcolor:\s*var\(--gl-text\)/);
+    // Not by colour alone: a dashed, lighter outline and muted words.
+    const disabled = ruleIn(always, '.popup-simpler:disabled');
+    expect(disabled).toMatch(/border-style:\s*dashed/);
+    expect(disabled).toMatch(/border-color:\s*var\(--gl-border\)/);
+    expect(disabled).toMatch(/\bcolor:\s*var\(--gl-muted\)/);
+    for (const mode of ['light', 'dark'] as const) {
+      expect(contrastRatio(TOKENS[mode].controlBorder, TOKENS[mode].border), mode).toBeGreaterThan(1.5);
+      expect(TOKENS[mode].muted).not.toBe(TOKENS[mode].text);
+    }
+    // Its tooltip still says when it will be available.
+    popup.open(rect, handlers(), view());
+    popup.setSimplerButton({ visible: true, enabled: false, label: 'Simplify', title: 'Available when this explanation finishes' });
+    const simpler = container.querySelector('.popup-simpler') as HTMLButtonElement;
+    expect(simpler.disabled).toBe(true);
+    expect(simpler.title).toBe('Available when this explanation finishes');
+  });
+
+  it('the ⓘ button keeps the popup font, and its hover pill is even on both sides with "+N more" (Task 4 review)', () => {
+    const always = plainRules(popupCss);
+    expect(ruleIn(always, '.popup-info')).toMatch(/font:\s*inherit/);
+    const withMore = ruleIn(always, '.popup-info:has(.popup-context-more:not([hidden]))');
+    expect(withMore).toMatch(/padding:\s*0 6px;/);
+    // The icon stays where it was without "+N more" (it moved right by the added left padding).
+    expect(withMore).toMatch(/margin-left:\s*-6px/);
   });
 });

@@ -17,6 +17,15 @@
 // footer (a short context line whose ⓘ shows the full v5/v10 note, footerLine.ts; the text box).
 // Every colour is a `var(--gl-*)` from theme.ts (CSS in popupStyle.ts); `open` sets `data-theme`.
 // Model output goes through marked + DOMPurify; every other string goes in with textContent.
+//
+// v12 Task 5: the popup fades in and out (`.closing` stays on for the 100 ms fade; the session is told
+// at once). It is a dialog named "Explanation"; the thread is a polite live region, busy while an
+// answer is on its way, so a screen reader reads each answer once it is whole. Opening takes no focus
+// (the reader stays in the chat); a click inside moves focus in, and closing then gives it back to the
+// page element that had it. Scrolling: while the view is at the bottom ("pinned"), new text is
+// followed; once the user has scrolled up it stays put, and new text below brings up "↓ New". Pinned
+// changes only by the user's own scrolling, so a size change (the text box appearing under a finished
+// answer) does not unpin it. The thread's box shows a fade at an edge with more beyond it.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
@@ -35,6 +44,10 @@ const READING_THE_CHAT = 'Reading the chat…';
 const INFO_NAME = 'Show full context';
 const SKELETON_LINES = 3;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+/** How long `.closing` stays on: the close fade (popupStyle.ts). */
+const CLOSE_MS = 100;
+/** "At the bottom" allows this much, for fractional scroll positions at browser zoom. */
+const AT_BOTTOM_SLACK = 8;
 /** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
 const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT', 'SVG', 'MATH']);
 /** Formula containers by class (KaTeX, MathJax), should the sanitised output hold one. */
@@ -73,6 +86,8 @@ export interface PopupView {
 
 export interface PopupHandle {
   open(anchorRect: DOMRect, handlers: PopupHandlers, view: PopupView): void;
+  /** Open now (not closed, nor fading out). */
+  isOpen(): boolean;
   /** Into the latest answer. */
   appendChunk(text: string): void;
   markDone(): void;
@@ -145,9 +160,14 @@ function appendCaret(root: HTMLElement): void {
   target.append(caret);
 }
 
+/** A layout number, or 0 where there is none (linkedom in tests). */
+const num = (n: number | undefined): number => (typeof n === 'number' && Number.isFinite(n) ? n : 0);
+
 export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandle> {
   let popupEl: HTMLDivElement | null = null;
+  let bodyEl: HTMLDivElement | null = null;
   let threadEl: HTMLDivElement | null = null;
+  let newEl: HTMLButtonElement | null = null;
   let quoteEl: HTMLDivElement | null = null;
   let badgeEl: HTMLSpanElement | null = null;
   let contextEl: HTMLDivElement | null = null;
@@ -177,6 +197,14 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   // While a follow-up is in flight: its elements, and the latest answer to go back to if it fails.
   let pendingTurn: { questionEl: HTMLElement; answerEl: HTMLDivElement; prevAnswerEl: HTMLDivElement | null; prevBuffer: string } | null =
     null;
+  /** The view is at the bottom, as the user last left it: new text is followed. */
+  let pinned = true;
+  /** Where our own last scroll put the thread, so its scroll event is not taken for the user's. */
+  let ownScrollTop: number | null = null;
+  /** Bumped by every close and open, so an old fade's end never hides a newer popup. */
+  let closeToken = 0;
+  /** The page element that had focus before a click moved it into the popup. */
+  let returnFocus: HTMLElement | null = null;
 
   function setBadge(text: string): void {
     if (!badgeEl) return;
@@ -204,9 +232,92 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     return line;
   }
 
+  function setScrollTop(top: number): void {
+    if (!threadEl) return;
+    threadEl.scrollTop = top;
+    ownScrollTop = num(threadEl.scrollTop);
+  }
+
+  function distanceToBottom(): number {
+    if (!threadEl) return 0;
+    return num(threadEl.scrollHeight) - num(threadEl.clientHeight) - num(threadEl.scrollTop);
+  }
+
+  /** The fades: at an edge with more of the thread beyond it. */
+  function updateEdges(): void {
+    if (!bodyEl || !threadEl) return;
+    bodyEl.classList.toggle('more-above', num(threadEl.scrollTop) > 1);
+    bodyEl.classList.toggle('more-below', distanceToBottom() > AT_BOTTOM_SLACK);
+  }
+
+  function scrollToBottom(): void {
+    if (!threadEl) return;
+    setScrollTop(Math.max(0, num(threadEl.scrollHeight) - num(threadEl.clientHeight)));
+    pinned = true;
+    if (newEl) newEl.hidden = true;
+    updateEdges();
+  }
+
+  /** New text went into the thread: followed when pinned, else "↓ New" if it is below the view. */
+  function afterNewText(): void {
+    if (pinned) return scrollToBottom();
+    if (newEl && distanceToBottom() > AT_BOTTOM_SLACK) newEl.hidden = false;
+    updateEdges();
+  }
+
+  /** The thread changed size or shape, with nothing new to read: a pinned view stays at the bottom. */
+  function keepPlace(): void {
+    if (pinned) scrollToBottom();
+    else updateEdges();
+  }
+
   /** Scroll the thread itself, never the page (scrollIntoView could scroll the chat). */
   function scrollThreadTo(el: HTMLElement): void {
-    if (threadEl) threadEl.scrollTop = Number.isFinite(el.offsetTop) ? el.offsetTop : 0;
+    setScrollTop(Number.isFinite(el.offsetTop) ? el.offsetTop : 0);
+    pinned = distanceToBottom() <= AT_BOTTOM_SLACK;
+    if (pinned && newEl) newEl.hidden = true;
+    updateEdges();
+  }
+
+  function onThreadScroll(): void {
+    if (!threadEl) return;
+    const ours = ownScrollTop !== null && Math.abs(num(threadEl.scrollTop) - ownScrollTop) < 1;
+    ownScrollTop = null;
+    if (!ours) pinned = distanceToBottom() <= AT_BOTTOM_SLACK;
+    if (pinned && newEl) newEl.hidden = true;
+    updateEdges();
+  }
+
+  function setBusy(busy: boolean): void {
+    threadEl?.setAttribute('aria-busy', String(busy));
+  }
+
+  /** Focus is in the popup: the document reports our shadow host as its active element. */
+  function focusIsInside(): boolean {
+    const active = document.activeElement;
+    return !!hostEl && !!active && (active === hostEl || hostEl.contains(active));
+  }
+
+  /** Focus came in from the page: remember where, to give it back on close. */
+  function onFocusIn(event: FocusEvent): void {
+    const from = event.relatedTarget as HTMLElement | null;
+    if (!from || !popupEl || popupEl.contains(from)) return;
+    if (from === document.body || from === document.documentElement || typeof from.focus !== 'function') return;
+    returnFocus = from;
+  }
+
+  /** Only after a click (or Tab) took focus in; a fresh popup never had it. */
+  function giveFocusBack(): void {
+    const target = returnFocus;
+    returnFocus = null;
+    if (!focusIsInside()) return;
+    if (target?.isConnected) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    // The element is gone: let go of focus rather than leave it in a hidden popup.
+    const root = popupEl?.getRootNode() as (Node & DocumentOrShadowRoot) | undefined;
+    (root?.activeElement as HTMLElement | null | undefined)?.blur?.();
   }
 
   /** The first explanation waits behind 3 placeholder lines; a follow-up's answer says "Thinking…". */
@@ -251,12 +362,14 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     // Nothing more behind the ⓘ: it stays as the line's icon, but does nothing.
     infoEl.disabled = full === '' || full === short;
     if (infoEl.disabled) setFullShown(false);
+    keepPlace();
   }
 
   function setFullShown(shown: boolean): void {
     if (!infoEl || !contextFullEl) return;
     contextFullEl.hidden = !shown;
     infoEl.setAttribute('aria-expanded', String(shown));
+    keepPlace(); // the full text takes room from the thread
   }
 
   function submit(): void {
@@ -299,8 +412,17 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
 
   function close(): void {
     if (!popupEl?.classList.contains('visible')) return;
-    popupEl.classList.remove('visible');
+    const el = popupEl;
+    el.classList.remove('visible');
+    // Still drawn, fading and taking no clicks, for CLOSE_MS (none with reduce-motion: CSS).
+    el.classList.add('closing');
+    const token = ++closeToken;
+    setTimeout(() => {
+      if (token === closeToken) el.classList.remove('closing');
+    }, CLOSE_MS);
     detachGlobalListeners();
+    giveFocusBack();
+    setBusy(false);
     const callback = handlers?.onClose;
     handlers = null;
     callback?.();
@@ -325,6 +447,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       const popup = document.createElement('div');
       popup.className = 'popup';
       popup.setAttribute('data-theme', 'light');
+      // Not modal: the page stays usable. Focusable by a click inside (not by Tab), so a click moves
+      // focus into the popup and closing can give it back.
+      popup.setAttribute('role', 'dialog');
+      popup.setAttribute('aria-label', 'Explanation');
+      popup.setAttribute('tabindex', '-1');
+      popup.addEventListener('focusin', onFocusIn);
 
       // Header: mark · "Explain" · badge · Simplify · ×. (The grip comes with dragging, Task 9.)
       const header = document.createElement('div');
@@ -364,8 +492,34 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       quote.className = 'popup-quote';
       quote.hidden = true;
 
+      // The thread's box: the thread, the fades at its edges and the "↓ New" pill over its bottom.
+      const body = document.createElement('div');
+      body.className = 'popup-body';
       const threadBox = document.createElement('div');
       threadBox.className = 'popup-thread';
+      threadBox.setAttribute('aria-live', 'polite');
+      threadBox.setAttribute('aria-busy', 'false');
+      threadBox.addEventListener('scroll', onThreadScroll);
+      if (typeof ResizeObserver !== 'undefined') {
+        // A window resize or zoom: a pinned view stays at the bottom.
+        new ResizeObserver(() => {
+          if (popup.classList.contains('visible')) keepPlace();
+        }).observe(threadBox);
+      }
+      const newButton = button('popup-button popup-new', '');
+      const arrow = document.createElement('span');
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.textContent = '↓';
+      newButton.append(arrow, ' New');
+      newButton.title = 'Scroll down to the new text';
+      newButton.hidden = true;
+      newButton.addEventListener('click', () => {
+        const hadFocus = (popup.getRootNode() as Node & Partial<DocumentOrShadowRoot>).activeElement === newButton;
+        scrollToBottom();
+        // It hides itself: keep focus in the popup rather than drop it to the page.
+        if (hadFocus) popup.focus({ preventScroll: true });
+      });
+      body.append(threadBox, newButton);
 
       // Footer: the context line (ⓘ · short text; the full text below it when opened), the text box.
       const footer = document.createElement('div');
@@ -426,11 +580,13 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
 
       composer.append(input, sendButton);
       footer.append(context, contextFull, composer);
-      popup.append(header, quote, threadBox, footer);
+      popup.append(header, quote, body, footer);
       container.append(popup);
 
       popupEl = popup;
+      bodyEl = body;
       threadEl = threadBox;
+      newEl = newButton;
       quoteEl = quote;
       badgeEl = badge;
       contextEl = context;
@@ -456,6 +612,11 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (popupEl.classList.contains('visible')) close();
 
       handlers = next;
+      closeToken++; // a fade still running from an earlier close ends now
+      popupEl.classList.remove('closing');
+      returnFocus = null;
+      pinned = true;
+      if (newEl) newEl.hidden = true;
       popupEl.setAttribute('data-theme', view.theme);
       buffer = '';
       sticky = false;
@@ -489,13 +650,18 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       threadEl.replaceChildren();
       answerEl = newAnswerElement('skeleton');
       threadEl.append(answerEl);
-      threadEl.scrollTop = 0;
+      setScrollTop(0);
+      setBusy(true);
       setFooterLine(READING_THE_CHAT, '');
       setFullShown(false);
       footerLoading = true;
+      // Shown without taking focus: the reader stays where they were on the page.
       popupEl.classList.add('visible');
+      updateEdges();
       attachGlobalListeners();
     },
+
+    isOpen: () => popupEl?.classList.contains('visible') ?? false,
 
     appendChunk(text: string) {
       if (pendingBadge !== null) {
@@ -508,6 +674,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       if (quoteEl && quoteEl.textContent) quoteEl.hidden = false;
       buffer += text;
       render(true);
+      afterNewText();
     },
 
     markDone() {
@@ -518,6 +685,8 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       } else {
         render(false); // the caret goes
       }
+      setBusy(false);
+      keepPlace();
     },
 
     showError(message: string) {
@@ -528,6 +697,8 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       // Nothing was read: the footer must not keep saying it is reading the chat.
       if (footerLoading) setFooterLine('', '');
       footerLoading = false;
+      setBusy(false);
+      keepPlace();
     },
 
     setSimplerButton(view: SimplerButtonView) {
@@ -544,6 +715,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       composerEl.hidden = !view.visible || !handlers?.onAsk;
       canSend = view.canSend;
       sendEl.disabled = !view.canSend;
+      keepPlace(); // the box appearing under a finished answer takes room from the thread
     },
 
     setLevelBadge: setBadge,
@@ -555,6 +727,8 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       pendingBadge = badge;
       render(false);
       answerEl.classList.add('stale');
+      setBusy(true);
+      keepPlace();
     },
 
     failRegenerate(message: string) {
@@ -569,6 +743,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       // screen and the press would look like it did nothing.
       const line = makeErrorLine(`Couldn't simplify: ${message}`);
       answerEl.before(line);
+      setBusy(false);
       scrollThreadTo(line);
     },
 
@@ -585,7 +760,9 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       threadEl.append(questionEl, nextAnswer);
       answerEl = nextAnswer;
       buffer = '';
-      scrollThreadTo(questionEl);
+      setBusy(true);
+      // At the bottom when Send was pressed: follow the question and its answer; else "↓ New".
+      afterNewText();
     },
 
     failFollowUp(message: string, question: string) {
@@ -599,6 +776,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       }
       const line = makeErrorLine(`Couldn't answer: ${message}`);
       threadEl.append(line);
+      setBusy(false);
       scrollThreadTo(line);
       if (inputEl && inputEl.value === '') inputEl.value = question;
     },
