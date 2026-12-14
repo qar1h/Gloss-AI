@@ -393,3 +393,138 @@ describe('createGeminiProvider — the stream-end line (batch A fix, item 1)', (
     }
   });
 });
+
+// Fix round 2, M5: the stream-end line is written also when the stream never opened (an HTTP failure,
+// the per-day 429 included, a missing body, a fetch that threw): a short form with the model and the
+// status or kind, never any text. An abort (the popup closed) is logged at info, not warn.
+describe('createGeminiProvider — the stream-end line when the stream never opened (fix round 2, M5)', () => {
+  const PROMPT_TEXT = 'SECRET-PROMPT-WORDS';
+
+  async function run(
+    responses: (Response | Error | (() => Response))[],
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<{ info: string[]; warn: string[]; error: unknown }> {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    stubFetch(...responses);
+    const provider = createGeminiProvider('key', 'gemini-test-model', { sleep: async () => undefined, online: () => true });
+    let error: unknown = null;
+    try {
+      for await (const chunk of provider.streamExplain(PROMPT_TEXT, signal)) void chunk;
+    } catch (e) {
+      error = e;
+    }
+    const lines = (spy: typeof info) => spy.mock.calls.map((call) => call.map(String).join(' '));
+    const result = { info: lines(info), warn: lines(warn), error };
+    info.mockRestore();
+    warn.mockRestore();
+    return result;
+  }
+  const ended = (lines: string[]) => lines.filter((line) => line.includes('stream ended'));
+
+  it('a per-day 429: one warn line with the model, the kind and the status; the body is not in it', async () => {
+    const { warn, info, error } = await run([quota429('GenerateRequestsPerDayPerProjectPerModel-FreeTier')]);
+    expectKind(error, 'quota');
+    expect(ended(info)).toHaveLength(0);
+    const lines = ended(warn);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^\[gloss-ai\] Gemini API stream ended \(model gemini-test-model\): quota/);
+    expect(lines[0]).toContain('HTTP 429');
+    expect(lines[0]).toContain('never opened');
+    expect(lines[0]).not.toContain('GenerateRequestsPerDay');
+    expect(lines[0]).not.toContain('RESOURCE_EXHAUSTED');
+  });
+
+  it('a 500 after its retries: one line (not one per attempt), with server and HTTP 500', async () => {
+    const { warn } = await run([new Response('oops', { status: 500 })]);
+    const lines = ended(warn);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('server');
+    expect(lines[0]).toContain('HTTP 500');
+  });
+
+  it('an OK response with no body: the line says so', async () => {
+    const { warn, error } = await run([() => new Response(null, { status: 200 })]);
+    expectKind(error, 'unknown');
+    const lines = ended(warn);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('HTTP 200');
+    expect(lines[0]).toContain('no readable body');
+  });
+
+  it('a fetch that threw: the line says no HTTP response came', async () => {
+    const { warn, error } = await run([new TypeError('Failed to fetch')]);
+    expect(error).toBeInstanceOf(GeminiApiError);
+    const lines = ended(warn);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain((error as GeminiApiError).kind);
+    expect(lines[0]).toContain('no HTTP response');
+  });
+
+  it('an abort before the stream opened is logged at info, not warn', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { info, warn } = await run([Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })], controller.signal);
+    expect(ended(warn)).toHaveLength(0);
+    expect(ended(info)).toHaveLength(1);
+    expect(ended(info)[0]).toContain('aborted');
+  });
+
+  it('an abort mid-stream is logged at info, not warn', async () => {
+    const controller = new AbortController();
+    const body = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pulls: 0,
+          pull(this: { pulls: number }, stream: ReadableStreamDefaultController<Uint8Array>) {
+            if (this.pulls++ === 0) {
+              stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(text('part'))}\n\n`));
+            } else {
+              controller.abort();
+              stream.error(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
+            }
+          },
+        } as UnderlyingDefaultSource<Uint8Array> & { pulls: number }),
+        { status: 200 },
+      );
+    const { info, warn } = await run([body], controller.signal);
+    expect(ended(warn)).toHaveLength(0);
+    expect(ended(info)).toHaveLength(1);
+    expect(ended(info)[0]).toContain('aborted');
+  });
+
+  it('never logs the prompt, whatever happens before the stream opens', async () => {
+    for (const responses of [[quota429(null)], [new Response(PROMPT_TEXT, { status: 400 })], [new TypeError('Failed to fetch')]]) {
+      const { info, warn } = await run(responses);
+      for (const line of [...info, ...warn]) expect(line).not.toContain(PROMPT_TEXT);
+    }
+  });
+});
+
+// Fix round 2, M6: the SSE spec joins the `data:` lines of one event with "\n" into one payload.
+describe('createGeminiProvider — a multi-line data field (fix round 2, M6)', () => {
+  it('two data lines of one event are one JSON payload', async () => {
+    const payload = JSON.stringify(last('joined text'));
+    const cut = payload.indexOf('"parts"');
+    stubFetch(() => rawBody(`data: ${payload.slice(0, cut)}\ndata: ${payload.slice(cut)}\n\n`));
+    const { chunks, error } = await collect();
+    expect(error).toBeNull();
+    expect(chunks).toEqual(['joined text']);
+  });
+
+  it('the same with CRLF line ends', async () => {
+    const payload = JSON.stringify(last('joined text'));
+    const cut = payload.indexOf('"parts"');
+    stubFetch(() => rawBody(`data: ${payload.slice(0, cut)}\r\ndata: ${payload.slice(cut)}\r\n\r\n`));
+    const { chunks, error } = await collect();
+    expect(error).toBeNull();
+    expect(chunks).toEqual(['joined text']);
+  });
+
+  it('one-line events are unchanged, with or without the space after the colon', async () => {
+    stubFetch(() => rawBody(`data: ${JSON.stringify(text('one '))}\n\ndata:${JSON.stringify(last('two'))}\n\n`));
+    const { chunks, error } = await collect();
+    expect(error).toBeNull();
+    expect(chunks).toEqual(['one ', 'two']);
+  });
+});

@@ -170,6 +170,24 @@ export function streamEndLine(modelId: string, stats: StreamStats, outcome: stri
   );
 }
 
+/**
+ * The short line for a stream that never opened (fix round 2, M5): an HTTP failure (the per-day 429
+ * included), an OK response with no body, or a fetch that threw. The model, the outcome and the
+ * status only: no body text, no prompt. Pure.
+ */
+export function streamNotOpenedLine(modelId: string, outcome: string, status: number | null, noBody = false): string {
+  const why = status === null ? 'no HTTP response' : noBody ? `HTTP ${status}, no readable body` : `HTTP ${status}`;
+  return `[gloss-ai] Gemini API stream ended (model ${modelId}): ${outcome}; the stream never opened (${why}).`;
+}
+
+/** The outcomes that are not a failure: the popup closed (aborted), or the caller stopped reading. Logged at info. */
+const QUIET_OUTCOMES = new Set(['complete', 'aborted', 'stopped by the caller']);
+
+function logStreamEnd(line: string, outcome: string): void {
+  if (QUIET_OUTCOMES.has(outcome)) console.info(line);
+  else console.warn(line);
+}
+
 /** Reads one payload's finishReason, blockReason and usage into `stats`. True when it carried any of them. */
 function recordEndSignals(payload: unknown, stats: StreamStats): boolean {
   if (!payload || typeof payload !== 'object') return false;
@@ -209,12 +227,20 @@ function splitCompleteSseEvents(buffer: string): { events: string[]; rest: strin
   return { events, rest };
 }
 
-function dataLinesFrom(event: string): string[] {
-  return event
+/**
+ * The payload of one event: its `data:` lines joined with "\n", as the SSE spec says (fix round 2, M6),
+ * so a JSON object split over two data lines is parsed whole. Null when the event has no data line.
+ */
+function dataFrom(event: string): string | null {
+  const values = event
     .replace(/\r/g, '')
     .split('\n')
     .filter((line) => line.startsWith('data:'))
-    .map((line) => line.slice('data:'.length).trim());
+    .map((line) => {
+      const value = line.slice('data:'.length);
+      return value.startsWith(' ') ? value.slice(1) : value;
+    });
+  return values.length > 0 ? values.join('\n').trim() : null;
 }
 
 /** Injected in tests: the backoff's sleep, and whether the browser says it is online. */
@@ -229,6 +255,8 @@ async function openStream(
   modelId: string,
   signal: AbortSignal,
   wait: (ms: number) => Promise<void>,
+  /** Set to the last HTTP status seen, for the stream-end line (M5). */
+  seen: { status: number | null },
 ): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(`${API_BASE}/${modelId}:streamGenerateContent?alt=sse`, {
@@ -240,6 +268,7 @@ async function openStream(
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
       signal,
     });
+    seen.status = response.status;
 
     if (response.ok) return response;
 
@@ -275,9 +304,24 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
   };
 
   async function* streamText(prompt: string, signal: AbortSignal): AsyncGenerator<string> {
-    const response = await openStream(prompt, apiKey, modelId, signal, wait);
+    const seen: { status: number | null } = { status: null };
+    let response: Response;
+    try {
+      response = await openStream(prompt, apiKey, modelId, signal, wait, seen);
+    } catch (error) {
+      const outcome = signal.aborted
+        ? 'aborted'
+        : error instanceof GeminiApiError
+          ? error.kind
+          : classifyThrown(error, online(), { network: true });
+      logStreamEnd(streamNotOpenedLine(modelId, outcome, seen.status), outcome);
+      throw error;
+    }
     const body = response.body;
-    if (!body) throw new GeminiApiError('unknown', 'The Gemini API response had no readable body.');
+    if (!body) {
+      logStreamEnd(streamNotOpenedLine(modelId, 'unknown', response.status, true), 'unknown');
+      throw new GeminiApiError('unknown', 'The Gemini API response had no readable body.');
+    }
 
     const stats = emptyStreamStats();
     let outcome: string | null = null;
@@ -287,31 +331,30 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
 
     function* processEvents(events: string[]): Generator<string> {
       for (const event of events) {
-        for (const dataLine of dataLinesFrom(event)) {
-          if (!dataLine || dataLine === '[DONE]') continue;
+        const data = dataFrom(event);
+        if (!data || data === '[DONE]') continue;
 
-          let payload: unknown;
-          try {
-            payload = JSON.parse(dataLine);
-          } catch {
-            // Its length only: the line holds answer text, which never goes to a log.
-            stats.unparsedEvents++;
-            console.warn(`[gloss-ai] could not parse a Gemini API SSE data line (${dataLine.length} characters).`);
-            continue;
-          }
+        let payload: unknown;
+        try {
+          payload = JSON.parse(data);
+        } catch {
+          // Its length only: the line holds answer text, which never goes to a log.
+          stats.unparsedEvents++;
+          console.warn(`[gloss-ai] could not parse a Gemini API SSE data field (${data.length} characters).`);
+          continue;
+        }
 
-          // The end signals first, from EVERY payload: Gemini puts finishReason on the last text chunk.
-          const signals = recordEndSignals(payload, stats);
-          const text = extractTextFromSseData(payload);
-          if (text) {
-            stats.chunks++;
-            stats.chars += text.length;
-            yield text;
-          } else if (!signals) {
-            // Its keys only, never its values.
-            const keys = payload && typeof payload === 'object' ? Object.keys(payload).join(', ') : typeof payload;
-            console.warn(`[gloss-ai] a Gemini API SSE payload had no text, finishReason or usage (keys: ${keys}).`);
-          }
+        // The end signals first, from EVERY payload: Gemini puts finishReason on the last text chunk.
+        const signals = recordEndSignals(payload, stats);
+        const text = extractTextFromSseData(payload);
+        if (text) {
+          stats.chunks++;
+          stats.chars += text.length;
+          yield text;
+        } else if (!signals) {
+          // Its keys only, never its values.
+          const keys = payload && typeof payload === 'object' ? Object.keys(payload).join(', ') : typeof payload;
+          console.warn(`[gloss-ai] a Gemini API SSE payload had no text, finishReason or usage (keys: ${keys}).`);
         }
       }
     }
@@ -361,9 +404,9 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
       reader.releaseLock();
       // Every end, success or not, whatever the debug toggle says (item 1). A stop by the caller
       // (the generator returned early) leaves `outcome` null.
-      const line = streamEndLine(modelId, stats, outcome ?? (signal.aborted ? 'aborted' : 'stopped by the caller'));
-      if (outcome === 'complete') console.info(line);
-      else console.warn(line);
+      // An abort (the popup closed) or a stop by the caller is not a failure: info, not warn (M5).
+      const ended = outcome ?? (signal.aborted ? 'aborted' : 'stopped by the caller');
+      logStreamEnd(streamEndLine(modelId, stats, ended), ended);
     }
   }
 }

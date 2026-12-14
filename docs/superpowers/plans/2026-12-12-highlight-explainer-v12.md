@@ -1254,6 +1254,17 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-X7a (item 7, popup): highlight something that can't be explained (a claude.ai tool row or source chip, the Gemini app's thinking, ChatGPT's interactive widget): the reason shows with the ⓘ icon, in normal-weight text, in a grey box; no warning icon, no bold.
 - V12-X7b (item 7): a real failure (a wrong key) still shows the warning icon and the bold sentence.
 
+**Batch A fix round 2 (2026-12-15, I1, M1, M3, M5, M6):**
+- V12-Y1a (I1, popup): a failed Simplify (for example offline, then press Simplify): the banner above the answer has Try again; the old answer stays. Back online, Try again: the banner goes, one call (service worker: one stream-end line), the answer at the same level badge.
+- V12-Y1b (I1, popup): a failed follow-up: the banner at the end of the thread has Try again, the question back in the box. Try again without touching the box: the banner goes, the question is sent again, the box empties.
+- V12-Y1c (I1, popup): the same, but edit the box first (add a word): Try again sends the ORIGINAL question, and your edited draft stays in the box.
+- V12-Y1d (I1): pressing Try again twice quickly sends one call.
+- V12-Y2 (M1, popup): ask a short follow-up whose question fits on screen, scroll the thread up while its answer streams in: the view stays where you scrolled; "↓ New" shows.
+- V12-Y3 (M3, service worker console): with the options page open in TWO windows, one of them the chat's window: Open settings moves no window, and the line says `the settings page is in tab …, window …, the focused window.`
+- V12-Y5a (M5, service worker console): a request that fails before any answer arrives (a wrong key, offline, a per-day 429) still writes one `[gloss-ai] Gemini API stream ended (model …): <kind>; the stream never opened (HTTP <status>)` line (or `no HTTP response` when offline), with no body or prompt text.
+- V12-Y5b (M5): close the popup while an answer streams: the stream-end line says `aborted` and is an info line (not a yellow warning).
+- V12-Y6 (M6): nothing to see; every complete answer still says `complete; finishReason STOP` (one-line events read as before).
+
 **Formulas (section 6), reading `__glossPrompt()`'s `<highlight>`:**
 - V12-M1: word + whole inline formula + word: `$…$` between the words.
 - V12-M2: a selection starting inside a formula: that formula raw, whole ones replaced.
