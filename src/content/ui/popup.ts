@@ -140,6 +140,8 @@ export interface PopupHandle {
    * style (the ⓘ icon, normal weight), not the warning banner, because nothing failed (batch A fix, item 7).
    */
   showInfo(sentence: string): void;
+  /** The banner goes (a Try again pressed by an item: before its call is sent). */
+  clearBanner(): void;
   /** No API key yet: the first-run card is the body (Open settings, and Get a free key linking to `keyUrl`). */
   showFirstRun(onOpenSettings: () => void, keyUrl: string): void;
   /** Try again after the first explanation failed: the banner goes, the loading lines come back; the box is kept. */
@@ -159,8 +161,12 @@ export interface PopupHandle {
   beginRegenerate(badge: string): void;
   /** The rewrite failed: the latest answer and badge come back (its banner follows, `above-answer`). */
   failRegenerate(): void;
-  /** A follow-up was sent: clears the box, appends the question and an answer showing "Thinking…". */
-  beginFollowUp(question: string): void;
+  /**
+   * A follow-up was sent: clears the box, appends the question and an answer showing "Thinking…".
+   * With `retry` (Try again on a failed follow-up) the box is cleared only if it still holds exactly
+   * that question; a draft the reader typed since is left alone.
+   */
+  beginFollowUp(question: string, options?: { retry?: boolean }): void;
   /** It failed: the turn is removed and the question goes back in an empty box (its banner follows, `thread-end`). */
   failFollowUp(question: string): void;
   /**
@@ -461,7 +467,11 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     if (!threadEl) return;
     const ours = ownScrollTop !== null && Math.abs(num(threadEl.scrollTop) - ownScrollTop) < 1;
     ownScrollTop = null;
-    if (!ours) pinned = distanceToBottom() <= AT_BOTTOM_SLACK;
+    if (!ours) {
+      pinned = distanceToBottom() <= AT_BOTTOM_SLACK;
+      // The reader moved the view: the item's start is never brought back over their scroll (fix round 2, M1).
+      anchorPending = false;
+    }
     if (pinned && newEl) newEl.hidden = true;
     updateEdges();
   }
@@ -1007,6 +1017,11 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       scrollThreadTo(el);
     },
 
+    clearBanner() {
+      removeBanner();
+      keepPlace();
+    },
+
     showInfo(sentence: string) {
       if (!threadEl) return;
       if (footerLoading) setFooterLine('', '');
@@ -1111,13 +1126,13 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       keepPlace();
     },
 
-    beginFollowUp(question: string) {
+    beginFollowUp(question: string, options?: { retry?: boolean }) {
       if (!threadEl) return;
       setBusy(true);
       removeBanner();
       sticky = true;
       sentAny = true; // the box stays for the rest of this popup
-      if (inputEl) inputEl.value = '';
+      if (inputEl && (!options?.retry || inputEl.value.trim() === question.trim())) inputEl.value = '';
       updateSend();
       const questionEl = document.createElement('div');
       questionEl.className = 'popup-question';

@@ -175,6 +175,29 @@ describe('popup — follow-ups', () => {
     expect(input().value).toBe('a new draft');
   });
 
+  it('Try again on a failed follow-up (fix round 2, I1): the box is cleared when it still holds that question', () => {
+    explained();
+    popup.beginFollowUp('why?');
+    popup.failFollowUp('why?');
+    expect(input().value).toBe('why?');
+    popup.showErrorBanner('The answer was cut short.', { label: 'Try again', run: () => {} }, 'thread-end');
+    popup.clearBanner();
+    expect(container.querySelector('.popup-banner')).toBeNull();
+    popup.beginFollowUp('why?', { retry: true });
+    expect(input().value).toBe('');
+    expect(container.querySelector('.popup-question')!.textContent).toContain('why?');
+  });
+
+  it('Try again on a failed follow-up keeps a draft the reader typed since', () => {
+    explained();
+    popup.beginFollowUp('why?');
+    popup.failFollowUp('why?');
+    input().value = 'why? and how';
+    popup.beginFollowUp('why?', { retry: true });
+    expect(input().value).toBe('why? and how');
+    expect(container.querySelector('.popup-question')!.textContent).toContain('why?');
+  });
+
   it('a new follow-up clears an earlier error banner', () => {
     explained();
     popup.beginFollowUp('q1');
@@ -950,6 +973,24 @@ describe('popup — scrolling (v12 Task 5)', () => {
       popup.appendChunk('Because it bends.');
       expect(thread().scrollTop).toBe(0);
       expect(newPill().hidden).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it('a follow-up that fits, then the reader scrolls up: a later chunk does not pull the view back (fix round 2, M1)', () => {
+    explained('EXPL');
+    const size = sized(1000, 300);
+    userScroll(700); // the reader at the end
+    const restore = withOffsets((el) => (el.className === 'popup-question' ? 800 : 0));
+    try {
+      popup.beginFollowUp('why?'); // its question fits in the view: nothing scrolled
+      expect(thread().scrollTop).toBe(700);
+      userScroll(200); // the reader scrolls up to read something else
+      size.content = 1500;
+      popup.appendChunk('Because it bends, and the answer grows past the view.');
+      expect(thread().scrollTop).toBe(200); // the reader's scroll wins
+      expect(newPill().hidden).toBe(false);
     } finally {
       restore();
     }

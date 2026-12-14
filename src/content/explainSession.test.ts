@@ -102,10 +102,11 @@ function fakePopup() {
     },
     beginRegenerate: (title) => void log.push(`beginRegenerate:${title}`),
     failRegenerate: () => void log.push('failRegenerate'),
-    beginFollowUp: (question) => {
+    beginFollowUp: (question, options) => {
       sentAny = true;
-      log.push(`beginFollowUp:${question}`);
+      log.push(`beginFollowUp:${question}${options?.retry ? ' (retry)' : ''}`);
     },
+    clearBanner: () => void log.push('clearBanner'),
     failFollowUp: (question) => {
       shownText.push(question);
       log.push(`failFollowUp:${question}`);
@@ -407,7 +408,7 @@ describe('startExplainSession', () => {
     expect(harness.ports[1]!.prompt).toContain('why does it matter?');
   });
 
-  it('a failed follow-up puts its question back and removes the turn; its banner ends the thread, with no button', async () => {
+  it('a failed follow-up puts its question back and removes the turn; its banner ends the thread, with Try again', async () => {
     harness = start();
     await flush();
     harness.ports[0]!.answer('EXPLANATION-TEXT');
@@ -415,7 +416,7 @@ describe('startExplainSession', () => {
     harness.ports[1]!.fail('timeout');
     expect(after('failFollowUp:first question?')).toEqual([
       'failFollowUp:first question?',
-      `banner:thread-end:${TIMEOUT_SENTENCE}|no button`,
+      `banner:thread-end:${TIMEOUT_SENTENCE}|Try again`,
       'simpler:shown,enabled',
       'composer:box,can-send',
     ]);
@@ -436,7 +437,7 @@ describe('startExplainSession', () => {
     harness.ports[1]!.fail('quota');
     expect(after('failRegenerate')).toEqual([
       'failRegenerate',
-      `banner:above-answer:${QUOTA_SENTENCE}|no button`, // retried by pressing Simplify
+      `banner:above-answer:${QUOTA_SENTENCE}|Try again`, // or by pressing Simplify
       'simpler:shown,enabled',
       'composer:button,can-send',
     ]);
@@ -854,7 +855,7 @@ describe('startExplainSession — an answer cut short (batch A fix, item 1)', ()
     harness.ports[1]!.fail('cut-short');
     expect(after('failRegenerate')).toEqual([
       'failRegenerate',
-      `banner:above-answer:${CUT_SENTENCE}|no button`, // retried by pressing Simplify, as any failed Simplify
+      `banner:above-answer:${CUT_SENTENCE}|Try again`, // fix round 2, I1: as at the top
       'simpler:shown,enabled',
       'composer:button,can-send',
     ]);
@@ -873,7 +874,7 @@ describe('startExplainSession — an answer cut short (batch A fix, item 1)', ()
     harness.ports[1]!.fail('cut-short');
     expect(after('failFollowUp:first question?')).toEqual([
       'failFollowUp:first question?',
-      `banner:thread-end:${CUT_SENTENCE}|no button`, // re-asked from the box, as any failed follow-up
+      `banner:thread-end:${CUT_SENTENCE}|Try again`, // fix round 2, I1: as at the top
       'simpler:shown,enabled',
       'composer:box,can-send',
     ]);
@@ -881,6 +882,100 @@ describe('startExplainSession — an answer cut short (batch A fix, item 1)', ()
     harness.popup.ask('second question?');
     expect(harness.ports[2]!.prompt).not.toContain('CUT-FOLLOW-UP-');
     expect(harness.ports[2]!.prompt).not.toContain('first question?');
+  });
+});
+
+describe('startExplainSession — Try again by the item (batch A fix round 2, I1)', () => {
+  it('a Simplify cut short: Try again clears the banner and sends exactly one call at the same level', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('OLD-ANSWER');
+    harness.popup.simpler();
+    harness.ports[1]!.chunk('CUT-');
+    harness.ports[1]!.fail('cut-short');
+    const label = SIMPLICITY_LEVELS[1]!.badge;
+    const action = lastBannerAction!;
+    expect(action.label).toBe('Try again');
+    log = [];
+    action.run();
+    action.run(); // a second press of the same banner sends nothing
+    await flush();
+    expect(log[0]).toBe('clearBanner'); // the banner goes first
+    expect(log.filter((line) => line.startsWith('begin') || line === 'connect')).toEqual([`beginRegenerate:${label}`, 'connect']);
+    expect(log.filter((line) => line === 'connect')).toHaveLength(1);
+    expect(harness.ports).toHaveLength(3);
+    expect(harness.ports[2]!.posted).toHaveLength(1);
+    expect(harness.ports[2]!.prompt).toBe(harness.ports[1]!.prompt); // the same level's prompt
+    harness.ports[2]!.answer('SIMPLER-ANSWER');
+    harness.popup.ask('and then?');
+    expect(harness.ports[3]!.prompt).toContain('SIMPLER-ANSWER');
+    expect(harness.ports[3]!.prompt).not.toContain('CUT-');
+  });
+
+  it('a follow-up cut short: Try again clears the banner and re-asks the same question in exactly one call', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('EXPLANATION-TEXT');
+    harness.popup.ask('first question?');
+    harness.ports[1]!.chunk('CUT-FOLLOW-UP-');
+    harness.ports[1]!.fail('cut-short');
+    const action = lastBannerAction!;
+    expect(action.label).toBe('Try again');
+    log = [];
+    action.run();
+    action.run();
+    await flush();
+    // The popup is told it is a retry: it clears the box only if the box still holds this question.
+    expect(log[0]).toBe('clearBanner'); // the banner goes first
+    expect(log.filter((line) => line.startsWith('begin') || line === 'connect')).toEqual([
+      'beginFollowUp:first question? (retry)',
+      'connect',
+    ]);
+    expect(log.filter((line) => line === 'connect')).toHaveLength(1);
+    expect(harness.ports).toHaveLength(3);
+    expect(harness.ports[2]!.prompt).toBe(harness.ports[1]!.prompt);
+    harness.ports[2]!.answer('FOLLOW-UP-ANSWER');
+    harness.popup.ask('second question?');
+    expect(harness.ports[3]!.prompt).toContain('first question?');
+    expect(harness.ports[3]!.prompt).toContain('FOLLOW-UP-ANSWER');
+    expect(harness.ports[3]!.prompt).not.toContain('CUT-FOLLOW-UP-');
+  });
+
+  it('a follow-up asked from the box is not a retry', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('EXPLANATION-TEXT');
+    harness.popup.ask('first question?');
+    harness.ports[1]!.fail('timeout');
+    harness.popup.ask('first question?');
+    expect(log).toContain('beginFollowUp:first question?');
+    expect(log).not.toContain('beginFollowUp:first question? (retry)');
+  });
+
+  it('a per-day quota by the item has no button, at either place', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('OLD-ANSWER');
+    harness.popup.simpler();
+    harness.ports[1]!.fail('quota', 'raw detail', 'day');
+    expect(log).toContain("banner:above-answer:You've reached the Gemini API's free daily limit. It resets tomorrow.|no button");
+    harness.popup.ask('why?');
+    harness.ports[2]!.fail('quota', 'raw detail', 'day');
+    expect(log).toContain("banner:thread-end:You've reached the Gemini API's free daily limit. It resets tomorrow.|no button");
+    expect(lastBannerAction).toBeNull();
+  });
+
+  it('Try again after the popup closed sends nothing', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('EXPLANATION-TEXT');
+    harness.popup.ask('first question?');
+    harness.ports[1]!.fail('timeout');
+    const action = lastBannerAction!;
+    harness.session.close();
+    action.run();
+    await flush();
+    expect(harness.ports).toHaveLength(2);
   });
 });
 

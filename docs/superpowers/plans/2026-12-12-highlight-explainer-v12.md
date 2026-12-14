@@ -236,7 +236,7 @@ The click records `getConversationId()`. While the popup is open, the session ch
   - **`no-key` never comes from a response.** A key that is missing, empty or only spaces is caught before anything is sent, and the first-run card shows (section 8). So an empty key never reaches Google; the 403 row covers a key Google refuses for permission.
 - **The kind travels, the details go to the console.** `explain-error` gains `kind` and `detail`. The background logs the detail, and the tab console logs it again with the `[gloss-ai]` prefix.
 - **The banner (spec, picture 08):** Surface 2 grey, a warning icon, the sentence in bold, and at most one button in the Strong filled style. No colour. No Ask a follow-up button (spec).
-- **Try again** appears only after the first explanation fails. A new thread event `retry` (`unavailable → first`) makes one call. A failed follow-up puts its question back in the box; a failed Simplify is retried by pressing Simplify.
+- **Try again** appears after the first explanation fails. A new thread event `retry` (`unavailable → first`) makes one call. A failed follow-up puts its question back in the box; a failed Simplify keeps the old answer and is retried by pressing Simplify. **Changed in the Batch A fix round 2 (I1, 2026-12-15):** Try again also shows on the banner by the item (`above-answer`, `thread-end`), for every kind whose button is Try again (`cut-short` included), so all three places behave alike. By a failed Simplify it presses Simplify again at the same level (one call); by a failed follow-up it re-asks the same question (one call): the box is cleared if it still holds exactly that question, and a draft typed since is left alone. The banner goes first. The per-day quota and the kinds with no fixing action still show no button.
 - **D10:** 500 and 503 are retried like 429, at most 2 times, then the error is `server`.
 - **D11:** `<meta name="manifest.open_in_tab" content="true" />` in the options page.
 
@@ -1232,12 +1232,12 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-E2: Open settings opens the options page in a tab.
 - V12-E3: a wrong model id: the bad-model sentence.
 - V12-E4: offline: the offline sentence; back online, Try again works (one call).
-- V12-E5: Simplify and a follow-up failing: the banner by the item; the question goes back in the box.
+- V12-E5: Simplify and a follow-up failing: the banner by the item, with Try again (fix round 2, I1); the old answer stays (Simplify) and the question goes back in the box (a follow-up). Try again sends one call: Simplify at the same level, or the same question (the box empties); with a per-day quota failure, no button.
 - V12-E6: no raw JSON anywhere in the popup.
 - V12-E7: banners in dark mode: grey, no colour, readable.
 
 **Batch A fix round (2026-12-14, items 1–7):**
-- V12-X1a (item 1, popup): when an answer is cut short (if it happens; it cannot be forced by hand), the popup shows "The answer was cut short." with Try again (a fresh Explain), or the same banner by the item with the old answer kept (Simplify) or the question back in the box (a follow-up). Never a half sentence shown as finished: no caret-less half answer with "Ask a follow-up" under it.
+- V12-X1a (item 1, popup): when an answer is cut short (if it happens; it cannot be forced by hand), the popup shows "The answer was cut short." with Try again (a fresh Explain), or the same banner by the item, also with Try again (fix round 2, I1), with the old answer kept (Simplify) or the question back in the box (a follow-up). Never a half sentence shown as finished: no caret-less half answer with "Ask a follow-up" under it.
 - V12-X1b (item 1, service worker console): after EVERY explanation, Simplify and follow-up, one line `[gloss-ai] Gemini API stream ended (model …): complete; finishReason STOP; body ended cleanly; N text chunks, M characters; usage prompt …, candidates …, thoughts …, total …`. Note whether it says `(CRLF line ends)`. On a cut answer it says what the finishReason was (or `none`) and how the body ended: copy that line into the report. It never contains prompt or answer text.
 - V12-X1c (item 1): re-run the two live cases: the Gemini app follow-up "Explain that in more detail with a few examples, please." and, on ChatGPT, a plain Explain sent by Try again right after going back online. Read the service worker line for each.
 - V12-X2a (item 2, ChatGPT): select words, click Explain: the Explain button does not come back while the popup is open (watch for a second or two; also press Shift, and click inside the popup).

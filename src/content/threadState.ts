@@ -13,8 +13,8 @@
 //
 // v12 (plan section 5): after the first explanation failed, Try again (`retry`) sends it again, at
 // level 0, as the next request: `unavailable → first`, one call per press. It is the only way out
-// of `unavailable`. A failed follow-up or Simplify needs no retry event: the question goes back in
-// the box, and Simplify is pressed again.
+// of `unavailable`. A failed follow-up or Simplify needs no retry event: its Try again (Batch A fix
+// round 2) is the same `ask` (the same question) or `press` (the same level, which did not advance).
 
 import { MAX_SIMPLICITY_LEVEL } from '@/context/levels';
 import type { FollowUpInput } from '@/context/thread';

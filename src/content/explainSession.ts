@@ -92,6 +92,8 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   // One thread state per popup; startRequest is set once the prompt is prepared.
   let thread = initialThreadState();
   let startRequest: ((send: ThreadSend) => void) | null = null;
+  /** The follow-up being sent is a Try again of a failed one (the box is cleared only if it still holds it). */
+  let retryingQuestion = false;
   const extensionAlive = deps.extensionAlive ?? (() => true);
   const online = deps.online ?? browserOnline;
 
@@ -124,25 +126,39 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
     });
   };
 
-  /** The banner for a failure at `where`: its sentence, and its button where one can work. */
-  const showBanner = (failure: ExplainFailure, where: BannerPlace): void => {
+  /**
+   * The banner for a failure at `where`: its sentence, and its button where one can work. `retry` is
+   * what Try again does there (Batch A fix round 2, I1: every place offers it for a kind whose copy
+   * says retry, `cut-short` included): the first explanation sends again; a Simplify is pressed again
+   * at the same level; a follow-up re-asks the same question. One call per press: the banner goes first.
+   */
+  const showBanner = (failure: ExplainFailure, where: BannerPlace, retry: () => void): void => {
     const copy = errorCopy(failure.kind, failure.quotaScope);
     let action: BannerAction | null = null;
     // Open settings needs the background: never offered once the extension context is gone.
     if (copy.action === 'open-settings' && extensionAlive()) {
       action = { label: ACTION_LABELS['open-settings'], run: () => openSettings(where) };
-    } else if (copy.action === 'retry' && where === 'top') {
-      // Try again only after the first explanation failed; a follow-up is re-asked from the box and a
-      // Simplify by pressing it again.
-      action = { label: ACTION_LABELS.retry, run: () => dispatch({ type: 'retry' }) };
+    } else if (copy.action === 'retry') {
+      let pressed = false;
+      action = {
+        label: ACTION_LABELS.retry,
+        run: () => {
+          if (pressed || state.closed) return;
+          pressed = true;
+          retry();
+        },
+      };
     }
     popup.showErrorBanner(copy.sentence, action, where);
   };
 
+  /** Try again on the first explanation: beginRetry (in dispatch) takes the banner away. */
+  const retryFirst = (): void => dispatch({ type: 'retry' });
+
   /** The first explanation could not be made (prepare, or its call, failed). */
   const showFirstFailure = (failure: ExplainFailure): void => {
     if (failure.kind === 'no-key') popup.showFirstRun(() => openSettings('top'), FIRST_RUN.keyUrl);
-    else showBanner(failure, 'top');
+    else showBanner(failure, 'top', retryFirst);
   };
 
   // How a failed call shows itself depends on what it was. The detail goes to the tab console.
@@ -150,13 +166,27 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
     const failure = withContext(raw);
     console.warn(`[gloss-ai] the explanation failed (${failure.kind}):`, failure.detail);
     if (send.kind === 'follow-up' && !send.regenerate) {
-      popup.failFollowUp(send.input.question);
-      showBanner(failure, 'thread-end');
+      const question = send.input.question;
+      popup.failFollowUp(question);
+      // Re-asks the same question, whatever the box now holds (a draft there is left alone).
+      showBanner(failure, 'thread-end', () => {
+        popup.clearBanner();
+        retryingQuestion = true;
+        try {
+          dispatch({ type: 'ask', question });
+        } finally {
+          retryingQuestion = false;
+        }
+      });
     } else if (send.kind === 'explanation' && send.level === 0) {
       showFirstFailure(failure);
     } else {
       popup.failRegenerate();
-      showBanner(failure, 'above-answer');
+      // The level did not advance, so a press is the same level again.
+      showBanner(failure, 'above-answer', () => {
+        popup.clearBanner();
+        dispatch({ type: 'press' });
+      });
     }
   };
 
@@ -223,7 +253,7 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
           send.kind === 'explanation'
             ? promptAtLevel(prepared.assembled, send.level)
             : followUpPrompt(prepared.assembled, send.input, send.level);
-        if (send.kind === 'follow-up' && !send.regenerate) popup.beginFollowUp(send.input.question);
+        if (send.kind === 'follow-up' && !send.regenerate) popup.beginFollowUp(send.input.question, { retry: retryingQuestion });
         else if (send.level > 0) popup.beginRegenerate(SIMPLICITY_LEVELS[send.level]!.badge);
 
         state.call?.cancel(); // the previous call has finished; nothing more may arrive from it
