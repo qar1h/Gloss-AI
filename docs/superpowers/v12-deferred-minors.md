@@ -104,3 +104,13 @@
 - Fix 1 (075056c) re-review: all three ADDRESSED, approved. New nit: in handleOpenOptions, if sendResponse itself threw inside `.then`, the `.catch` would log and answer a second time (theoretical; Chrome's sendResponse does not throw on a closed channel). Separate list (untouched code): the "Failed to fetch" / "network error" message rule in classifyThrown still applies outside the network call, so a local TypeError with that exact message would say "Couldn't reach the Gemini API" (rare, pre-existing line).
 - Task 7: complete (commits 3699cb5..075056c, review clean after fix round 1). Controller check: 1061 tests / 63 files, compile clean, build check OK, golden untouched, built manifest has options_ui.open_in_tab = true.
 - Batch A (Tasks 5, 6, 7) complete; report given to the user 2026-12-14.
+
+## Batch A decisions (user, 2026-12-14): fold into the Batch A fix round AFTER the live results (do not build before)
+- "Reading the chat…" replaced by the counts while waiting for the Gemini API: keep as is.
+- Quota, two kinds (the classifier already sets `quotaScope` from Google's quota id):
+  - Per-day (`quotaScope: 'day'`): the banner at once, NO retries in `gemini.ts` (stop on the first 429 that names a per-day quota), NO Try again. The sentence says it is the daily limit and that it resets tomorrow.
+  - Per-minute (`'minute'`): unchanged (the current retries and Try again).
+  - Ruling (controller, to confirm in the report): a 429 that names neither (`null`) keeps today's behaviour (retries, Try again, the "unnamed" sentence), because it may be per-minute. Cost if wrong: an unnamed daily limit still waits ~15–19 s before its banner.
+- A local failure before any call (`prepare`, the settings read): the sentence becomes "Something went wrong while preparing the explanation." Failures of the call itself keep their kinds' sentences.
+- "Can't explain this" reasons (a tool step, a source link, thinking text, cards, …; `explainBlockedReason` / `whyNotExplainable`): the INFO style (the ⓘ icon, normal-weight text), not the warning banner. Real failures keep the warning banner.
+- "Get a free key" at weight 500: keep.
