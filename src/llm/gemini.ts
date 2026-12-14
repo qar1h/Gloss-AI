@@ -99,10 +99,12 @@ export interface StreamStats {
   body: 'ended' | 'read-failed' | 'open';
   /** The last usageMetadata seen. */
   usage: StreamUsage | null;
+  /** The body used CR line ends (CRLF): before the fix these events were only split at the body's end. */
+  crlf: boolean;
 }
 
 export function emptyStreamStats(): StreamStats {
-  return { finishReason: null, blockReason: null, chunks: 0, chars: 0, unparsedEvents: 0, body: 'open', usage: null };
+  return { finishReason: null, blockReason: null, chunks: 0, chars: 0, unparsedEvents: 0, body: 'open', usage: null, crlf: false };
 }
 
 /**
@@ -164,7 +166,7 @@ export function streamEndLine(modelId: string, stats: StreamStats, outcome: stri
   return (
     `[gloss-ai] Gemini API stream ended (model ${modelId}): ${outcome}; ` +
     `finishReason ${stats.finishReason ?? 'none'}${stats.blockReason ? `, blockReason ${stats.blockReason}` : ''}; ` +
-    `${body}; ${stats.chunks} text chunks, ${stats.chars} characters; usage ${usage}`
+    `${body}${stats.crlf ? ' (CRLF line ends)' : ''}; ${stats.chunks} text chunks, ${stats.chars} characters; usage ${usage}`
   );
 }
 
@@ -332,7 +334,9 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
           break;
         }
 
-        buffer += decoder.decode(read.value, { stream: true });
+        const decoded = decoder.decode(read.value, { stream: true });
+        if (decoded.includes('\r')) stats.crlf = true;
+        buffer += decoded;
         const { events, rest } = splitCompleteSseEvents(buffer);
         buffer = rest;
         yield* processEvents(events);

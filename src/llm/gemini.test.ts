@@ -333,6 +333,13 @@ describe('createGeminiProvider — the stream-end line (batch A fix, item 1)', (
     expect(line).toContain('total 167');
   });
 
+  it('a CRLF body says so in the line (how the live run tells which separator Google sends)', async () => {
+    const { lines } = await run(() => rawBody(`data: ${JSON.stringify(last(ANSWER_TEXT))}\r\n\r\n`));
+    const line = lines.find((l) => l.includes('stream ended'))!;
+    expect(line).toContain('complete');
+    expect(line).toContain('body ended cleanly (CRLF line ends)');
+  });
+
   it('a cut stream: the line says cut-short and finishReason none', async () => {
     const { lines } = await run(sse(text(ANSWER_TEXT)));
     const line = lines.find((l) => l.includes('stream ended'))!;
