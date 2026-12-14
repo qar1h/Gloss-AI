@@ -11,6 +11,11 @@
 // `no-key` never comes from a response: a missing or blank key is caught before anything is sent
 // (the first-run card). `extension-updated` is a content script that outlived an extension reload
 // ("Extension context invalidated."), wherever that surfaces.
+//
+// Batch A fix: `cut-short` is a stream that ended without `finishReason: "STOP"` (gemini.ts,
+// streamVerdict), after whatever text it sent; it is never shown as a finished answer.
+// `prepare-failed` is a local failure before the Gemini API was called (the settings read, the
+// prompt's preparation, the chat index); the content session sets it, never the background.
 
 export type GeminiErrorKind =
   | 'no-key'
@@ -25,6 +30,8 @@ export type GeminiErrorKind =
   | 'connection-lost'
   | 'extension-updated'
   | 'no-text'
+  | 'cut-short'
+  | 'prepare-failed'
   | 'unknown';
 
 /** Which quota a 429 names, when its body says: the per-day free quota or a per-minute limit. */

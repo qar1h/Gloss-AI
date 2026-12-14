@@ -53,6 +53,10 @@ class FakePort implements CallPort {
     this.emit({ type: 'explain-chunk', text });
     this.emit({ type: 'explain-done' });
   }
+  /** One chunk, with no done after it (an answer still streaming, or one about to be cut). */
+  chunk(text: string): void {
+    this.emit({ type: 'explain-chunk', text });
+  }
   /** A background error, as handleExplain.ts sends it. */
   fail(kind: GeminiErrorKind, detail = 'raw detail', quotaScope: QuotaScope = null): void {
     this.emit({ type: 'explain-error', kind, quotaScope, detail });
@@ -296,6 +300,8 @@ const QUOTA_SENTENCE =
   "Too many requests to the Gemini API. Try again in a minute; if it keeps happening, today's free quota may be used up.";
 const UPDATED_SENTENCE = 'Gloss-AI was updated. Reload this tab to keep using it.';
 const UNKNOWN_SENTENCE = 'Something went wrong calling the Gemini API. Details are in the console.';
+const PREPARE_SENTENCE = 'Something went wrong while preparing the explanation.';
+const CUT_SENTENCE = 'The answer was cut short.';
 const BAD_KEY_SENTENCE = 'The Gemini API rejected the key. Paste a fresh key from Google AI Studio in settings.';
 const KEY_URL = 'https://aistudio.google.com/apikey';
 
@@ -351,12 +357,12 @@ describe('startExplainSession', () => {
   it('a prepare failure shows a banner, logs the error, and Try again prepares again (one call)', async () => {
     harness = start({ prepareThrows: new Error('index unreadable') });
     await flush();
-    const banner = `banner:top:${UNKNOWN_SENTENCE}|Try again`;
+    const banner = `banner:top:${PREPARE_SENTENCE}|Try again`;
     expect(after(banner)).toEqual([banner, 'simpler:hidden,disabled', 'composer:hidden,wait']);
     expect(log).not.toContain('connect');
     expect(log).not.toContain('record:no label');
     expect(shownText.join(' ')).not.toContain('index unreadable'); // the message is for the console
-    expect(warn.mock.calls.some((call) => call[0] === '[gloss-ai] the explanation failed (unknown):' && String(call[1]).includes('index unreadable'))).toBe(true);
+    expect(warn.mock.calls.some((call) => call[0] === '[gloss-ai] the explanation failed (prepare-failed):' && String(call[1]).includes('index unreadable'))).toBe(true);
 
     lastBannerAction!.run();
     expect(after('beginRetry').slice(0, 3)).toEqual(['beginRetry', 'simpler:shown,disabled', 'composer:hidden,wait']);
@@ -758,16 +764,16 @@ describe('startExplainSession — fix 1 (review Minors)', () => {
     }
   });
 
-  it('the same TypeError with the extension alive is unknown, with Try again', async () => {
+  it('the same TypeError with the extension alive is a local failure, with Try again', async () => {
     harness = start({ prepareThrows: new TypeError("Cannot read properties of undefined (reading 'x')") });
     await flush();
-    expect(log).toContain(`banner:top:${UNKNOWN_SENTENCE}|Try again`);
+    expect(log).toContain(`banner:top:${PREPARE_SENTENCE}|Try again`);
   });
 
   it('a local error while offline is not offline', async () => {
     harness = start({ prepareThrows: new Error('IndexedDB: the transaction was aborted'), online: false });
     await flush();
-    expect(log).toContain(`banner:top:${UNKNOWN_SENTENCE}|Try again`);
+    expect(log).toContain(`banner:top:${PREPARE_SENTENCE}|Try again`);
     expect(log.some((line) => line.includes("Couldn't reach the Gemini API"))).toBe(false);
   });
 });
@@ -795,6 +801,142 @@ describe('startExplainSession — raw details never reach the popup (ruling 5)',
       }
       // It is in the tab console instead.
       expect(warn.mock.calls.some((call) => String(call[1]).includes(body))).toBe(true);
+    }
+  });
+});
+
+
+// ---- Batch A fix round -----------------------------------------------------------------------------
+
+describe('startExplainSession — an answer cut short (batch A fix, item 1)', () => {
+  it('a fresh Explain: the banner with Try again replaces the partial text; nothing is marked finished', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.chunk('The highlighted fragment—');
+    harness.ports[0]!.fail('cut-short');
+    const banner = `banner:top:${CUT_SENTENCE}|Try again`;
+    expect(after('appendChunk:The highlighted fragment—')).toEqual([
+      'appendChunk:The highlighted fragment—',
+      banner,
+      'simpler:hidden,disabled', // no Simplify offered on a cut answer
+      'composer:hidden,wait', // no Ask a follow-up either
+    ]);
+    expect(log).not.toContain('markDone');
+  });
+
+  it('Try again after cut-short sends exactly one new call, and its finished answer is the one quoted', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.chunk('PARTIAL-');
+    harness.ports[0]!.fail('cut-short');
+    lastBannerAction!.run();
+    lastBannerAction!.run(); // a second press of the same banner sends nothing
+    await flush();
+    expect(harness.ports).toHaveLength(2);
+    expect(harness.ports[1]!.posted).toHaveLength(1);
+    expect(harness.prepareCalls).toHaveLength(1); // it was prepared: only the call is made again
+    harness.ports[1]!.answer('WHOLE-ANSWER');
+    harness.popup.ask('why?');
+    expect(harness.ports[2]!.prompt).toContain('WHOLE-ANSWER');
+    expect(harness.ports[2]!.prompt).not.toContain('PARTIAL-');
+  });
+
+  it('a Simplify cut short keeps the previous answer, with the banner by it; the cut text never enters the thread', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('OLD-ANSWER');
+    harness.popup.simpler();
+    harness.ports[1]!.chunk('CUT-SIMPLER-');
+    harness.ports[1]!.fail('cut-short');
+    expect(after('failRegenerate')).toEqual([
+      'failRegenerate',
+      `banner:above-answer:${CUT_SENTENCE}|no button`, // retried by pressing Simplify, as any failed Simplify
+      'simpler:shown,enabled',
+      'composer:button,can-send',
+    ]);
+    expect(log.filter((line) => line === 'markDone')).toHaveLength(1); // only the first answer's
+    harness.popup.ask('and then?');
+    expect(harness.ports[2]!.prompt).toContain('OLD-ANSWER');
+    expect(harness.ports[2]!.prompt).not.toContain('CUT-SIMPLER-');
+  });
+
+  it('a follow-up cut short puts its question back, with the banner by the item; the cut text never enters the thread', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('EXPLANATION-TEXT');
+    harness.popup.ask('first question?');
+    harness.ports[1]!.chunk('CUT-FOLLOW-UP-');
+    harness.ports[1]!.fail('cut-short');
+    expect(after('failFollowUp:first question?')).toEqual([
+      'failFollowUp:first question?',
+      `banner:thread-end:${CUT_SENTENCE}|no button`, // re-asked from the box, as any failed follow-up
+      'simpler:shown,enabled',
+      'composer:box,can-send',
+    ]);
+    expect(log.filter((line) => line === 'markDone')).toHaveLength(1);
+    harness.popup.ask('second question?');
+    expect(harness.ports[2]!.prompt).not.toContain('CUT-FOLLOW-UP-');
+    expect(harness.ports[2]!.prompt).not.toContain('first question?');
+  });
+});
+
+describe('startExplainSession — a failure before the call (batch A fix, item 6)', () => {
+  it('a settings read that throws: the preparing sentence, with Try again', async () => {
+    harness = start({ settingsThrows: new Error('storage is unavailable') });
+    await flush();
+    expect(log).toContain(`banner:top:${PREPARE_SENTENCE}|Try again`);
+    expect(log).not.toContain('connect');
+  });
+
+  it('prepare that throws: the preparing sentence', async () => {
+    harness = start({ prepareThrows: new Error('IndexedDB is gone') });
+    await flush();
+    expect(log).toContain(`banner:top:${PREPARE_SENTENCE}|Try again`);
+  });
+
+  it('prepare that throws a network-looking TypeError is still preparing, not offline', async () => {
+    harness = start({ prepareThrows: new TypeError('Failed to fetch') });
+    await flush();
+    expect(log).toContain(`banner:top:${PREPARE_SENTENCE}|Try again`);
+  });
+
+  it('extension-updated still wins when the extension is dead', async () => {
+    harness = start({ prepareThrows: new Error('IndexedDB is gone'), alive: false });
+    await flush();
+    expect(log).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
+  });
+
+  it('the call itself keeps its kind: an unknown failure from the background says calling the Gemini API', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('unknown');
+    expect(log).toContain(`banner:top:${UNKNOWN_SENTENCE}|Try again`);
+  });
+
+  it('a first call whose connect throws is the call, not preparing', async () => {
+    harness = start();
+    harness.throwOnConnect.add(0); // throws "Extension context invalidated."
+    await flush();
+    expect(log).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
+    expect(log.some((line) => line.includes(PREPARE_SENTENCE))).toBe(false);
+  });
+});
+
+describe('startExplainSession — the per-day quota (batch A fix, item 5)', () => {
+  it('a per-day 429: the daily-limit sentence and no Try again; per-minute and unnamed keep Try again', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('quota', 'raw detail', 'day');
+    expect(log).toContain("banner:top:You've reached the Gemini API's free daily limit. It resets tomorrow.|no button");
+    expect(lastBannerAction).toBeNull();
+
+    for (const scope of ['minute', null] as const) {
+      harness.session.close();
+      log = [];
+      harness = start();
+      await flush();
+      harness.ports[0]!.fail('quota', 'raw detail', scope);
+      expect(log.some((line) => line.startsWith('banner:top:') && line.endsWith('|Try again')), String(scope)).toBe(true);
     }
   });
 });

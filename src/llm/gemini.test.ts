@@ -19,6 +19,33 @@ const sse = (...payloads: unknown[]): Response =>
     headers: { 'Content-Type': 'text/event-stream' },
   });
 const text = (t: string) => ({ candidates: [{ content: { parts: [{ text: t }] } }] });
+/** The last chunk of a finished answer: its text, STOP and the usage, on one payload (as Gemini sends it). */
+const last = (t: string, finishReason = 'STOP', usage: Record<string, number> = {}) => ({
+  candidates: [{ content: { parts: [{ text: t }] }, finishReason }],
+  usageMetadata: usage,
+});
+/** A body made of these raw strings, one per read, then the end. */
+const rawBody = (...parts: string[]): Response =>
+  new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+        controller.close();
+      },
+    }),
+    { status: 200 },
+  );
+const quota429 = (quotaId: string | null): Response =>
+  new Response(
+    JSON.stringify({
+      error: {
+        code: 429,
+        status: 'RESOURCE_EXHAUSTED',
+        details: quotaId ? [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId }] }] : [],
+      },
+    }),
+    { status: 429 },
+  );
 
 /** fetch answers with these responses in turn (the last one repeats); returns the call count. */
 function stubFetch(...responses: (Response | Error | (() => Response))[]): { calls: () => number } {
@@ -62,7 +89,7 @@ afterEach(() => {
 
 describe('createGeminiProvider — errors (v12)', () => {
   it('streams text as before', async () => {
-    stubFetch(sse(text('Hello '), text('world')));
+    stubFetch(sse(text('Hello '), last('world')));
     expect(await collect()).toEqual({ chunks: ['Hello ', 'world'], error: null });
   });
 
@@ -74,7 +101,7 @@ describe('createGeminiProvider — errors (v12)', () => {
   });
 
   it('retries 500 the same way, and a retry that succeeds streams', async () => {
-    const fetch = stubFetch(new Response('', { status: 500 }), sse(text('ok')));
+    const fetch = stubFetch(new Response('', { status: 500 }), sse(last('ok')));
     expect(await collect()).toEqual({ chunks: ['ok'], error: null });
     expect(fetch.calls()).toBe(2);
   });
@@ -85,23 +112,31 @@ describe('createGeminiProvider — errors (v12)', () => {
     expect(fetch.calls()).toBe(1);
   });
 
-  it('429 is still retried 4 times, then quota with the scope its body names', async () => {
-    const body = JSON.stringify({
-      error: {
-        code: 429,
-        status: 'RESOURCE_EXHAUSTED',
-        details: [
-          {
-            '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
-            violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }],
-          },
-        ],
-      },
-    });
-    const fetch = stubFetch(new Response(body, { status: 429 }));
+  it('a per-minute 429 is still retried 4 times, then quota with its scope', async () => {
+    const fetch = stubFetch(quota429('GenerateRequestsPerMinutePerProjectPerModel-FreeTier'));
+    const error = expectKind((await collect()).error, 'quota');
+    expect(error.quotaScope).toBe('minute');
+    expect(fetch.calls()).toBe(5);
+  });
+
+  it('a per-day 429 is not retried: exactly one fetch, quota with scope day (batch A fix, item 5)', async () => {
+    const fetch = stubFetch(quota429('GenerateRequestsPerDayPerProjectPerModel-FreeTier'));
     const error = expectKind((await collect()).error, 'quota');
     expect(error.quotaScope).toBe('day');
+    expect(fetch.calls()).toBe(1);
+  });
+
+  it('a 429 that names no quota keeps the retries (it may be per-minute)', async () => {
+    const fetch = stubFetch(quota429(null));
+    const error = expectKind((await collect()).error, 'quota');
+    expect(error.quotaScope).toBeNull();
     expect(fetch.calls()).toBe(5);
+  });
+
+  it('a per-day 429 after a per-minute one stops at once', async () => {
+    const fetch = stubFetch(quota429('GenerateRequestsPerMinutePerProjectPerModel-FreeTier'), quota429('GenerateRequestsPerDayPerProjectPerModel-FreeTier'));
+    expect(expectKind((await collect()).error, 'quota').quotaScope).toBe('day');
+    expect(fetch.calls()).toBe(2);
   });
 
   it('a 400 API_KEY_INVALID is bad-key at once, with the raw body as its detail only', async () => {
@@ -148,9 +183,9 @@ describe('createGeminiProvider — errors (v12)', () => {
     expectKind((await collect()).error, 'no-text');
   });
 
-  it('a stop for another reason with no text is unknown, its reason in the detail', async () => {
+  it('a stop for another reason with no text is cut-short, its reason in the detail', async () => {
     stubFetch(sse({ candidates: [{ finishReason: 'OTHER' }] }));
-    expect(expectKind((await collect()).error, 'unknown').detail).toContain('OTHER');
+    expect(expectKind((await collect()).error, 'cut-short').detail).toContain('OTHER');
   });
 
   it('an abort (the popup closed) is not turned into an error kind', async () => {
@@ -159,5 +194,195 @@ describe('createGeminiProvider — errors (v12)', () => {
     stubFetch(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
     const { error } = await collect({ signal: controller.signal });
     expect(error).not.toBeInstanceOf(GeminiApiError);
+  });
+});
+
+// Batch A fix, item 1 (seen live twice: an answer cut mid-sentence shown as finished). A stream is
+// complete ONLY when the provider saw finishReason STOP; every other ending is `cut-short`, after the
+// text that did arrive. Safety reasons stay `blocked` and an empty stream with no reason `no-text`.
+describe('createGeminiProvider — a stream is complete only on STOP (batch A fix, item 1)', () => {
+  it('MAX_TOKENS on the last text chunk is cut-short, after the text was yielded', async () => {
+    stubFetch(sse(text('Here is how that plays out '), last('in a few different scenarios', 'MAX_TOKENS')));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual(['Here is how that plays out ', 'in a few different scenarios']);
+    expect(expectKind(error, 'cut-short').detail).toContain('MAX_TOKENS');
+  });
+
+  it('text, then the body ends with no finishReason: cut-short', async () => {
+    stubFetch(sse(text('The highlighted fragment—')));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual(['The highlighted fragment—']);
+    expect(expectKind(error, 'cut-short').detail).toMatch(/no finishReason/i);
+  });
+
+  it('the stream cut mid-chunk (the last event is half a JSON line, then the end): cut-short', async () => {
+    const whole = `data: ${JSON.stringify(text('First part. '))}\n\n`;
+    const half = `data: ${JSON.stringify(last('Second part.')).slice(0, 25)}`;
+    stubFetch(() => rawBody(whole, half));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual(['First part. ']);
+    expectKind(error, 'cut-short');
+  });
+
+  it('an unparsable event in the middle is cut-short even when STOP came later (text may be missing)', async () => {
+    stubFetch(() => rawBody(`data: ${JSON.stringify(text('A '))}\n\n`, 'data: {"candidates": [\n\n', `data: ${JSON.stringify(last('B'))}\n\n`));
+    expectKind((await collect()).error, 'cut-short');
+  });
+
+  it('STOP on the same payload as the last text: complete', async () => {
+    stubFetch(sse(text('Hello '), last('world.')));
+    expect(await collect()).toEqual({ chunks: ['Hello ', 'world.'], error: null });
+  });
+
+  it('STOP on a payload of its own after the text: complete', async () => {
+    stubFetch(sse(text('Hello.'), { candidates: [{ finishReason: 'STOP' }], usageMetadata: { totalTokenCount: 3 } }));
+    expect(await collect()).toEqual({ chunks: ['Hello.'], error: null });
+  });
+
+  it('SAFETY after some text is blocked (not dropped, not finished)', async () => {
+    stubFetch(sse(text('Part of an answer '), last('and more', 'SAFETY')));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual(['Part of an answer ', 'and more']);
+    expectKind(error, 'blocked');
+    stubFetch(sse(text('Part '), { candidates: [{ finishReason: 'RECITATION' }] }));
+    expectKind((await collect()).error, 'blocked');
+  });
+
+  it('OTHER, FINISH_REASON_UNSPECIFIED and an unknown reason after text are cut-short', async () => {
+    for (const reason of ['OTHER', 'FINISH_REASON_UNSPECIFIED', 'SOMETHING_NEW']) {
+      stubFetch(sse(text('Some '), last('text', reason)));
+      expect(expectKind((await collect()).error, 'cut-short').detail, reason).toContain(reason);
+    }
+  });
+
+  it('no text and no reason at all stays no-text', async () => {
+    stubFetch(sse({ usageMetadata: { promptTokenCount: 5 } }));
+    expectKind((await collect()).error, 'no-text');
+  });
+
+  it('the newer delta shape has no end marker: a delta stream without STOP is cut-short (no invented end)', async () => {
+    stubFetch(sse({ delta: { type: 'text', text: 'Hi' } }));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual(['Hi']);
+    expectKind(error, 'cut-short');
+  });
+
+  it('SSE events separated by \\r\\n\\r\\n are parsed, and each streams as it arrives', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
+    stubFetch(() => new Response(body, { status: 200 }));
+    const provider = createGeminiProvider('key', 'model', { sleep: async () => undefined, online: () => true });
+    const iterator = provider.streamExplain('prompt', new AbortController().signal);
+    const encode = (s: string) => new TextEncoder().encode(s);
+    // The separator split across two reads (\r\n | \r\n) must still end the event.
+    controller.enqueue(encode(`data: ${JSON.stringify(text('Hello '))}\r\n`));
+    controller.enqueue(encode(`\r\ndata: ${JSON.stringify(last('world'))}\r`));
+    const first = await Promise.race([
+      iterator.next(),
+      new Promise<'still waiting'>((resolve) => setTimeout(() => resolve('still waiting'), 200)),
+    ]);
+    expect(first).toEqual({ done: false, value: 'Hello ' }); // before the body ended
+    controller.enqueue(encode('\n\r\n'));
+    controller.close();
+    expect(await iterator.next()).toEqual({ done: false, value: 'world' });
+    expect(await iterator.next()).toEqual({ done: true, value: undefined });
+  });
+});
+
+// Item 1, logging: one [gloss-ai] line in the service worker console at EVERY stream end, success or
+// not, never gated by the debug toggle, and never with any answer or prompt text in it.
+describe('createGeminiProvider — the stream-end line (batch A fix, item 1)', () => {
+  const PROMPT_TEXT = 'SECRET-PROMPT-WORDS';
+  const ANSWER_TEXT = 'SECRET-ANSWER-WORDS';
+
+  async function run(response: Response | (() => Response)): Promise<{ lines: string[]; error: unknown }> {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    stubFetch(response);
+    const provider = createGeminiProvider('key', 'gemini-test-model', { sleep: async () => undefined, online: () => true });
+    let error: unknown = null;
+    try {
+      for await (const chunk of provider.streamExplain(PROMPT_TEXT, new AbortController().signal)) void chunk;
+    } catch (e) {
+      error = e;
+    }
+    const lines = [...info.mock.calls, ...warn.mock.calls, ...log.mock.calls].map((call) => call.map(String).join(' '));
+    info.mockRestore();
+    warn.mockRestore();
+    log.mockRestore();
+    return { lines, error };
+  }
+
+  it('a complete stream: one info line with the model, STOP, a clean end, the counts and the usage', async () => {
+    const usage = { promptTokenCount: 120, candidatesTokenCount: 40, thoughtsTokenCount: 7, totalTokenCount: 167 };
+    const { lines } = await run(sse(text(`${ANSWER_TEXT} `), last(ANSWER_TEXT, 'STOP', usage)));
+    const ends = lines.filter((line) => line.includes('stream ended'));
+    expect(ends).toHaveLength(1);
+    const line = ends[0]!;
+    expect(line).toMatch(/^\[gloss-ai\] /);
+    expect(line).toContain('gemini-test-model');
+    expect(line).toContain('complete');
+    expect(line).toContain('finishReason STOP');
+    expect(line).toContain('body ended cleanly');
+    expect(line).toContain('2 text chunks');
+    expect(line).toContain(`${ANSWER_TEXT.length * 2 + 1} characters`);
+    expect(line).toContain('prompt 120');
+    expect(line).toContain('candidates 40');
+    expect(line).toContain('thoughts 7');
+    expect(line).toContain('total 167');
+  });
+
+  it('a cut stream: the line says cut-short and finishReason none', async () => {
+    const { lines } = await run(sse(text(ANSWER_TEXT)));
+    const line = lines.find((l) => l.includes('stream ended'))!;
+    expect(line).toContain('cut-short');
+    expect(line).toContain('finishReason none');
+    expect(line).toContain('usage none');
+  });
+
+  it('a partial last event: the line says the body did not end cleanly', async () => {
+    const { lines } = await run(() => rawBody(`data: ${JSON.stringify(text(ANSWER_TEXT))}\n\n`, `data: {"candidates":[{"content":{"parts":[{"text":"${ANSWER_TEXT}`));
+    const line = lines.find((l) => l.includes('stream ended'))!;
+    expect(line).toContain('cut-short');
+    expect(line).toMatch(/body ended with 1 unparsed event/);
+  });
+
+  it('a read error mid-stream is logged too', async () => {
+    const { lines, error } = await run(
+      () =>
+        new Response(
+          new ReadableStream({
+            pulls: 0,
+            pull(this: { pulls: number }, controller: ReadableStreamDefaultController<Uint8Array>) {
+              if (this.pulls++ === 0) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(text(ANSWER_TEXT))}\n\n`));
+              else controller.error(new TypeError('network error'));
+            },
+          } as UnderlyingDefaultSource<Uint8Array> & { pulls: number }),
+          { status: 200 },
+        ),
+    );
+    expectKind(error, 'offline');
+    const line = lines.find((l) => l.includes('stream ended'))!;
+    expect(line).toContain('offline');
+    expect(line).toMatch(/body read failed/);
+  });
+
+  it('never logs the prompt or any answer text, in any line, whatever happens', async () => {
+    const bodies: (Response | (() => Response))[] = [
+      sse(text(ANSWER_TEXT), last(ANSWER_TEXT)),
+      sse(text(ANSWER_TEXT)),
+      () => rawBody(`data: ${JSON.stringify(text(ANSWER_TEXT))}\n\n`, `data: {"candidates":[{"content":{"parts":[{"text":"${ANSWER_TEXT}`),
+      sse(text(ANSWER_TEXT), last(ANSWER_TEXT, 'SAFETY')),
+      sse({ candidates: [{ content: { parts: [{ thought: true }] } }], note: ANSWER_TEXT }),
+    ];
+    for (const body of bodies) {
+      const { lines } = await run(body);
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect(line).not.toContain(ANSWER_TEXT);
+        expect(line).not.toContain(PROMPT_TEXT);
+      }
+    }
   });
 });

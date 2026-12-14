@@ -19,6 +19,8 @@ const ALL_KINDS: GeminiErrorKind[] = [
   'connection-lost',
   'extension-updated',
   'no-text',
+  'cut-short',
+  'prepare-failed',
   'unknown',
 ];
 
@@ -47,6 +49,8 @@ describe('errorCopy (D6)', () => {
       'connection-lost': { sentence: 'Lost the connection to the extension. Reload this tab and try again.', action: null },
       'extension-updated': { sentence: 'Gloss-AI was updated. Reload this tab to keep using it.', action: null },
       'no-text': { sentence: 'The Gemini API sent back an empty answer.', action: 'retry' },
+      'cut-short': { sentence: 'The answer was cut short.', action: 'retry' },
+      'prepare-failed': { sentence: 'Something went wrong while preparing the explanation.', action: 'retry' },
       unknown: { sentence: 'Something went wrong calling the Gemini API. Details are in the console.', action: 'retry' },
     });
   });
@@ -56,9 +60,10 @@ describe('errorCopy (D6)', () => {
       sentence: "Too many requests: you reached the Gemini API's per-minute limit. Try again in a minute.",
       action: 'retry',
     });
+    // Batch A fix, item 5: the daily limit, when it resets, and no Try again (nothing to retry today).
     expect(errorCopy('quota', 'day')).toEqual({
-      sentence: "Too many requests to the Gemini API: today's free quota is used up.",
-      action: 'retry',
+      sentence: "You've reached the Gemini API's free daily limit. It resets tomorrow.",
+      action: null,
     });
     // A scope means nothing for another kind.
     expect(errorCopy('server', 'day')).toEqual(errorCopy('server', null));
@@ -83,7 +88,8 @@ describe('errorCopy (D6)', () => {
     ];
     for (const text of strings) expect(text, text).not.toMatch(BARE_GEMINI);
     // Every API error names the Gemini API (not the site, not bare "Gemini").
-    const apiKinds = ALL_KINDS.filter((k) => !['connection-lost', 'extension-updated'].includes(k));
+    // cut-short and prepare-failed are about the answer and our own preparation, not the API's wording.
+    const apiKinds = ALL_KINDS.filter((k) => !['connection-lost', 'extension-updated', 'cut-short', 'prepare-failed'].includes(k));
     for (const kind of apiKinds) expect(errorCopy(kind, null).sentence).toContain('Gemini API');
   });
 });

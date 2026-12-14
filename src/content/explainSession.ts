@@ -20,6 +20,13 @@
 // and is never offered Open settings, which needs the background. Try again appears only after the
 // first explanation failed; it reuses this popup (the box and its draft stay, M2) and is one call per
 // press (or, if preparing failed, prepares again and makes that one call).
+//
+// Batch A fix: a failure before the first call is started (the settings read, prepare, the chat
+// index) is `prepare-failed` ("Something went wrong while preparing the explanation."), unless the
+// extension is gone. An answer the background reports `cut-short` (no STOP from the Gemini API) takes
+// the same path as any failure after some chunks: a fresh Explain's partial text is replaced by the
+// banner, a Simplify restores the previous answer, a follow-up's turn is removed; it is never marked
+// done, so it never enters the thread.
 
 import type { PreparedExplain } from '@/context/gather';
 import { finalizeFocal } from '@/context/focal';
@@ -191,6 +198,9 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
 
   /** Reads the settings, prepares the prompt and sends the first explanation as `request`. */
   async function run(request: number): Promise<void> {
+    // Until the first call is started, a failure is our own preparation's, not the Gemini API's
+    // (batch A fix, item 6): it says so, unless the extension itself is gone (extension-updated wins).
+    let calling = false;
     try {
       const settings = await deps.getSettings();
       if (state.closed) return;
@@ -243,10 +253,13 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
           console.warn('[gloss-ai] could not record the prompt for __glossLastPrompt():', error);
         }
       };
+      calling = true;
       startRequest({ kind: 'explanation', level: 0, request });
     } catch (error) {
       if (state.closed) return;
-      showFailure({ kind: 'explanation', level: 0, request }, thrownFailure(error));
+      const failure = thrownFailure(error);
+      const local = !calling && failure.kind !== 'extension-updated';
+      showFailure({ kind: 'explanation', level: 0, request }, local ? { ...failure, kind: 'prepare-failed', quotaScope: null } : failure);
       dispatch({ type: 'error', request });
     }
   }

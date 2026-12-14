@@ -8,9 +8,26 @@
 // classic `{ candidates: [{ content: { parts: [{ text }] } }] }` shape or the newer
 // content-event shape `{ delta: { type: 'text', text } }` (skipping non-text deltas like
 // `thought_summary`), so it keeps working across that change.
+//
+// Batch A fix (item 1, seen live twice: an answer cut mid-sentence shown as finished): a stream is
+// complete ONLY when a payload said `finishReason: "STOP"`. Every other ending is `cut-short`, after
+// whatever text arrived: MAX_TOKENS, OTHER, an unknown reason, no reason at all (the body simply
+// ended), or an event that could not be parsed (half a JSON line at a cut). The safety reasons and
+// `promptFeedback.blockReason` stay `blocked`, also after some text; a stream with no text and no
+// reason stays `no-text`. The finishReason is read from EVERY payload, also the ones carrying text
+// (Gemini puts it on the last text chunk). At every stream end, one [gloss-ai] line goes to the
+// service worker console (streamEndLine): the model, the finishReason, how the body ended, the
+// counts and the usage, never any prompt or answer text.
 
 import type { LLMProvider } from './provider';
-import { browserOnline, classifyHttpError, classifyThrown, GeminiApiError, thrownMessage } from './geminiErrors';
+import {
+  browserOnline,
+  classifyHttpError,
+  classifyThrown,
+  GeminiApiError,
+  thrownMessage,
+  type GeminiErrorKind,
+} from './geminiErrors';
 
 /** Single place to change the model id. Verify current free-tier Flash model ids in Google AI Studio. */
 export const DEFAULT_MODEL_ID = 'gemini-3.5-flash-lite';
@@ -37,6 +54,9 @@ function extractTextFromSseData(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null;
   const obj = payload as Record<string, unknown>;
 
+  // The newer shape has no known finishReason equivalent, and none is invented here (ruling, item 1):
+  // a delta-shape stream never sees STOP, so it ends `cut-short`. That fails in the visible direction
+  // if Google ever switches to it; teach streamVerdict its real end marker then.
   const delta = obj.delta as Record<string, unknown> | undefined;
   if (delta && delta.type === 'text' && typeof delta.text === 'string') {
     return delta.text;
@@ -53,47 +73,143 @@ function extractTextFromSseData(payload: unknown): string | null {
   return null;
 }
 
-const BENIGN_FINISH_REASONS = new Set(['STOP', 'MAX_TOKENS']);
-/** finishReasons that are the API's content filters declining (the `blocked` kind); any other is `unknown`. */
+/** finishReasons that are the API's content filters declining (the `blocked` kind). */
 const SAFETY_FINISH_REASONS = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION', 'IMAGE_SAFETY']);
 
-interface BlockReason {
-  /** For the console. */
-  detail: string;
-  /** The API's content filters declined (`blocked`), rather than stopping for another reason. */
-  safety: boolean;
+/** The token counts of `usageMetadata`, as far as the payload gave them. */
+export interface StreamUsage {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  totalTokenCount?: number;
 }
 
-/** If the Gemini API blocked or cut off generation, say why — so a failure is diagnosable instead of silent. */
-function extractBlockReason(payload: unknown): BlockReason | null {
-  if (!payload || typeof payload !== 'object') return null;
+/** What one stream did, for the verdict and the stream-end line. Counts and reasons only: never any text. */
+export interface StreamStats {
+  /** The last finishReason any payload carried (null: none did). */
+  finishReason: string | null;
+  /** `promptFeedback.blockReason`, if a payload carried one. */
+  blockReason: string | null;
+  /** The number of text pieces yielded, and their characters in all. */
+  chunks: number;
+  chars: number;
+  /** `data:` lines that were not JSON (a cut mid-line, or garbage): text may be missing. */
+  unparsedEvents: number;
+  /** The body: read to its end, the read failed, or it was never finished (an abort, a stop by the caller). */
+  body: 'ended' | 'read-failed' | 'open';
+  /** The last usageMetadata seen. */
+  usage: StreamUsage | null;
+}
+
+export function emptyStreamStats(): StreamStats {
+  return { finishReason: null, blockReason: null, chunks: 0, chars: 0, unparsedEvents: 0, body: 'open', usage: null };
+}
+
+/**
+ * How a stream that was read to its end came out: null when it is complete (STOP, every event parsed,
+ * and some text), else the failure. Pure.
+ */
+export function streamVerdict(stats: StreamStats): { kind: GeminiErrorKind; detail: string } | null {
+  if (stats.blockReason) {
+    return { kind: 'blocked', detail: `The Gemini API blocked the request before answering (${stats.blockReason}).` };
+  }
+  const reason = stats.finishReason;
+  if (reason && SAFETY_FINISH_REASONS.has(reason)) {
+    return { kind: 'blocked', detail: `The Gemini API stopped the answer with its safety filter (${reason}), after ${stats.chunks} text chunks.` };
+  }
+  if (reason === 'STOP' && stats.unparsedEvents === 0) {
+    if (stats.chunks === 0) {
+      return { kind: 'no-text', detail: 'The Gemini API returned no text. Turn on debug mode and check the background console for details.' };
+    }
+    return null;
+  }
+  if (reason === null && stats.chunks === 0 && stats.unparsedEvents === 0) {
+    return { kind: 'no-text', detail: 'The Gemini API returned no text and no finishReason.' };
+  }
+  const why =
+    stats.unparsedEvents > 0
+      ? `${stats.unparsedEvents} event(s) could not be parsed (finishReason ${reason ?? 'none'})`
+      : reason === null
+        ? 'the body ended with no finishReason'
+        : `finishReason ${reason}`;
+  return { kind: 'cut-short', detail: `The Gemini API answer was cut short: ${why}, after ${stats.chunks} text chunks (${stats.chars} characters).` };
+}
+
+/** The usage counts the line reports, in this order. */
+const USAGE_FIELDS: [keyof StreamUsage, string][] = [
+  ['promptTokenCount', 'prompt'],
+  ['candidatesTokenCount', 'candidates'],
+  ['thoughtsTokenCount', 'thoughts'],
+  ['totalTokenCount', 'total'],
+];
+
+/**
+ * The service worker's line at every stream end (item 1): built only from counts, reasons and the
+ * model id, so no prompt or answer text can reach it. Pure.
+ */
+export function streamEndLine(modelId: string, stats: StreamStats, outcome: string): string {
+  const body =
+    stats.body === 'read-failed'
+      ? 'body read failed'
+      : stats.body === 'open'
+        ? 'body not read to its end'
+        : stats.unparsedEvents > 0
+          ? `body ended with ${stats.unparsedEvents} unparsed event${stats.unparsedEvents === 1 ? '' : 's'}`
+          : 'body ended cleanly';
+  const usage = stats.usage
+    ? USAGE_FIELDS.filter(([field]) => typeof stats.usage![field] === 'number')
+        .map(([field, label]) => `${label} ${stats.usage![field]}`)
+        .join(', ') || 'none'
+    : 'none';
+  return (
+    `[gloss-ai] Gemini API stream ended (model ${modelId}): ${outcome}; ` +
+    `finishReason ${stats.finishReason ?? 'none'}${stats.blockReason ? `, blockReason ${stats.blockReason}` : ''}; ` +
+    `${body}; ${stats.chunks} text chunks, ${stats.chars} characters; usage ${usage}`
+  );
+}
+
+/** Reads one payload's finishReason, blockReason and usage into `stats`. True when it carried any of them. */
+function recordEndSignals(payload: unknown, stats: StreamStats): boolean {
+  if (!payload || typeof payload !== 'object') return false;
   const obj = payload as Record<string, unknown>;
+  let any = false;
 
   const promptFeedback = obj.promptFeedback as Record<string, unknown> | undefined;
   if (typeof promptFeedback?.blockReason === 'string') {
-    return { detail: `The Gemini API blocked the request before answering (${promptFeedback.blockReason}).`, safety: true };
+    stats.blockReason = promptFeedback.blockReason;
+    any = true;
   }
-
   const candidates = obj.candidates as Array<Record<string, unknown>> | undefined;
   const finishReason = candidates?.[0]?.finishReason;
-  if (typeof finishReason === 'string' && !BENIGN_FINISH_REASONS.has(finishReason)) {
-    return {
-      detail: `The Gemini API stopped without a full answer (${finishReason}).`,
-      safety: SAFETY_FINISH_REASONS.has(finishReason),
-    };
+  if (typeof finishReason === 'string') {
+    stats.finishReason = finishReason;
+    any = true;
   }
-
-  return null;
+  const usage = obj.usageMetadata as Record<string, unknown> | undefined;
+  if (usage && typeof usage === 'object') {
+    const counts: StreamUsage = {};
+    for (const [field] of USAGE_FIELDS) if (typeof usage[field] === 'number') counts[field] = usage[field] as number;
+    stats.usage = counts;
+    any = true;
+  }
+  return any;
 }
 
+/**
+ * Complete events in `buffer`, and what is left. Line ends are CRLF, CR or LF (the SSE spec allows all
+ * three), so an event ends at a blank line in any of them; a CR at the very end is kept, as it may be
+ * the first half of a CRLF split across two reads.
+ */
 function splitCompleteSseEvents(buffer: string): { events: string[]; rest: string } {
-  const events = buffer.split('\n\n');
+  const normalised = buffer.replace(/\r\n/g, '\n').replace(/\r(?!$)/g, '\n');
+  const events = normalised.split('\n\n');
   const rest = events.pop() ?? '';
   return { events, rest };
 }
 
 function dataLinesFrom(event: string): string[] {
   return event
+    .replace(/\r/g, '')
     .split('\n')
     .filter((line) => line.startsWith('data:'))
     .map((line) => line.slice('data:'.length).trim());
@@ -125,14 +241,17 @@ async function openStream(
 
     if (response.ok) return response;
 
-    const retries = response.status === 429 ? MAX_RETRIES : RETRIED_SERVER_STATUSES.has(response.status) ? MAX_SERVER_RETRIES : 0;
+    // The body is read and classified BEFORE deciding to retry (batch A fix, item 5): a 429 that names
+    // the per-day quota is not retried (waiting will not help until tomorrow), so its banner shows at once.
+    const errorBody = await response.text().catch(() => '');
+    const { kind, quotaScope } = classifyHttpError(response.status, errorBody);
+    const perDay = kind === 'quota' && quotaScope === 'day';
+    const retries = perDay ? 0 : response.status === 429 ? MAX_RETRIES : RETRIED_SERVER_STATUSES.has(response.status) ? MAX_SERVER_RETRIES : 0;
     if (attempt < retries) {
       await wait(backoffDelay(attempt));
       continue;
     }
 
-    const errorBody = await response.text().catch(() => '');
-    const { kind, quotaScope } = classifyHttpError(response.status, errorBody);
     throw new GeminiApiError(kind, `HTTP ${response.status}: ${errorBody || response.statusText}`, quotaScope);
   }
 }
@@ -158,11 +277,11 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
     const body = response.body;
     if (!body) throw new GeminiApiError('unknown', 'The Gemini API response had no readable body.');
 
+    const stats = emptyStreamStats();
+    let outcome: string | null = null;
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    let yieldedAny = false;
-    let blockReason: BlockReason | null = null;
 
     function* processEvents(events: string[]): Generator<string> {
       for (const event of events) {
@@ -173,22 +292,23 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
           try {
             payload = JSON.parse(dataLine);
           } catch {
-            console.warn('[gloss-ai] could not parse a Gemini API SSE data line:', dataLine);
+            // Its length only: the line holds answer text, which never goes to a log.
+            stats.unparsedEvents++;
+            console.warn(`[gloss-ai] could not parse a Gemini API SSE data line (${dataLine.length} characters).`);
             continue;
           }
 
+          // The end signals first, from EVERY payload: Gemini puts finishReason on the last text chunk.
+          const signals = recordEndSignals(payload, stats);
           const text = extractTextFromSseData(payload);
           if (text) {
-            yieldedAny = true;
+            stats.chunks++;
+            stats.chars += text.length;
             yield text;
-            continue;
-          }
-
-          const reason = extractBlockReason(payload);
-          if (reason) {
-            blockReason = reason;
-          } else {
-            console.warn('[gloss-ai] Gemini API SSE payload had no recognized text or block reason:', payload);
+          } else if (!signals) {
+            // Its keys only, never its values.
+            const keys = payload && typeof payload === 'object' ? Object.keys(payload).join(', ') : typeof payload;
+            console.warn(`[gloss-ai] a Gemini API SSE payload had no text, finishReason or usage (keys: ${keys}).`);
           }
         }
       }
@@ -196,28 +316,50 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
+        let read: ReadableStreamReadResult<Uint8Array>;
+        try {
+          read = await reader.read();
+        } catch (error) {
+          stats.body = 'read-failed';
+          throw error;
+        }
+        if (read.done) {
+          stats.body = 'ended';
           // Flush whatever's left in the buffer — the final event isn't guaranteed
           // to be followed by a trailing blank line before the connection closes.
+          buffer += decoder.decode();
           if (buffer.trim()) yield* processEvents([buffer]);
           break;
         }
 
-        buffer += decoder.decode(value, { stream: true });
+        buffer += decoder.decode(read.value, { stream: true });
         const { events, rest } = splitCompleteSseEvents(buffer);
         buffer = rest;
         yield* processEvents(events);
       }
+
+      const verdict = streamVerdict(stats);
+      if (verdict) {
+        outcome = verdict.kind;
+        throw new GeminiApiError(verdict.kind, verdict.detail);
+      }
+      outcome = 'complete';
+    } catch (error) {
+      if (outcome === null) {
+        outcome = signal.aborted
+          ? 'aborted'
+          : error instanceof GeminiApiError
+            ? error.kind
+            : classifyThrown(error, online(), { network: true });
+      }
+      throw error;
     } finally {
       reader.releaseLock();
-    }
-
-    if (!yieldedAny) {
-      // Set inside processEvents, which TypeScript's narrowing does not follow.
-      const reason = blockReason as BlockReason | null;
-      if (reason) throw new GeminiApiError(reason.safety ? 'blocked' : 'unknown', reason.detail);
-      throw new GeminiApiError('no-text', 'The Gemini API returned no text. Turn on debug mode and check the background console for details.');
+      // Every end, success or not, whatever the debug toggle says (item 1). A stop by the caller
+      // (the generator returned early) leaves `outcome` null.
+      const line = streamEndLine(modelId, stats, outcome ?? (signal.aborted ? 'aborted' : 'stopped by the caller'));
+      if (outcome === 'complete') console.info(line);
+      else console.warn(line);
     }
   }
 }

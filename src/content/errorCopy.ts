@@ -33,7 +33,8 @@ export const FIRST_RUN = {
 const QUOTA: Record<'day' | 'minute' | 'unnamed', string> = {
   unnamed: "Too many requests to the Gemini API. Try again in a minute; if it keeps happening, today's free quota may be used up.",
   minute: "Too many requests: you reached the Gemini API's per-minute limit. Try again in a minute.",
-  day: "Too many requests to the Gemini API: today's free quota is used up.",
+  // Batch A fix, item 5: the per-day quota is not retried and has no Try again (it resets tomorrow).
+  day: "You've reached the Gemini API's free daily limit. It resets tomorrow.",
 };
 
 const COPY: Record<Exclude<GeminiErrorKind, 'quota'>, ErrorCopy> = {
@@ -52,10 +53,14 @@ const COPY: Record<Exclude<GeminiErrorKind, 'quota'>, ErrorCopy> = {
   // The extension context is gone: nothing that needs the background (Open settings) can work.
   'extension-updated': { sentence: 'Gloss-AI was updated. Reload this tab to keep using it.', action: null },
   'no-text': { sentence: 'The Gemini API sent back an empty answer.', action: 'retry' },
+  // Batch A fix: an answer that ended without the API's STOP is never shown as finished (item 1).
+  'cut-short': { sentence: 'The answer was cut short.', action: 'retry' },
+  // Batch A fix, item 6: a local failure before the Gemini API was called (settings, prepare, the index).
+  'prepare-failed': { sentence: 'Something went wrong while preparing the explanation.', action: 'retry' },
   unknown: { sentence: 'Something went wrong calling the Gemini API. Details are in the console.', action: 'retry' },
 };
 
 export function errorCopy(kind: GeminiErrorKind, quotaScope: QuotaScope): ErrorCopy {
-  if (kind === 'quota') return { sentence: QUOTA[quotaScope ?? 'unnamed'], action: 'retry' };
+  if (kind === 'quota') return { sentence: QUOTA[quotaScope ?? 'unnamed'], action: quotaScope === 'day' ? null : 'retry' };
   return COPY[kind];
 }
