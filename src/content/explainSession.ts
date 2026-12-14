@@ -22,7 +22,6 @@ import type { FocalInput, RawFocal } from '@/context/types';
 import type { Settings } from '@/options/storage';
 import { startExplainCall, type CallPort, type ExplainCall } from './explainCall';
 import {
-  composerView,
   describeSend,
   initialThreadState,
   simplerButtonView,
@@ -87,7 +86,7 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
     const result = threadReduce(thread, event);
     thread = result.state;
     popup.setSimplerButton(simplerButtonView(thread));
-    popup.setComposer(composerView(thread));
+    popup.setComposer(thread);
     const send = result.send;
     if (!send || !startRequest) return;
     try {
@@ -109,7 +108,7 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
     { theme: input.theme, quote: input.selectionText },
   );
   popup.setSimplerButton(simplerButtonView(thread));
-  popup.setComposer(composerView(thread));
+  popup.setComposer(thread);
 
   async function run(): Promise<void> {
     try {

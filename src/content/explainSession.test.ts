@@ -14,6 +14,7 @@ import type { FocalInput, RawFocal } from '@/context/types';
 import type { CallPort } from './explainCall';
 import type { PopupHandle, PopupHandlers } from './ui/popup';
 import { startExplainSession, type ExplainSession, type SessionDeps } from './explainSession';
+import { composerView } from './threadState';
 
 /** Everything the session did, in order, across the popup, the ports and the recorder. */
 let log: string[];
@@ -60,7 +61,11 @@ function fakePopup() {
     markDone: () => void log.push('markDone'),
     showError: (message) => void log.push(`showError:${message}`),
     setSimplerButton: (view) => void log.push(`simpler:${view.visible ? 'shown' : 'hidden'},${view.enabled ? 'enabled' : 'disabled'}`),
-    setComposer: (view) => void log.push(`composer:${view.visible ? 'shown' : 'hidden'},${view.canSend ? 'can-send' : 'wait'}`),
+    // What the footer would show in a popup whose box was never opened (the box flags are the popup's).
+    setComposer: (thread) => {
+      const view = composerView(thread, { boxOpened: false, sentAny: false });
+      log.push(`composer:${view.mode},${view.canSend ? 'can-send' : 'wait'}`);
+    },
     beginRegenerate: (title) => void log.push(`beginRegenerate:${title}`),
     failRegenerate: (message) => void log.push(`failRegenerate:${message}`),
     beginFollowUp: (question) => void log.push(`beginFollowUp:${question}`),
@@ -202,7 +207,7 @@ afterEach(() => {
 describe('startExplainSession', () => {
   it('opens the popup, prepares with the click-time chat id, and sends the level-0 prompt', async () => {
     harness = start();
-    expect(log.slice(0, 3)).toEqual(['open', 'simpler:shown,disabled', 'composer:shown,wait']);
+    expect(log.slice(0, 3)).toEqual(['open', 'simpler:shown,disabled', 'composer:hidden,wait']);
     await flush();
     expect(harness.prepareCalls).toHaveLength(1);
     expect(harness.prepareCalls[0]!.conversationId).toBe('chat-1');
@@ -282,7 +287,7 @@ describe('startExplainSession', () => {
       'markDone',
       'note:Whole indexed chat included · 3 messages indexed',
       'simpler:shown,enabled',
-      'composer:shown,can-send',
+      'composer:button,can-send',
     ]);
   });
 
@@ -293,7 +298,7 @@ describe('startExplainSession', () => {
     harness.popup.ask('  why does it matter?  ');
     expect(after('simpler:shown,disabled')).toEqual([
       'simpler:shown,disabled',
-      'composer:shown,wait',
+      'composer:box,wait',
       'beginFollowUp:why does it matter?',
       'connect',
       'record:no label',
@@ -311,7 +316,7 @@ describe('startExplainSession', () => {
     expect(after('failFollowUp:server error|first question?')).toEqual([
       'failFollowUp:server error|first question?',
       'simpler:shown,enabled',
-      'composer:shown,can-send',
+      'composer:button,can-send', // the real popup keeps its box: a question was sent from it
     ]);
     // The failed turn is not in the thread: the next follow-up's prompt does not quote it.
     harness.popup.ask('second question?');
@@ -331,7 +336,7 @@ describe('startExplainSession', () => {
     expect(after('failRegenerate:quota exceeded')).toEqual([
       'failRegenerate:quota exceeded',
       'simpler:shown,enabled',
-      'composer:shown,can-send',
+      'composer:button,can-send',
     ]);
     // The level did not advance: a press retries level 1, and a follow-up still quotes the old answer.
     harness.popup.simpler();

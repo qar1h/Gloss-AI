@@ -69,9 +69,22 @@ export interface SimplerButtonView {
   title: string;
 }
 
+/**
+ * What the popup's footer shows beside the context line (v12 section 11):
+ *   hidden — neither the Ask a follow-up button nor the box;
+ *   button — the Ask a follow-up button (the box is hidden until asked for);
+ *   box    — the follow-up box.
+ * `canSend`: a question typed in the box may be sent now.
+ */
 export interface ComposerView {
-  visible: boolean;
+  mode: 'hidden' | 'button' | 'box';
   canSend: boolean;
+}
+
+/** The popup's own flags, per popup: the box was opened (and not closed again), a question was sent. */
+export interface ComposerUi {
+  boxOpened: boolean;
+  sentAny: boolean;
 }
 
 export function initialThreadState(): ThreadState {
@@ -176,8 +189,24 @@ export function describeSend(send: ThreadSend): string {
   return ` (follow-up ${send.followUpNumber}, ${send.regenerate ? 'Simpler, ' : ''}${level})`;
 }
 
-/** The text box can be typed in while an answer streams; only sending waits. */
-export function composerView(state: ThreadState): ComposerView {
-  if (state.phase === 'unavailable') return { visible: false, canSend: false };
-  return { visible: true, canSend: state.phase === 'idle' };
+/**
+ * The follow-up box is hidden until asked for (v12 section 11). Nothing while the first explanation
+ * loads or streams, nor once it failed; then the Ask a follow-up button, which the popup swaps for
+ * the box (`boxOpened`). After a question was sent the box stays for the rest of the popup. Simplify
+ * leaves it as it is: it never opens the box. Typing is allowed while an answer streams; only sending
+ * waits.
+ */
+export function composerView(state: ThreadState, ui: ComposerUi): ComposerView {
+  switch (state.phase) {
+    case 'first':
+    case 'unavailable':
+      // Task 7: its error banner and its first-run card show neither, as this failed first
+      // explanation does; a state that needs a fix first belongs here.
+      return { mode: 'hidden', canSend: false };
+    case 'asking':
+      return { mode: 'box', canSend: false };
+    case 'idle':
+    case 'regenerating':
+      return { mode: ui.boxOpened || ui.sentAny ? 'box' : 'button', canSend: state.phase === 'idle' };
+  }
 }

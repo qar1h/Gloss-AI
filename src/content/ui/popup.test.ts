@@ -5,6 +5,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseHTML } from 'linkedom';
 import type { PopupHandle, PopupHandlers } from './popup';
+import { initialThreadState, threadReduce, type ThreadEvent, type ThreadState } from '../threadState';
 
 let popup: PopupHandle;
 let container: HTMLElement;
@@ -67,12 +68,38 @@ function fire(target: EventTarget, type: string, props: Record<string, unknown> 
   return event;
 }
 
-/** An open popup whose first explanation has finished. */
-function explained(text = 'The original explanation.'): void {
+/** A thread state after these events (the real reducer). */
+function threadAfter(...events: ThreadEvent[]): ThreadState {
+  return events.reduce((state, event) => threadReduce(state, event).state, initialThreadState());
+}
+const DONE0: ThreadEvent = { type: 'done', request: 0, text: 'x' };
+const THREAD = {
+  loading: () => initialThreadState(),
+  idle: () => threadAfter(DONE0),
+  asking: () => threadAfter(DONE0, { type: 'ask', question: 'q' }),
+  regenerating: () => threadAfter(DONE0, { type: 'press' }),
+  failed: () => threadAfter({ type: 'error', request: 0 }),
+};
+
+const askButton = () => container.querySelector('.popup-ask') as HTMLButtonElement;
+const composerEl = () => container.querySelector('.popup-composer') as HTMLElement;
+/** What the footer shows beside the context line. */
+function footerMode(): 'hidden' | 'button' | 'box' | 'both' {
+  if (!askButton().hidden && !composerEl().hidden) return 'both';
+  if (!askButton().hidden) return 'button';
+  return composerEl().hidden ? 'hidden' : 'box';
+}
+
+/**
+ * An open popup whose first explanation has finished; with `box` (the default) the follow-up box was
+ * opened from its Ask a follow-up button, as the user would before typing.
+ */
+function explained(text = 'The original explanation.', box = true): void {
   popup.open(rect, handlers(), view());
   popup.appendChunk(text);
   popup.markDone();
-  popup.setComposer({ visible: true, canSend: true });
+  popup.setComposer(THREAD.idle());
+  if (box) askButton().click();
 }
 
 describe('popup — Simpler (v9 behaviour on the latest answer)', () => {
@@ -212,12 +239,6 @@ describe('popup — closing', () => {
     expect(closed).toBe(1);
   });
 
-  it('Escape in the box closes the popup', () => {
-    explained();
-    fire(input(), 'keydown', { key: 'Escape' });
-    expect(closed).toBe(1);
-  });
-
   it('a new open is not sticky', () => {
     explained();
     fire(input(), 'input');
@@ -251,7 +272,7 @@ describe('popup — the text box', () => {
     expect(asked).toEqual(['why?']);
     expect(enter.defaultPrevented).toBe(true);
 
-    popup.setComposer({ visible: true, canSend: false });
+    popup.setComposer(THREAD.regenerating()); // sending waits while an answer is on its way
     fire(input(), 'keydown', { key: 'Enter' });
     send().click();
     expect(asked).toEqual(['why?']);
@@ -268,8 +289,8 @@ describe('popup — the text box', () => {
 
   it('has no text box without onAsk', () => {
     popup.open(rect, { onClose: () => undefined }, view());
-    popup.setComposer({ visible: true, canSend: true });
-    expect((container.querySelector('.popup-composer') as HTMLElement).hidden).toBe(true);
+    popup.setComposer(THREAD.idle());
+    expect(footerMode()).toBe('hidden'); // nor an Ask a follow-up button
   });
 });
 
@@ -358,7 +379,7 @@ describe('popup — each state (v12)', () => {
     expect(caret()).toBeNull();
 
     // A follow-up's answer streams with the caret too, and only the latest answer has it.
-    popup.setComposer({ visible: true, canSend: true });
+    popup.setComposer(THREAD.idle());
     popup.beginFollowUp('why?');
     popup.appendChunk('Because');
     expect(answers()[1]!.querySelector('.popup-caret')).not.toBeNull();
@@ -590,7 +611,8 @@ describe('popup — each state (v12)', () => {
     // Send is a filled pill in Strong, faded while the box is empty.
     expect(rule('.popup-send')).toMatch(/background:\s*var\(--gl-strong\)/);
     expect(rule('.popup-send')).toMatch(/color:\s*var\(--gl-strong-text\)/);
-    expect(popupCss).toMatch(/\.popup-input:placeholder-shown \+ \.popup-send\s*\{[^}]*opacity/);
+    // (Task 6: faded by being disabled while the box is empty, see "the arrow is faded while empty".)
+    expect(popupCss).toMatch(/\.popup-send:disabled\s*\{[^}]*opacity/);
     // The hover look is a slight background tint.
     expect(popupCss).toMatch(/\.popup-simpler:hover[^{]*\{[^}]*background:\s*var\(--gl-surface-2\)/);
 
@@ -953,7 +975,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
     popup.markDone();
     expect(thread().getAttribute('aria-busy')).toBe('false');
 
-    popup.setComposer({ visible: true, canSend: true });
+    popup.setComposer(THREAD.idle());
     popup.beginFollowUp('why?');
     expect(thread().getAttribute('aria-busy')).toBe('true');
     popup.appendChunk('Because');
@@ -994,7 +1016,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
     busyOnly(() => popup.open(rect, handlers(), view()), 'open');
     busyOnly(() => popup.appendChunk('Refraction'), 'streaming');
     finalOnly(() => popup.markDone(), 'markDone');
-    popup.setComposer({ visible: true, canSend: true });
+    popup.setComposer(THREAD.idle());
 
     busyOnly(() => popup.beginFollowUp('why?'), 'beginFollowUp');
     busyOnly(() => popup.appendChunk('Because'), 'follow-up streaming');
@@ -1041,7 +1063,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
     container.addEventListener('blur', onBlur, true);
     try {
       // A fresh popup takes no focus, and closing it leaves focus alone.
-      explained();
+      explained(undefined, false); // the box unopened: nothing in the popup asked for focus
       expect(calls).toEqual([]);
       fire(pageBox, 'keydown', { key: 'Escape' });
       expect(closed).toBe(1);
@@ -1052,7 +1074,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
       expect(popupEl().getAttribute('tabindex')).toBe('-1');
 
       // After clicking in, closing gives focus back to the element that had it.
-      explained();
+      explained(undefined, false); // the box unopened: nothing in the popup asked for focus
       const closeButton = container.querySelector('.popup-close') as HTMLButtonElement;
       active = container; // focus inside the popup: the document reports its host
       fire(closeButton, 'focusin', { relatedTarget: pageBox });
@@ -1063,7 +1085,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
       // That element is gone: focus is let go, and nothing else on the page is focused.
       calls.length = 0;
       active = pageBox;
-      explained();
+      explained(undefined, false); // the box unopened: nothing in the popup asked for focus
       const gone = doc.createElement('input');
       active = container;
       fire(closeButton, 'focusin', { relatedTarget: gone });
@@ -1075,7 +1097,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
       // Clicked in, then back on the page before an outside close: focus is where the user put it.
       blurred.length = 0;
       active = pageBox;
-      explained();
+      explained(undefined, false); // the box unopened: nothing in the popup asked for focus
       active = container;
       fire(closeButton, 'focusin', { relatedTarget: pageBox });
       active = pageBox;
@@ -1086,7 +1108,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
       // Fix round 1 (Minor 3): the element is still there but cannot take focus any more (disabled,
       // hidden, inert): focus does not stay inside the closed popup, it is let go.
       active = pageBox;
-      explained();
+      explained(undefined, false); // the box unopened: nothing in the popup asked for focus
       active = container;
       fire(closeButton, 'focusin', { relatedTarget: pageBox });
       pageBoxTakesFocus = false;
@@ -1161,5 +1183,326 @@ describe('popup — accessibility (v12 Task 5)', () => {
     expect(withMore).toMatch(/padding:\s*0 6px;/);
     // The icon stays where it was without "+N more" (it moved right by the added left padding).
     expect(withMore).toMatch(/margin-left:\s*-6px/);
+  });
+});
+
+// ---- v12 Task 6: the follow-up box, hidden until asked (plan section 11, conflicts 4 and 8) -------
+
+/** Runs `act` with every element focus() call recorded by class name. */
+function focusCalls(act: () => void): string[] {
+  const calls: string[] = [];
+  const proto = (win.HTMLElement as { prototype: Record<string, unknown> }).prototype;
+  const had = proto.focus;
+  proto.focus = function (this: Element) {
+    calls.push(this.className);
+  };
+  try {
+    act();
+  } finally {
+    proto.focus = had;
+  }
+  return calls;
+}
+
+/** Types into the box as the user would: the value, then its input event. */
+function type(text: string): void {
+  input().value = text;
+  fire(input(), 'input');
+}
+
+describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
+  it('loading, streaming: the context line only (no button, no box)', () => {
+    popup.open(rect, handlers(), view());
+    popup.setComposer(THREAD.loading());
+    expect(footerMode()).toBe('hidden');
+    expect((container.querySelector('.popup-context') as HTMLElement).hidden).toBe(false); // "Reading the chat…"
+    popup.appendChunk('Refraction');
+    expect(footerMode()).toBe('hidden');
+  });
+
+  it('answer finished, nothing asked: an outlined Ask a follow-up pill with a speech bubble, at the right end of the context row', () => {
+    explained(undefined, false);
+    expect(footerMode()).toBe('button');
+    const ask = askButton();
+    expect(ask.textContent!.trim()).toBe('Ask a follow-up');
+    expect(ask.type).toBe('button');
+    // The icon is drawn, decorative, in currentColor; the words name the button.
+    const bubble = ask.querySelector('svg')!;
+    expect(bubble.getAttribute('aria-hidden')).toBe('true');
+    expect(bubble.getAttribute('focusable')).toBe('false');
+    expect(bubble.querySelector('path')!.getAttribute('stroke')).toBe('currentColor');
+    // The right end of the row that holds the context line (and outside it: an empty line can hide).
+    const row = ask.parentElement!;
+    expect(row.lastElementChild).toBe(ask);
+    expect(row.contains(container.querySelector('.popup-context'))).toBe(true);
+    expect(container.querySelector('.popup-context')!.contains(ask)).toBe(false);
+    const always = plainRules(popupCss);
+    expect(ruleIn(always, '.popup-ask')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
+    expect(ruleIn(always, '.popup-ask')).toMatch(/border-radius:\s*999px/);
+    expect(ruleIn(always, '.popup-ask')).toMatch(/margin-left:\s*auto/);
+    expect(ruleIn(always, '.popup-button')).toMatch(/(?:^|[;\s])height:\s*28px/);
+    expect(ruleIn(always, '.popup-ask:hover')).toMatch(/background:\s*var\(--gl-surface-2\)/);
+  });
+
+  it('clicking it opens the box, focused, with a Strong outline and the Send arrow inside', () => {
+    explained(undefined, false);
+    const calls = focusCalls(() => askButton().click());
+    expect(footerMode()).toBe('box');
+    expect(calls).toEqual(['popup-input']);
+    expect(input().placeholder).toBe('Ask a follow-up question…');
+    expect(composerEl().contains(send())).toBe(true);
+    const always = plainRules(popupCss);
+    // Surface 2; controlBorder when not focused, Strong when focused; grows to 4 lines, then scrolls.
+    expect(ruleIn(always, '.popup-input')).toMatch(/background:\s*var\(--gl-surface-2\)/);
+    expect(ruleIn(always, '.popup-input')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
+    expect(ruleIn(always, '.popup-input:focus')).toMatch(/border-color:\s*var\(--gl-strong\)/);
+    expect(ruleIn(always, '.popup-input')).toMatch(/field-sizing:\s*content/);
+    expect(ruleIn(always, '.popup-input')).toMatch(/max-height:\s*calc\(4 \* 1\.4em/);
+    // The arrow sits inside the box: over its padding, at its bottom right.
+    expect(ruleIn(always, '.popup-composer')).toMatch(/position:\s*relative/);
+    expect(ruleIn(always, '.popup-send')).toMatch(/position:\s*absolute/);
+  });
+
+  it('Enter on the button opens the box with focus', () => {
+    for (const key of ['Enter', ' ']) {
+      explained(undefined, false);
+      const seen: string[] = [];
+      const onPage = () => void seen.push(key);
+      doc.addEventListener('keydown', onPage);
+      let event!: Event;
+      const calls = focusCalls(() => (event = fire(askButton(), 'keydown', { key })));
+      doc.removeEventListener('keydown', onPage);
+      expect(footerMode(), key).toBe('box');
+      expect(calls, key).toEqual(['popup-input']);
+      // No click follows and no space is typed into the box; the page never sees the key.
+      expect(event.defaultPrevented, key).toBe(true);
+      expect(seen, key).toEqual([]);
+      expect(input().value, key).toBe('');
+    }
+  });
+
+  it('/ opens the box only when the popup has focus', () => {
+    explained(undefined, false);
+    const seen: string[] = [];
+    const onPage = (event: Event) => void seen.push((event.target as Element).className || 'body');
+    doc.addEventListener('keydown', onPage);
+    try {
+      // Focus on the page (the site's own "/" shortcut): nothing happens here.
+      const pageBox = doc.createElement('textarea');
+      pageBox.className = 'page-box';
+      doc.body.append(pageBox);
+      const onBody = fire(doc.body, 'keydown', { key: '/' });
+      const inPageBox = fire(pageBox, 'keydown', { key: '/' });
+      pageBox.remove();
+      expect(footerMode()).toBe('button');
+      expect(onBody.defaultPrevented || inPageBox.defaultPrevented).toBe(false);
+      expect(seen).toEqual(['body', 'page-box']);
+
+      // With a modifier it is not the shortcut.
+      fire(container.querySelector('.popup-simpler')!, 'keydown', { key: '/', ctrlKey: true });
+      expect(footerMode()).toBe('button');
+
+      // Focus in the popup (a key event's target is the focused element): the box opens, focused,
+      // and the "/" is neither typed nor seen by the page.
+      seen.length = 0;
+      let event!: Event;
+      const calls = focusCalls(() => (event = fire(container.querySelector('.popup-simpler')!, 'keydown', { key: '/' })));
+      expect(footerMode()).toBe('box');
+      expect(calls).toEqual(['popup-input']);
+      expect(event.defaultPrevented).toBe(true);
+      expect(seen).toEqual([]);
+
+      // In the box, "/" is just a character (not taken, and the page still never sees it).
+      const inBox = fire(input(), 'keydown', { key: '/' });
+      expect(inBox.defaultPrevented).toBe(false);
+      expect(seen).toEqual([]);
+
+      // While the answer is still loading there is nothing to open.
+      popup.open(rect, handlers(), view());
+      popup.setComposer(THREAD.loading());
+      const early = fire(popupEl(), 'keydown', { key: '/' });
+      expect(footerMode()).toBe('hidden');
+      expect(early.defaultPrevented).toBe(false);
+    } finally {
+      doc.removeEventListener('keydown', onPage);
+    }
+  });
+
+  it('Esc in an empty box closes the box, not the popup', () => {
+    explained(); // the box opened from its button
+    let event!: Event;
+    const calls = focusCalls(() => (event = fire(input(), 'keydown', { key: 'Escape' })));
+    expect(closed).toBe(0);
+    expect(popupEl().classList.contains('visible')).toBe(true);
+    expect(footerMode()).toBe('button');
+    expect(calls).toEqual(['popup-button popup-ask']); // focus goes back to the button (ruling 7)
+    expect(event.defaultPrevented).toBe(false);
+    // A box holding only spaces holds nothing to lose either; it reopens empty.
+    askButton().click();
+    type('   ');
+    fire(input(), 'keydown', { key: 'Escape' });
+    expect(footerMode()).toBe('button');
+    askButton().click();
+    expect(input().value).toBe('');
+    // Escape elsewhere in the popup still closes it (unchanged).
+    fire(container.querySelector('.popup-simpler')!, 'keydown', { key: 'Escape' });
+    expect(closed).toBe(1);
+  });
+
+  it('a click elsewhere in the popup closes an empty box; the button comes back', () => {
+    explained();
+    fire(thread(), 'click');
+    expect(footerMode()).toBe('button');
+    expect(closed).toBe(0);
+    // A click in the box itself (or on its arrow) keeps it.
+    askButton().click();
+    fire(input(), 'click');
+    send().click();
+    expect(footerMode()).toBe('box');
+  });
+
+  it('a draft survives Esc and a click elsewhere', () => {
+    explained();
+    type('why does it bend?');
+    fire(input(), 'keydown', { key: 'Escape' });
+    expect(closed).toBe(0);
+    expect(footerMode()).toBe('box');
+    fire(thread(), 'click');
+    fire(container.querySelector('.popup-header')!, 'click');
+    expect(footerMode()).toBe('box');
+    expect(input().value).toBe('why does it bend?');
+    // Typed in: v10's sticky close holds, so an outside click keeps the draft too.
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(0);
+    expect(input().value).toBe('why does it bend?');
+  });
+
+  it('opening an empty box does not make the popup sticky (ruling 1)', () => {
+    explained();
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(1);
+  });
+
+  it('after a question was sent the box stays open for the rest of this popup', () => {
+    explained();
+    type('why?');
+    popup.beginFollowUp('why?');
+    popup.setComposer(THREAD.asking());
+    expect(footerMode()).toBe('box');
+    popup.appendChunk('Because');
+    popup.markDone();
+    popup.setComposer(threadAfter(DONE0, { type: 'ask', question: 'why?' }, { type: 'done', request: 1, text: 'Because' }));
+    expect(footerMode()).toBe('box');
+    fire(thread(), 'click'); // empty box, but a question was sent
+    expect(footerMode()).toBe('box');
+    // A failed follow-up too: its question comes back into the box, which stays.
+    popup.beginFollowUp('and then?');
+    popup.failFollowUp('quota exceeded', 'and then?');
+    popup.setComposer(THREAD.idle());
+    expect(footerMode()).toBe('box');
+    expect(input().value).toBe('and then?');
+  });
+
+  it('Esc in an empty box after a send closes the popup', () => {
+    explained();
+    type('why?');
+    popup.beginFollowUp('why?');
+    popup.appendChunk('Because');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    expect(input().value).toBe('');
+    fire(input(), 'keydown', { key: 'Escape' });
+    expect(closed).toBe(1);
+  });
+
+  it('an error (the failed first explanation): no button, no box', () => {
+    popup.open(rect, handlers(), view());
+    popup.setComposer(THREAD.loading());
+    popup.showError('quota exceeded');
+    popup.setComposer(THREAD.failed());
+    expect(footerMode()).toBe('hidden');
+    fire(popupEl(), 'keydown', { key: '/' });
+    expect(footerMode()).toBe('hidden');
+  });
+
+  it('Simplify pressed: unchanged, and Simplify never opens the box', () => {
+    explained(undefined, false);
+    (container.querySelector('.popup-simpler') as HTMLButtonElement).click();
+    popup.beginRegenerate('simpler');
+    popup.setComposer(THREAD.regenerating());
+    expect(footerMode()).toBe('button');
+    popup.appendChunk('Simpler');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    expect(footerMode()).toBe('button');
+
+    // With a draft in the box, Simplify leaves the box and the draft alone.
+    askButton().click();
+    type('a draft');
+    (container.querySelector('.popup-simpler') as HTMLButtonElement).click();
+    popup.beginRegenerate('even simpler');
+    popup.setComposer(THREAD.regenerating());
+    expect(footerMode()).toBe('box');
+    expect(input().value).toBe('a draft');
+  });
+
+  it('the arrow is faded while empty', () => {
+    explained();
+    // A filled Strong pill holding an arrow icon, named Send.
+    expect(send().getAttribute('aria-label')).toBe('Send');
+    expect(send().querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+    const always = plainRules(popupCss);
+    expect(ruleIn(always, '.popup-send')).toMatch(/background:\s*var\(--gl-strong\)/);
+    expect(ruleIn(always, '.popup-send')).toMatch(/border-radius:\s*999px/);
+    expect(ruleIn(always, '.popup-send:disabled')).toMatch(/opacity:\s*0\.\d+/);
+    // Faded (disabled) while the box is empty, also after a question was sent (conflict 4).
+    expect(send().disabled).toBe(true);
+    type('   ');
+    expect(send().disabled).toBe(true);
+    type('why?');
+    expect(send().disabled).toBe(false);
+    popup.beginFollowUp('why?');
+    popup.setComposer(THREAD.asking());
+    expect(send().disabled).toBe(true);
+    type('next');
+    expect(send().disabled).toBe(true); // typed, but sending waits for the answer
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    expect(send().disabled).toBe(false);
+    type('');
+    expect(send().disabled).toBe(true);
+    // A failed follow-up's question comes back: the arrow is ready again.
+    popup.beginFollowUp('why?');
+    popup.failFollowUp('quota exceeded', 'why?');
+    popup.setComposer(THREAD.idle());
+    expect(send().disabled).toBe(false);
+  });
+
+  it('a new popup starts with the button again', () => {
+    explained();
+    type('why?');
+    popup.beginFollowUp('why?');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    expect(footerMode()).toBe('box');
+    explained(undefined, false);
+    expect(footerMode()).toBe('button');
+    askButton().click();
+    fire(input(), 'keydown', { key: 'Escape' }); // nothing sent in this popup: closes the box only
+    expect(closed).toBe(1); // only the re-open's close of the first popup
+    expect(footerMode()).toBe('button');
+  });
+
+  it('a follow-up sent from the newly opened box is followed (ruling 5)', () => {
+    explained('EXPL', false);
+    const size = sized(1000, 300);
+    popup.markDone(); // at the bottom, as a finished answer is followed
+    expect(thread().scrollTop).toBe(700);
+    askButton().click();
+    size.view = 220; // the box took room from the thread: no scroll event, the view is still pinned
+    type('why?');
+    popup.beginFollowUp('why?');
+    expect(thread().scrollTop).toBe(780);
+    expect(newPill().hidden).toBe(true);
   });
 });

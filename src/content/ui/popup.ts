@@ -26,12 +26,22 @@
 // followed; once the user has scrolled up it stays put, and new text below brings up "↓ New". Pinned
 // changes only by the user's own scrolling, so a size change (the text box appearing under a finished
 // answer) does not unpin it. The thread's box shows a fade at an edge with more beyond it.
+//
+// v12 Task 6 (plan section 11): the follow-up box is hidden until asked for. What the footer shows
+// beside the context line (nothing, the "Ask a follow-up" pill, or the box) is
+// threadState.composerView(thread, { boxOpened, sentAny }), where the two flags are this popup's own:
+// the pill (a click, Enter or Space on it, or "/" while focus is in the popup) opens the box, focused;
+// an Escape or a click elsewhere in the popup closes it again while it is empty and nothing was sent
+// from it, and an Escape then puts focus back on the pill. A box with text keeps it (Escape does
+// nothing there). Once a question was sent the box stays, and an Escape in it while empty closes the
+// popup (conflict 8). The Send arrow is faded (disabled) while the box is empty (conflict 4). Opening
+// an empty box does not make the popup sticky: only typing or a sent question does (v10).
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { FOLLOW_UP_MAX_CHARS } from '@/context/limits';
-import type { ComposerView, SimplerButtonView } from '../threadState';
+import { composerView, type ComposerView, type SimplerButtonView, type ThreadState } from '../threadState';
 import type { FooterLine } from './footerLine';
 import { glossMark } from './mark';
 import { placePopup } from './placement';
@@ -72,7 +82,7 @@ export interface PopupHandlers {
   onClose(): void;
   /** Without it the Simpler button is hidden (nothing to regenerate, e.g. an unreadable selection). */
   onSimpler?(): void;
-  /** Without it the text box is hidden. */
+  /** Without it there is no follow-up box (nor its Ask a follow-up button). */
   onAsk?(question: string): void;
 }
 
@@ -94,7 +104,11 @@ export interface PopupHandle {
   /** The first explanation failed. */
   showError(message: string): void;
   setSimplerButton(view: SimplerButtonView): void;
-  setComposer(view: ComposerView): void;
+  /**
+   * The thread's state: the footer shows what composerView(thread, this popup's own box flags) says
+   * (nothing, the Ask a follow-up button, or the box), and whether the box may send.
+   */
+  setComposer(thread: ThreadState): void;
   /** The small badge beside "Explain" (SIMPLICITY_LEVELS[n].badge). Empty text hides it (level 0). */
   setLevelBadge(text: string): void;
   /**
@@ -136,6 +150,22 @@ function icon(size: number, shapes: [string, Record<string, string>][]): SVGElem
 
 const STROKE = { stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round' };
 const closeIcon = (): SVGElement => icon(14, [['path', { d: 'M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5', ...STROKE }]]);
+/** A speech bubble: the Ask a follow-up pill's icon. */
+const bubbleIcon = (): SVGElement =>
+  icon(16, [
+    [
+      'path',
+      {
+        d: 'M4 3 H12 A2 2 0 0 1 14 5 V9.5 A2 2 0 0 1 12 11.5 H7.5 L4.5 14 V11.5 H4 A2 2 0 0 1 2 9.5 V5 A2 2 0 0 1 4 3 Z',
+        ...STROKE,
+        'stroke-width': '1.4',
+        'stroke-linejoin': 'round',
+      },
+    ],
+  ]);
+/** An arrow pointing up: the Send button inside the box. */
+const sendIcon = (): SVGElement =>
+  icon(16, [['path', { d: 'M8 13 V3.5 M3.8 7.6 L8 3.4 L12.2 7.6', ...STROKE, 'stroke-width': '1.8', 'stroke-linejoin': 'round' }]]);
 const infoIcon = (): SVGElement =>
   icon(16, [
     ['circle', { cx: '8', cy: '8', r: '6.5', ...STROKE, 'stroke-width': '1.3' }],
@@ -176,6 +206,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   let infoEl: HTMLButtonElement | null = null;
   let contextFullEl: HTMLDivElement | null = null;
   let simplerEl: HTMLButtonElement | null = null;
+  let askEl: HTMLButtonElement | null = null;
   let composerEl: HTMLDivElement | null = null;
   let inputEl: HTMLTextAreaElement | null = null;
   let sendEl: HTMLButtonElement | null = null;
@@ -185,6 +216,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   let answerEl: HTMLDivElement | null = null;
   let buffer = '';
   let handlers: PopupHandlers | null = null;
+  /** The thread's state as last given (setComposer); null until then. */
+  let thread: ThreadState | null = null;
+  /** The box was opened from its button (or "/"), and not closed again. */
+  let boxOpened = false;
+  /** A follow-up was sent from this popup: the box stays for the rest of it. */
+  let sentAny = false;
   let canSend = false;
   /** Once true, an outside click no longer closes the popup. */
   let sticky = false;
@@ -379,8 +416,76 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   }
 
   function submit(): void {
-    if (!canSend || !inputEl || !handlers?.onAsk) return;
+    if (!canSend || !inputEl || !handlers?.onAsk || boxIsEmpty()) return;
     handlers.onAsk(inputEl.value);
+  }
+
+  /** Empty: nothing but spaces, so nothing to send and nothing to lose. */
+  function boxIsEmpty(): boolean {
+    return !inputEl || inputEl.value.trim() === '';
+  }
+
+  /** The Send arrow is faded (disabled) while the box is empty, and while sending has to wait (conflict 4). */
+  function updateSend(): void {
+    if (sendEl) sendEl.disabled = !canSend || boxIsEmpty();
+  }
+
+  /** Nothing, the Ask a follow-up button, or the box: as composerView says for this popup's flags. */
+  function renderComposer(): void {
+    if (!askEl || !composerEl) return;
+    const view: ComposerView =
+      thread && handlers?.onAsk ? composerView(thread, { boxOpened, sentAny }) : { mode: 'hidden', canSend: false };
+    askEl.hidden = view.mode !== 'button';
+    composerEl.hidden = view.mode !== 'box';
+    canSend = view.canSend;
+    updateSend();
+    keepPlace(); // the box appearing (or going) changes the thread's room
+  }
+
+  /** The button (or "/") opens the box, with the cursor in it. */
+  function openBox(): void {
+    boxOpened = true;
+    renderComposer();
+    if (composerEl && !composerEl.hidden) inputEl?.focus({ preventScroll: true });
+  }
+
+  /** The box can close again: it is open, empty, and nothing was sent from it. */
+  function boxCanClose(): boolean {
+    return !!composerEl && !composerEl.hidden && boxOpened && !sentAny && boxIsEmpty();
+  }
+
+  /** The empty box closes and the button comes back; after an Escape, focus goes to the button (ruling 7). */
+  function closeBox(focusButton: boolean): void {
+    boxOpened = false;
+    if (inputEl) inputEl.value = '';
+    renderComposer();
+    if (focusButton && askEl && !askEl.hidden) askEl.focus({ preventScroll: true });
+  }
+
+  /** Escape in the box (conflict 8): empty and never sent from closes the box; empty after a send closes the popup; text stays. */
+  function onBoxEscape(): void {
+    if (boxCanClose()) closeBox(true);
+    else if (boxIsEmpty()) close();
+    // With text: nothing, the draft is kept.
+  }
+
+  /** "/" while focus is in the popup (a key event's target is the focused element) opens the box or moves into it. */
+  function onPopupKeyDown(event: KeyboardEvent): void {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (!askEl || !composerEl || !inputEl || event.target === inputEl) return;
+    if (askEl.hidden && composerEl.hidden) return; // nothing to open yet
+    // Neither typed nor seen by the page (sites use "/" for their own composer).
+    event.preventDefault();
+    event.stopPropagation();
+    if (!askEl.hidden) openBox();
+    else inputEl.focus({ preventScroll: true });
+  }
+
+  /** A click elsewhere in the popup closes an empty box that nothing was sent from. */
+  function onPopupClick(event: MouseEvent): void {
+    const target = event.target as Node | null;
+    if (target && (composerEl?.contains(target) || askEl?.contains(target))) return;
+    if (boxCanClose()) closeBox(false);
   }
 
   /**
@@ -459,6 +564,8 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       popup.setAttribute('aria-label', 'Explanation');
       popup.setAttribute('tabindex', '-1');
       popup.addEventListener('focusin', onFocusIn);
+      popup.addEventListener('keydown', onPopupKeyDown);
+      popup.addEventListener('click', onPopupClick);
 
       // Header: mark · "Explain" · badge · Simplify · ×. (The grip comes with dragging, Task 9.)
       const header = document.createElement('div');
@@ -527,9 +634,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       });
       body.append(threadBox, newButton);
 
-      // Footer: the context line (ⓘ · short text; the full text below it when opened), the text box.
+      // Footer: a row with the context line (ⓘ · short text) and, at its right end, the Ask a
+      // follow-up button; the full context text below it when opened; the follow-up box.
       const footer = document.createElement('div');
       footer.className = 'popup-footer';
+      const footerRow = document.createElement('div');
+      footerRow.className = 'popup-footer-row';
 
       const context = document.createElement('div');
       context.className = 'popup-context';
@@ -556,19 +666,37 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
         if (!info.disabled) setFullShown(contextFull.hidden);
       });
 
+      // Outlined pill, speech bubble, right end of the row; the box replaces it once pressed. Enter and
+      // Space open the box here, before the button's own click: the key's default is cancelled so no
+      // space lands in the box, and the page never sees it.
+      const ask = button('popup-button popup-ask', '');
+      ask.hidden = true;
+      const askLabel = document.createElement('span');
+      askLabel.textContent = 'Ask a follow-up';
+      ask.append(bubbleIcon(), askLabel);
+      ask.addEventListener('click', () => openBox());
+      ask.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        openBox();
+      });
+      footerRow.append(context, ask);
+
+      // The box: grows to 4 lines; the Send arrow sits inside it, at its bottom right.
       const composer = document.createElement('div');
       composer.className = 'popup-composer';
       composer.hidden = true;
 
       const input = document.createElement('textarea');
       input.className = 'popup-input';
-      input.rows = 2;
+      input.rows = 1;
       input.maxLength = FOLLOW_UP_MAX_CHARS;
       input.placeholder = 'Ask a follow-up question…';
       input.setAttribute('aria-label', 'Ask a follow-up question');
       input.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
-          close();
+          onBoxEscape();
         } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
           submit();
@@ -577,15 +705,19 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       });
       input.addEventListener('input', () => {
         sticky = true;
+        updateSend();
       });
       for (const type of ISOLATED_INPUT_EVENTS) input.addEventListener(type, (event) => event.stopPropagation());
 
-      const sendButton = button('popup-button popup-send', 'Send');
+      const sendButton = button('popup-button popup-send', '');
+      sendButton.setAttribute('aria-label', 'Send');
+      sendButton.title = 'Send (Enter)';
+      sendButton.append(sendIcon());
       sendButton.disabled = true;
       sendButton.addEventListener('click', () => submit());
 
       composer.append(input, sendButton);
-      footer.append(context, contextFull, composer);
+      footer.append(footerRow, contextFull, composer);
       popup.append(header, quote, body, footer);
       container.append(popup);
 
@@ -601,6 +733,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       infoEl = info;
       contextFullEl = contextFull;
       simplerEl = simpler;
+      askEl = ask;
       composerEl = composer;
       inputEl = input;
       sendEl = sendButton;
@@ -627,6 +760,9 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       buffer = '';
       sticky = false;
       canSend = false;
+      thread = null;
+      boxOpened = false;
+      sentAny = false;
       pendingTurn = null;
       errorLine = null;
       clearRegenerate();
@@ -640,6 +776,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
         simplerEl.hidden = true;
         simplerEl.disabled = true;
       }
+      if (askEl) askEl.hidden = true;
       if (composerEl && inputEl && sendEl) {
         composerEl.hidden = true;
         inputEl.value = '';
@@ -716,12 +853,9 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       else simplerEl.removeAttribute('title');
     },
 
-    setComposer(view: ComposerView) {
-      if (!composerEl || !sendEl) return;
-      composerEl.hidden = !view.visible || !handlers?.onAsk;
-      canSend = view.canSend;
-      sendEl.disabled = !view.canSend;
-      keepPlace(); // the box appearing under a finished answer takes room from the thread
+    setComposer(next: ThreadState) {
+      thread = next;
+      renderComposer();
     },
 
     setLevelBadge: setBadge,
@@ -758,7 +892,9 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       setBusy(true);
       removeErrorLine();
       sticky = true;
+      sentAny = true; // the box stays for the rest of this popup
       if (inputEl) inputEl.value = '';
+      updateSend();
       const questionEl = document.createElement('div');
       questionEl.className = 'popup-question';
       questionEl.textContent = question;
@@ -785,6 +921,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       threadEl.append(line);
       scrollThreadTo(line);
       if (inputEl && inputEl.value === '') inputEl.value = question;
+      updateSend();
     },
 
     setFooter(line) {

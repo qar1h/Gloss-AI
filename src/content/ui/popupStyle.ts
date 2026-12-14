@@ -11,6 +11,12 @@
 // while there is more that way (`more-above` / `more-below`, set by popup.ts), and holds the "↓ New"
 // pill over the thread's bottom.
 //
+// Task 6: the footer row holds the context line and, at its right end, the "Ask a follow-up" pill
+// (outlined in controlBorder, like Simplify). The follow-up box is Surface 2 with a controlBorder
+// outline, Strong while focused (its 2 px ring drawn over its own edge), and grows with its text to 4
+// lines (field-sizing), then scrolls. The Send arrow is a round Strong pill inside the box, at its
+// bottom right, faded while it is disabled (an empty box, or an answer still on its way).
+//
 // Not here yet, on purpose (a later v12 task): the grip and dragging (Task 9).
 
 export const POPUP_STYLE = `
@@ -116,7 +122,7 @@ export const POPUP_STYLE = `
     margin-left: -6px;
   }
   .popup-info:disabled { cursor: default; }
-  .popup-simpler:hover:not(:disabled), .popup-close:hover, .popup-info:hover:not(:disabled) {
+  .popup-simpler:hover:not(:disabled), .popup-close:hover, .popup-info:hover:not(:disabled), .popup-ask:hover {
     background: var(--gl-surface-2);
   }
   .popup-close:hover { color: var(--gl-text); }
@@ -279,7 +285,18 @@ export const POPUP_STYLE = `
     padding: 10px 16px 12px;
     border-top: 1px solid var(--gl-border);
   }
-  .popup-context { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .popup-footer-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .popup-context { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .popup-ask {
+    flex: none;
+    margin-left: auto;
+    gap: 6px;
+    padding: 0 12px 0 10px;
+    border: 1px solid var(--gl-control-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--gl-text);
+  }
   .popup-context-text {
     flex: 1;
     min-width: 0;
@@ -307,33 +324,46 @@ export const POPUP_STYLE = `
     line-height: 1.45;
     overflow-wrap: anywhere;
   }
-  .popup-composer { display: flex; align-items: flex-end; gap: 8px; }
+  .popup-composer { position: relative; }
   .popup-input {
-    flex: 1;
+    display: block;
+    width: 100%;
     box-sizing: border-box;
     resize: none;
     font: inherit;
     font-size: 14px;
     line-height: 1.4;
-    padding: 7px 12px;
+    /* Room on the right for the Send arrow; one line high at first, up to 4, then it scrolls. */
+    padding: 8px 44px 8px 12px;
     border: 1px solid var(--gl-control-border);
     border-radius: 14px;
-    max-height: 120px;
+    field-sizing: content;
+    min-height: calc(1.4em + 18px);
+    max-height: calc(4 * 1.4em + 18px);
+    overflow-y: auto;
+    scrollbar-width: thin;
     background: var(--gl-surface-2);
     color: var(--gl-text);
   }
   .popup-input:focus { border-color: var(--gl-strong); }
+  .popup-input:focus-visible {
+    /* The ring lies over the box's own edge: one 2 px Strong outline, not a border plus a ring. */
+    outline-offset: -1px;
+  }
   .popup-input::placeholder { color: var(--gl-muted); }
   .popup-send {
-    padding: 0 14px;
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    width: 28px;
+    padding: 0;
     border: 1px solid var(--gl-strong);
     border-radius: 999px;
     background: var(--gl-strong);
     color: var(--gl-strong-text);
   }
   .popup-send:hover:not(:disabled) { background: color-mix(in srgb, var(--gl-strong) 85%, var(--gl-surface)); }
-  .popup-send:disabled { opacity: 0.4; cursor: default; }
-  .popup-input:placeholder-shown + .popup-send { opacity: 0.4; }
+  .popup-send:disabled { opacity: 0.35; cursor: default; }
 
   @media (prefers-reduced-motion: reduce) {
     .popup.visible, .popup.closing { animation: none; }

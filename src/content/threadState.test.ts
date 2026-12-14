@@ -99,7 +99,7 @@ describe('threadReduce — Simpler (ported from v9)', () => {
   it('a failed first explanation hides the button and the text box for good', () => {
     const { state, sends } = run([error(0), press, ask('why?'), done(0)]);
     expect(simplerButtonView(state).visible).toBe(false);
-    expect(composerView(state)).toEqual({ visible: false, canSend: false });
+    expect(composerView(state, { boxOpened: false, sentAny: false })).toEqual({ mode: 'hidden', canSend: false });
     expect(sends).toEqual([]);
   });
 
@@ -240,13 +240,6 @@ describe('describeSend', () => {
 });
 
 describe('views', () => {
-  it('composer: typing is allowed while an answer streams, sending waits', () => {
-    expect(composerView(initialThreadState())).toEqual({ visible: true, canSend: false });
-    expect(composerView(run([done(0)]).state)).toEqual({ visible: true, canSend: true });
-    expect(composerView(run([done(0), ask('q')]).state)).toEqual({ visible: true, canSend: false });
-    expect(composerView(run([done(0), press]).state)).toEqual({ visible: true, canSend: false });
-  });
-
   it('Simpler waits while a follow-up is answered', () => {
     expect(simplerButtonView(run([done(0), ask('q')]).state)).toEqual({
       visible: true,
@@ -254,5 +247,63 @@ describe('views', () => {
       label: 'Simplify',
       title: 'Available when this answer finishes',
     });
+  });
+});
+
+// v12 Task 6 (plan section 11): the follow-up box is hidden until asked. One test per table row; the
+// popup's own flags (`boxOpened`, `sentAny`) are the second argument.
+describe('composerView — the follow-up box hidden until asked (v12 section 11)', () => {
+  const closed = { boxOpened: false, sentAny: false };
+  const opened = { boxOpened: true, sentAny: false };
+  const sent = { boxOpened: true, sentAny: true };
+
+  it('loading, streaming: the context line only (no button, no box)', () => {
+    // Whatever the popup's flags say: nothing can interrupt the answer.
+    for (const ui of [closed, opened, sent]) {
+      expect(composerView(initialThreadState(), ui)).toEqual({ mode: 'hidden', canSend: false });
+    }
+  });
+
+  it('answer finished, nothing asked: the Ask a follow-up button', () => {
+    expect(composerView(run([done(0)]).state, closed)).toEqual({ mode: 'button', canSend: true });
+  });
+
+  it('button clicked: the box, ready to send', () => {
+    expect(composerView(run([done(0)]).state, opened)).toEqual({ mode: 'box', canSend: true });
+  });
+
+  it('box open, empty, never sent, then closed by Esc or a click elsewhere: the button comes back', () => {
+    // The popup clears boxOpened; with nothing sent that is the button again.
+    expect(composerView(run([done(0)]).state, closed).mode).toBe('button');
+  });
+
+  it('box open with text: it stays open (boxOpened is not cleared by the popup, so still the box)', () => {
+    expect(composerView(run([done(0)]).state, opened).mode).toBe('box');
+  });
+
+  it('after a question was sent the box stays for the rest of this popup', () => {
+    // While it is answered (sending waits), after it finished, after it failed, and even should the
+    // popup's boxOpened flag be off: a sent question keeps the box.
+    expect(composerView(run([done(0), ask('q')]).state, sent)).toEqual({ mode: 'box', canSend: false });
+    expect(composerView(run([done(0), ask('q'), done(1)]).state, sent)).toEqual({ mode: 'box', canSend: true });
+    expect(composerView(run([done(0), ask('q'), error(1)]).state, sent)).toEqual({ mode: 'box', canSend: true });
+    expect(composerView(run([done(0), ask('q'), done(1)]).state, { boxOpened: false, sentAny: true }).mode).toBe('box');
+    expect(composerView(run([done(0), ask('q')]).state, closed).mode).toBe('box');
+  });
+
+  it('an error (the failed first explanation; later the banner and the first-run card): no button, no box', () => {
+    for (const ui of [closed, opened, sent]) {
+      expect(composerView(run([error(0)]).state, ui)).toEqual({ mode: 'hidden', canSend: false });
+    }
+  });
+
+  it('Simplify pressed: unchanged, and Simplify never opens the box', () => {
+    const pressed = run([done(0), press]).state;
+    expect(composerView(pressed, closed)).toEqual({ mode: 'button', canSend: false });
+    expect(composerView(pressed, opened)).toEqual({ mode: 'box', canSend: false });
+    const rewritten = run([done(0), press, done(1)]).state;
+    expect(composerView(rewritten, closed)).toEqual({ mode: 'button', canSend: true });
+    const failed = run([done(0), press, error(1)]).state;
+    expect(composerView(failed, closed)).toEqual({ mode: 'button', canSend: true });
   });
 });
