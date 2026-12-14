@@ -1446,6 +1446,82 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
     expect(input().value).toBe('a draft');
   });
 
+  it('Escape on the Send arrow follows the box rule: a draft stays, an empty box closes (fix 1)', () => {
+    explained();
+    type('a draft');
+    const seen: string[] = [];
+    const onPage = () => void seen.push('page');
+    doc.addEventListener('keydown', onPage);
+    try {
+      fire(send(), 'keydown', { key: 'Escape' });
+      expect(closed).toBe(0);
+      expect(popupEl().classList.contains('visible')).toBe(true);
+      expect(footerMode()).toBe('box');
+      expect(input().value).toBe('a draft');
+      expect(seen).toEqual([]); // isolated like the box: the page never sees it
+
+      // Empty and never sent from: the box closes and focus goes back to the pill.
+      type('');
+      const calls = focusCalls(() => fire(send(), 'keydown', { key: 'Escape' }));
+      expect(closed).toBe(0);
+      expect(footerMode()).toBe('button');
+      expect(calls).toEqual(['popup-button popup-ask']);
+      expect(seen).toEqual([]);
+
+      // Empty after a send: the popup closes, as from the box.
+      askButton().click();
+      popup.beginFollowUp('why?');
+      popup.markDone();
+      popup.setComposer(THREAD.idle());
+      fire(send(), 'keydown', { key: 'Escape' });
+      expect(closed).toBe(1);
+    } finally {
+      doc.removeEventListener('keydown', onPage);
+    }
+  });
+
+  it('a failed question comes back over a box holding only spaces (fix 2)', () => {
+    explained();
+    popup.beginFollowUp('why?');
+    type('   ');
+    popup.failFollowUp('quota exceeded', 'why?');
+    expect(input().value).toBe('why?');
+    expect(send().disabled).toBe(false);
+  });
+
+  it('a typed-then-cleared box closed again leaves nothing to lose: not sticky (fix 3)', () => {
+    explained();
+    type('w');
+    type('');
+    fire(input(), 'keydown', { key: 'Escape' });
+    expect(footerMode()).toBe('button');
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(1);
+
+    // The same after a click elsewhere in the popup closed it.
+    explained();
+    type('w');
+    type('');
+    fire(thread(), 'click');
+    expect(footerMode()).toBe('button');
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(1 + 1);
+
+    // A draft, or a sent question, keeps it sticky (v10).
+    explained();
+    type('a draft');
+    fire(input(), 'keydown', { key: 'Escape' });
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(2);
+    explained(); // the re-open closes the sticky one
+    popup.beginFollowUp('why?');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    fire(thread(), 'click');
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(3);
+  });
+
   it('the arrow is faded while empty', () => {
     explained();
     // A filled Strong pill holding an arrow icon, named Send.

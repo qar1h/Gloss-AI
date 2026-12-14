@@ -454,9 +454,15 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     return !!composerEl && !composerEl.hidden && boxOpened && !sentAny && boxIsEmpty();
   }
 
-  /** The empty box closes and the button comes back; after an Escape, focus goes to the button (ruling 7). */
+  /**
+   * The empty box closes and the button comes back; after an Escape, focus goes to the button (ruling 7).
+   * Only ever called for an empty box nothing was sent from, so nothing is left to lose: the popup is no
+   * longer sticky from a draft typed and then cleared (ruling 1's reasoning). A sent question or a
+   * draft never gets here, and keeps it sticky (v10).
+   */
   function closeBox(focusButton: boolean): void {
     boxOpened = false;
+    sticky = false;
     if (inputEl) inputEl.value = '';
     renderComposer();
     if (focusButton && askEl && !askEl.hidden) askEl.focus({ preventScroll: true });
@@ -715,6 +721,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       sendButton.append(sendIcon());
       sendButton.disabled = true;
       sendButton.addEventListener('click', () => submit());
+      // The arrow is part of the box: an Escape on it follows the box's rule, and the page never sees it.
+      sendButton.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        onBoxEscape();
+      });
 
       composer.append(input, sendButton);
       footer.append(footerRow, contextFull, composer);
@@ -920,7 +932,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       const line = makeErrorLine(`Couldn't answer: ${message}`);
       threadEl.append(line);
       scrollThreadTo(line);
-      if (inputEl && inputEl.value === '') inputEl.value = question;
+      if (inputEl && boxIsEmpty()) inputEl.value = question; // never over a draft; spaces are not one
       updateSend();
     },
 

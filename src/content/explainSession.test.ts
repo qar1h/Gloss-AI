@@ -51,9 +51,12 @@ class FakePort implements CallPort {
 
 function fakePopup() {
   let handlers: PopupHandlers | null = null;
+  /** Like the real popup's flag: a follow-up was sent from this popup, so its box stays. */
+  let sentAny = false;
   const popup: PopupHandle = {
     open: (_rect, next, view) => {
       handlers = next;
+      sentAny = false;
       log.push('open');
       openedViews.push(view);
     },
@@ -61,14 +64,17 @@ function fakePopup() {
     markDone: () => void log.push('markDone'),
     showError: (message) => void log.push(`showError:${message}`),
     setSimplerButton: (view) => void log.push(`simpler:${view.visible ? 'shown' : 'hidden'},${view.enabled ? 'enabled' : 'disabled'}`),
-    // What the footer would show in a popup whose box was never opened (the box flags are the popup's).
+    // What the footer shows in a popup whose box was not opened from its button.
     setComposer: (thread) => {
-      const view = composerView(thread, { boxOpened: false, sentAny: false });
+      const view = composerView(thread, { boxOpened: false, sentAny });
       log.push(`composer:${view.mode},${view.canSend ? 'can-send' : 'wait'}`);
     },
     beginRegenerate: (title) => void log.push(`beginRegenerate:${title}`),
     failRegenerate: (message) => void log.push(`failRegenerate:${message}`),
-    beginFollowUp: (question) => void log.push(`beginFollowUp:${question}`),
+    beginFollowUp: (question) => {
+      sentAny = true;
+      log.push(`beginFollowUp:${question}`);
+    },
     failFollowUp: (message, question) => void log.push(`failFollowUp:${message}|${question}`),
     setFooter: (line) => {
       footers.push(line);
@@ -316,7 +322,7 @@ describe('startExplainSession', () => {
     expect(after('failFollowUp:server error|first question?')).toEqual([
       'failFollowUp:server error|first question?',
       'simpler:shown,enabled',
-      'composer:button,can-send', // the real popup keeps its box: a question was sent from it
+      'composer:box,can-send',
     ]);
     // The failed turn is not in the thread: the next follow-up's prompt does not quote it.
     harness.popup.ask('second question?');
