@@ -125,9 +125,21 @@ describe('classifyThrown', () => {
   });
 
   it('a TypeError while offline is offline; a network TypeError online is offline too', () => {
-    expect(classifyThrown(new TypeError('Failed to fetch'), false)).toBe('offline');
+    expect(classifyThrown(new TypeError('Failed to fetch'), false, { network: true })).toBe('offline');
     expect(classifyThrown(new TypeError('Failed to fetch'), true)).toBe('offline');
     expect(classifyThrown(new TypeError('network error'), true)).toBe('offline');
+  });
+
+  it('the offline rule is for the network call only: a fetch failure of any message while offline is offline', () => {
+    expect(classifyThrown(new TypeError('Something unusual'), false, { network: true })).toBe('offline');
+    expect(classifyThrown(new Error('The connection was reset'), false, { network: true })).toBe('offline');
+  });
+
+  it('a local error while offline is not offline (fix 1, Minor 3)', () => {
+    // A prepare or IndexedDB failure is not the Gemini API being out of reach.
+    expect(classifyThrown(new Error('IndexedDB: the transaction was aborted'), false)).toBe('unknown');
+    expect(classifyThrown(new TypeError("Cannot read properties of undefined (reading 'get')"), false)).toBe('unknown');
+    expect(describeFailure(new Error('index unreadable'), false).kind).toBe('unknown');
   });
 
   it('any other TypeError online is unknown (a bug is not the network)', () => {

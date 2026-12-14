@@ -136,20 +136,23 @@ const NETWORK_MESSAGE = /failed to fetch|network ?error|load failed|ERR_(INTERNE
 
 /**
  * Something thrown rather than an HTTP error. An extension reload under this tab is
- * `extension-updated`, wherever it surfaces; a GeminiApiError keeps its kind; a network failure, or
- * anything failing while the browser says it is offline, is `offline`; a timeout is `timeout`.
+ * `extension-updated`, wherever it surfaces; a GeminiApiError keeps its kind; a network failure is
+ * `offline`; a timeout is `timeout`. `online` (the browser's word) counts only for the network call
+ * itself (`network`: the provider's fetch and stream read): anything that fails there while the
+ * browser is offline is `offline`. A local failure (prepare, IndexedDB, settings) while offline is
+ * not the Gemini API being out of reach, so it is not (fix 1).
  */
-export function classifyThrown(error: unknown, online: boolean): GeminiErrorKind {
+export function classifyThrown(error: unknown, online: boolean, options: { network?: boolean } = {}): GeminiErrorKind {
   const message = thrownMessage(error);
   if (/Extension context invalidated/i.test(message)) return 'extension-updated';
   if (error instanceof GeminiApiError) return error.kind;
-  if (!online) return 'offline';
+  if (options.network && !online) return 'offline';
   if (error instanceof TypeError && NETWORK_MESSAGE.test(message)) return 'offline';
   if ((error as { name?: unknown } | null)?.name === 'TimeoutError') return 'timeout';
   return 'unknown';
 }
 
-/** Anything thrown while explaining, as it travels to the content script. */
+/** Anything thrown while explaining, outside the network call, as it travels to the content script. */
 export function describeFailure(error: unknown, online: boolean): ExplainFailure {
   if (error instanceof GeminiApiError) {
     const kind = classifyThrown(error, online);

@@ -147,7 +147,8 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
       } catch (error) {
         // An abort is the popup closing: nothing to report. A GeminiApiError already has its kind.
         if (signal.aborted || error instanceof GeminiApiError) throw error;
-        throw new GeminiApiError(classifyThrown(error, online()), thrownMessage(error));
+        // The network call itself (fetch, the stream read): here offline means the Gemini API is out of reach.
+        throw new GeminiApiError(classifyThrown(error, online(), { network: true }), thrownMessage(error));
       }
     },
   };

@@ -19,7 +19,8 @@ import { getAdapter, requireAdapter } from '@/sites';
 import { initIndexer } from '@/rag/indexer';
 import { getSettings, getThemeSetting, watchThemeSetting } from '@/options/storage';
 import { prepareExplainPrompt } from '@/context/gather';
-import { EXPLAIN_PORT_NAME, type OpenOptionsRequest } from '@/messaging/types';
+import { EXPLAIN_PORT_NAME } from '@/messaging/types';
+import { openSettingsPage } from './openSettings';
 import type { CallPort } from './explainCall';
 import { startExplainSession } from './explainSession';
 import { pickTheme, type ThemeName, type ThemeSetting } from './ui/theme';
@@ -33,12 +34,6 @@ function connectExplainPort(): CallPort {
     if (error) console.warn('[gloss-ai] explain connection closed:', error.message);
   });
   return port;
-}
-
-/** Open settings (v12): the background opens the options page. Rejects once the extension context is gone. */
-async function openSettingsPage(): Promise<void> {
-  const request: OpenOptionsRequest = { type: 'gloss-open-options' };
-  await browser.runtime.sendMessage(request);
 }
 
 /** The extension context is still there: after a reload under this tab, `runtime.id` is gone (or throws). */
@@ -132,7 +127,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
           recordPrepared(prepared);
           if (label) printPrepared(prepared, label);
         },
-        openSettings: openSettingsPage,
+        openSettings: () => openSettingsPage(),
         extensionAlive,
         now: Date.now,
       },

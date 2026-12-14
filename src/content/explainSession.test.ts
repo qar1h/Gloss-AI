@@ -179,6 +179,9 @@ interface StartOptions {
   prepareThrows?: Error;
   prepareThrowsAlways?: boolean;
   openSettingsThrows?: Error;
+  /** The extension context at the start (default alive), and what the browser says about the network. */
+  alive?: boolean;
+  online?: boolean;
 }
 
 function start(options: StartOptions = {}): Harness {
@@ -191,7 +194,7 @@ function start(options: StartOptions = {}): Harness {
   const gate = options.holdPrepare ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
   let connects = 0;
   let openSettingsCalls = 0;
-  let alive = true;
+  let alive = options.alive ?? true;
   let settingsThrows = options.settingsThrows;
   let prepareThrows = options.prepareThrows;
   const deps: SessionDeps = {
@@ -226,7 +229,7 @@ function start(options: StartOptions = {}): Harness {
       if (options.openSettingsThrows) throw options.openSettingsThrows;
     },
     extensionAlive: () => alive,
-    online: () => true,
+    online: () => options.online ?? true,
     record: (p, label) => {
       recorded.push({ prepared: p, label });
       log.push(`record:${label ?? 'no label'}`);
@@ -725,6 +728,47 @@ describe('startExplainSession — extension-updated (ruling 2)', () => {
     harness.setAlive(false);
     harness.ports[0]!.fail('bad-key');
     expect(log).toContain(`banner:top:${BAD_KEY_SENTENCE}|no button`);
+  });
+});
+
+describe('startExplainSession — fix 1 (review Minors)', () => {
+  it('a successful Open settings logs no warning', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.fail('bad-key');
+    warn.mockClear();
+    lastBannerAction!.run();
+    await flush();
+    expect(harness.openSettingsCalls()).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('a TypeError while extensionAlive() is false gives the extension-updated sentence with no button', async () => {
+    // An orphaned content script: browser.storage or browser.runtime is gone, and reading it throws a
+    // TypeError rather than "Extension context invalidated".
+    const orphaned = () => new TypeError("Cannot read properties of undefined (reading 'local')");
+    for (const options of [{ settingsThrows: orphaned() }, { prepareThrows: orphaned() }, {}] as StartOptions[]) {
+      harness?.session.close();
+      log = [];
+      harness = start({ ...options, alive: false });
+      if (!options.settingsThrows && !options.prepareThrows) harness.throwOnConnect.add(0); // connect throws instead
+      await flush();
+      expect(log, JSON.stringify(Object.keys(options))).toContain(`banner:top:${UPDATED_SENTENCE}|no button`);
+      expect(lastBannerAction).toBeNull();
+    }
+  });
+
+  it('the same TypeError with the extension alive is unknown, with Try again', async () => {
+    harness = start({ prepareThrows: new TypeError("Cannot read properties of undefined (reading 'x')") });
+    await flush();
+    expect(log).toContain(`banner:top:${UNKNOWN_SENTENCE}|Try again`);
+  });
+
+  it('a local error while offline is not offline', async () => {
+    harness = start({ prepareThrows: new Error('IndexedDB: the transaction was aborted'), online: false });
+    await flush();
+    expect(log).toContain(`banner:top:${UNKNOWN_SENTENCE}|Try again`);
+    expect(log.some((line) => line.includes("Couldn't reach the Gemini API"))).toBe(false);
   });
 });
 

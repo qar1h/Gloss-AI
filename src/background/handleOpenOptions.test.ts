@@ -24,8 +24,28 @@ describe('registerOpenOptionsListener', () => {
     const { registerOpenOptionsListener } = await import('./handleOpenOptions');
     registerOpenOptionsListener();
     expect(fake.listeners).toHaveLength(1);
-    fake.listeners[0]!({ type: 'gloss-open-options' }, {}, () => undefined);
+    const sendResponse = vi.fn();
+    // Acknowledged, as the embed relay does: true keeps the channel open for the async answer, so the
+    // content script's sendMessage resolves instead of rejecting "the message port closed" (fix 1).
+    expect(fake.listeners[0]!({ type: 'gloss-open-options' }, {}, sendResponse)).toBe(true);
     expect(fake.openOptionsPage).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sendResponse).toHaveBeenCalledWith({ ok: true });
+  });
+
+  it('a failure to open is answered too, with its message', async () => {
+    const fake = fakeBrowser();
+    fake.openOptionsPage.mockRejectedValueOnce(new Error('no options page'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { registerOpenOptionsListener } = await import('./handleOpenOptions');
+    registerOpenOptionsListener();
+    const sendResponse = vi.fn();
+    fake.listeners[0]!({ type: 'gloss-open-options' }, {}, sendResponse);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(sendResponse).toHaveBeenCalledWith({ ok: false, error: 'no options page' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   it('ignores every other message and claims no response (the embed relay answers its own)', async () => {

@@ -93,8 +93,15 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
     state.call?.cancel();
   };
 
-  /** Anything thrown here (settings, prepare, connect) as a failure. */
-  const thrownFailure = (error: unknown): ExplainFailure => describeFailure(error, online());
+  /**
+   * Anything thrown here (settings, prepare, connect, Open settings) as a failure. With the extension
+   * context gone, whatever it threw (often a TypeError: `browser.storage` or `browser.runtime` is
+   * undefined in an orphaned script) is the reload, not something Try again could fix (fix 1).
+   */
+  const thrownFailure = (error: unknown): ExplainFailure => {
+    const failure = describeFailure(error, online());
+    return extensionAlive() ? failure : { ...failure, kind: 'extension-updated', quotaScope: null };
+  };
 
   /** A dropped connection is the extension's reload when its context is gone with it. */
   const withContext = (failure: ExplainFailure): ExplainFailure =>
