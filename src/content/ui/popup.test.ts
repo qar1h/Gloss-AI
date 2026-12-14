@@ -692,6 +692,49 @@ function ruleIn(css: string, selector: string): string {
     .join(';');
 }
 
+/**
+ * The thread's aria-busy at each change made to the thread's content during `act` (innerHTML set,
+ * before/append/remove), in order. linkedom has no reliable synchronous mutation log, so the DOM
+ * methods the popup uses are wrapped for the duration.
+ */
+function busyAtEachChange(act: () => void): string[] {
+  const seen: string[] = [];
+  const t = thread();
+  const record = (node: Node): void => {
+    if (node === t || t.contains(node)) seen.push(t.getAttribute('aria-busy') ?? '');
+  };
+  const restore: [object, string, PropertyDescriptor][] = [];
+  for (const [name, kind] of [['innerHTML', 'set'], ['before', 'value'], ['append', 'value'], ['remove', 'value']] as const) {
+    let proto: object | null = Object.getPrototypeOf(t);
+    while (proto && !Object.getOwnPropertyDescriptor(proto, name)) proto = Object.getPrototypeOf(proto);
+    const desc = Object.getOwnPropertyDescriptor(proto!, name)!;
+    restore.push([proto!, name, desc]);
+    const wrapped: PropertyDescriptor =
+      kind === 'set'
+        ? {
+            ...desc,
+            set(this: Node, value: unknown) {
+              record(this);
+              desc.set!.call(this, value);
+            },
+          }
+        : {
+            ...desc,
+            value(this: Node, ...args: unknown[]) {
+              record(this);
+              return (desc.value as (...a: unknown[]) => unknown).apply(this, args);
+            },
+          };
+    Object.defineProperty(proto!, name, wrapped);
+  }
+  try {
+    act();
+  } finally {
+    for (const [proto, name, desc] of restore.reverse()) Object.defineProperty(proto, name, desc);
+  }
+  return seen;
+}
+
 describe('popup — motion (v12 Task 5)', () => {
   it('open fades and grows 150 ms; close fades 100 ms', () => {
     const always = plainRules(popupCss);
@@ -932,11 +975,60 @@ describe('popup — accessibility (v12 Task 5)', () => {
     expect(newPill().closest('[aria-live]')).toBeNull();
   });
 
+  it('the live region is not busy when an answer gets its final form, and busy before a new one starts (fix round 1)', () => {
+    // Chromium holds live-region events while the region is busy; whether it replays them when busy
+    // clears is not established. So the final change of every answer (and of every failure) is made
+    // with the region no longer busy, where it is announced once; a new answer's first change is made
+    // already busy.
+    const finalOnly = (act: () => void, label: string) => {
+      const seen = busyAtEachChange(act);
+      expect(seen.length, label).toBeGreaterThan(0);
+      expect(seen.every((b) => b === 'false'), `${label}: ${seen.join(',')}`).toBe(true);
+    };
+    const busyOnly = (act: () => void, label: string) => {
+      const seen = busyAtEachChange(act);
+      expect(seen.length, label).toBeGreaterThan(0);
+      expect(seen.every((b) => b === 'true'), `${label}: ${seen.join(',')}`).toBe(true);
+    };
+
+    busyOnly(() => popup.open(rect, handlers(), view()), 'open');
+    busyOnly(() => popup.appendChunk('Refraction'), 'streaming');
+    finalOnly(() => popup.markDone(), 'markDone');
+    popup.setComposer({ visible: true, canSend: true });
+
+    busyOnly(() => popup.beginFollowUp('why?'), 'beginFollowUp');
+    busyOnly(() => popup.appendChunk('Because'), 'follow-up streaming');
+    finalOnly(() => popup.markDone(), 'follow-up markDone');
+
+    busyOnly(() => popup.beginRegenerate('simpler'), 'beginRegenerate');
+    busyOnly(() => popup.appendChunk('Simpler'), 'Simplify streaming');
+    finalOnly(() => popup.markDone(), 'Simplify markDone');
+
+    popup.beginRegenerate('even simpler');
+    popup.appendChunk('Even');
+    finalOnly(() => popup.failRegenerate('quota exceeded'), 'failRegenerate');
+
+    popup.beginFollowUp('and then?');
+    popup.appendChunk('half');
+    finalOnly(() => popup.failFollowUp('quota exceeded', 'and then?'), 'failFollowUp');
+
+    popup.open(rect, handlers(), view());
+    finalOnly(() => popup.markDone(), 'markDone with nothing returned');
+
+    popup.open(rect, handlers(), view());
+    popup.appendChunk('Half');
+    finalOnly(() => popup.showError('the connection closed'), 'showError');
+  });
+
   it('focus stays on the page for a fresh popup; returns to the page on close after clicking in', () => {
     const pageBox = doc.createElement('textarea'); // the chat's own box, with the caret in it
     doc.body.append(pageBox);
     const calls: string[] = [];
-    (pageBox as unknown as { focus: () => void }).focus = () => void calls.push('page box focused');
+    let pageBoxTakesFocus = true; // false: disabled, hidden or inert by the time the popup closes
+    (pageBox as unknown as { focus: () => void }).focus = () => {
+      calls.push('page box focused');
+      if (pageBoxTakesFocus) active = pageBox;
+    };
     const proto = (win.HTMLElement as { prototype: Record<string, unknown> }).prototype;
     const hadFocus = proto.focus;
     proto.focus = function (this: Element) {
@@ -990,6 +1082,17 @@ describe('popup — accessibility (v12 Task 5)', () => {
       fire(doc.body, 'pointerdown');
       expect(calls).toEqual([]);
       expect(blurred).toEqual([]);
+
+      // Fix round 1 (Minor 3): the element is still there but cannot take focus any more (disabled,
+      // hidden, inert): focus does not stay inside the closed popup, it is let go.
+      active = pageBox;
+      explained();
+      active = container;
+      fire(closeButton, 'focusin', { relatedTarget: pageBox });
+      pageBoxTakesFocus = false;
+      closeButton.click();
+      expect(calls).toEqual(['page box focused']);
+      expect(blurred.length).toBe(1);
     } finally {
       proto.focus = hadFocus;
       delete (doc as unknown as Record<string, unknown>).activeElement;

@@ -288,6 +288,11 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     updateEdges();
   }
 
+  /**
+   * Chromium holds a busy live region's events (whether it replays them is not established), so busy
+   * is set BEFORE a new answer's first change and cleared BEFORE an answer's (or a failure's) final
+   * change: that last change is then announced once (fix round 1).
+   */
   function setBusy(busy: boolean): void {
     threadEl?.setAttribute('aria-busy', String(busy));
   }
@@ -313,9 +318,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     if (!focusIsInside()) return;
     if (target?.isConnected) {
       target.focus({ preventScroll: true });
-      return;
+      if (!focusIsInside()) return;
+      // Still here: it can no longer take focus (disabled, hidden, inert).
     }
-    // The element is gone: let go of focus rather than leave it in a hidden popup.
+    // The element is gone or refused focus: let go of it rather than leave it in a hidden popup.
     const root = popupEl?.getRootNode() as (Node & DocumentOrShadowRoot) | undefined;
     (root?.activeElement as HTMLElement | null | undefined)?.blur?.();
   }
@@ -647,11 +653,11 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       popupEl.style.top = place.top === null ? '' : `${place.top}px`;
       popupEl.style.bottom = place.bottom === null ? '' : `${place.bottom}px`;
 
+      setBusy(true);
       threadEl.replaceChildren();
       answerEl = newAnswerElement('skeleton');
       threadEl.append(answerEl);
       setScrollTop(0);
-      setBusy(true);
       setFooterLine(READING_THE_CHAT, '');
       setFullShown(false);
       footerLoading = true;
@@ -678,6 +684,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     },
 
     markDone() {
+      setBusy(false);
       clearRegenerate();
       pendingTurn = null;
       if (buffer === '' && answerEl) {
@@ -685,19 +692,18 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       } else {
         render(false); // the caret goes
       }
-      setBusy(false);
       keepPlace();
     },
 
     showError(message: string) {
       if (!answerEl) return;
+      setBusy(false);
       answerEl.innerHTML = `<p class="popup-error"></p>`;
       answerEl.querySelector('p')!.textContent = message;
       if (quoteEl) quoteEl.hidden = true;
       // Nothing was read: the footer must not keep saying it is reading the chat.
       if (footerLoading) setFooterLine('', '');
       footerLoading = false;
-      setBusy(false);
       keepPlace();
     },
 
@@ -722,17 +728,18 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
 
     beginRegenerate(badge: string) {
       if (!answerEl) return;
+      setBusy(true);
       removeErrorLine();
       previous = { buffer, badge: badgeEl?.textContent ?? '' };
       pendingBadge = badge;
       render(false);
       answerEl.classList.add('stale');
-      setBusy(true);
       keepPlace();
     },
 
     failRegenerate(message: string) {
       if (!answerEl) return;
+      setBusy(false);
       if (previous) {
         buffer = previous.buffer;
         setBadge(previous.badge);
@@ -743,12 +750,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       // screen and the press would look like it did nothing.
       const line = makeErrorLine(`Couldn't simplify: ${message}`);
       answerEl.before(line);
-      setBusy(false);
       scrollThreadTo(line);
     },
 
     beginFollowUp(question: string) {
       if (!threadEl) return;
+      setBusy(true);
       removeErrorLine();
       sticky = true;
       if (inputEl) inputEl.value = '';
@@ -760,13 +767,13 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       threadEl.append(questionEl, nextAnswer);
       answerEl = nextAnswer;
       buffer = '';
-      setBusy(true);
       // At the bottom when Send was pressed: follow the question and its answer; else "↓ New".
       afterNewText();
     },
 
     failFollowUp(message: string, question: string) {
       if (!threadEl) return;
+      setBusy(false);
       if (pendingTurn) {
         pendingTurn.questionEl.remove();
         pendingTurn.answerEl.remove();
@@ -776,7 +783,6 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       }
       const line = makeErrorLine(`Couldn't answer: ${message}`);
       threadEl.append(line);
-      setBusy(false);
       scrollThreadTo(line);
       if (inputEl && inputEl.value === '') inputEl.value = question;
     },
