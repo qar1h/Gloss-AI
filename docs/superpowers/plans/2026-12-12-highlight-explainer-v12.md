@@ -990,6 +990,10 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - `role=dialog named Explanation; answer in a polite live region`
   - `focus stays on the page for a fresh popup; returns to the page on close after clicking in`
   - `every button ≥ 24 × 24`
+  - **From the Task 4 live run (2026-12-14):**
+    - `a gap or fade under the quote line, so thread text never shows half a line under it`: when the thread scrolls, its text slides under the pinned quote line with half a line showing. Add a small gap or a fade below the quote line.
+    - `a follow-up answer that arrives below the visible area brings up "↓ New" (or scrolls to it when the view was already at the bottom)`: once, in dark mode, a follow-up answer arrived below the visible area and the thread did not scroll to it. The "↓ New" rule must cover a follow-up answer, not only the first explanation: if the view was at the bottom when the follow-up was sent, it follows the new text; if the user had scrolled up, "↓ New" appears.
+    - `the disabled Simplify is visibly different from the enabled one in light mode` (Task 4 review minor; seen live while loading).
   - `after Escape, a mouse-up or key-up with text still selected shows the Explain button again` (decided 2026-12-14, from the Task 2 live run): when text is still selected, the button is hidden and no popup is open, a `mouseup` or `keyup` shows the button again (at the selection, with its theme). Escape still dismisses it until that next click or key. Also tested: no re-show while a popup is open; no re-show for a collapsed or empty selection, or one touching our own popup or button; Escape itself (its keyup) does not bring it back.
 - **Why (2026-12-14):** on ChatGPT, after closing a popup with Escape, press-dragging inside the still-selected words left the button hidden. The button only appears on a `selectionchange`, and a press-drag inside an existing selection starts Chrome's drag-and-drop of that text, so the selection never changes (inferred from the code, not reproduced).
 - [ ] **Step 2:** Implement.
@@ -1152,6 +1156,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-B5: scroll with the Explain button showing: it moves with the selection, hides when the selection leaves the screen, and comes back with it (D13 A); it is never left over unrelated text.
 
 **Every state (section 12):**
+- **Task 4 live results (2026-12-14; the Gemini app with the theme forced Dark then Light; ChatGPT for V6a):** V12-V1, V3 (its "Ask a follow-up" half waits for Task 6), V4, V5, V7 and the regression (Explain, Simplify, a follow-up) passed in both themes. V12-V6 passed; V12-V6a partly: after an edit the short line shows the "changed earlier" note, ⓘ ("Show full context") opens the full note unchanged, and no "+N more" shows when nothing else is at warning level. **The "+1 more" path was not reachable in a short chat: re-check on a long chat in the final live pass.** V12-V2 not caught (the answers arrived too fast to see the caret). V12-L1's header part rests on Task 3's check of the same mark.
 - V12-V1: loading: 3 grey lines, "Reading the chat…", Simplify greyed, no button or box.
 - V12-V2: streaming: the caret at the end; no Ask a follow-up.
 - V12-V3: finished: the quote line, the answer, "Ask a follow-up" at the right of the footer.
@@ -1166,6 +1171,9 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-V10: Windows reduce-motion on: no animation at all, the placeholder lines still.
 - V12-V11: Tab through the popup: a visible 2 px focus ring on each control.
 - V12-V12: a fresh popup leaves the caret in the chat's own box; after clicking into the popup and closing it, focus is back on the page.
+- V12-V14 (Task 5, from the Task 4 live run): scroll a thread: no half line of text shows under the quote line (a gap or fade).
+- V12-V15 (Task 5): send a follow-up while the thread is at the bottom: the view follows the new answer; scroll up during a follow-up answer: "↓ New" appears and takes you down.
+- V12-V16 (Task 5): in light mode, while loading, the greyed Simplify is clearly different from the enabled one.
 - V12-V13 (Task 5, decided 2026-12-14): on ChatGPT, close a popup with Escape, then press-drag inside the same selected words: the Explain button comes back. Pressing Escape alone does not bring it back.
 
 **Follow-up box (section 11):**
