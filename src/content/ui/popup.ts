@@ -22,10 +22,17 @@
 // at once). It is a dialog named "Explanation"; the thread is a polite live region, busy while an
 // answer is on its way, so a screen reader reads each answer once it is whole. Opening takes no focus
 // (the reader stays in the chat); a click inside moves focus in, and closing then gives it back to the
-// page element that had it. Scrolling: while the view is at the bottom ("pinned"), new text is
-// followed; once the user has scrolled up it stays put, and new text below brings up "↓ New". Pinned
-// changes only by the user's own scrolling, so a size change (the text box appearing under a finished
-// answer) does not unpin it. The thread's box shows a fade at an edge with more beyond it.
+// page element that had it. The thread's box shows a fade at an edge with more beyond it.
+//
+// Scrolling (batch A fix, item 4; was "follow the end"): a new item (a fresh answer, a Simplify's
+// rewrite, a follow-up's question and answer) starts at its top. When it no longer fits in the view,
+// the view scrolls once so the item's start (the answer's first line; for a follow-up, its question) is
+// at the top, and stays there: text landing below brings up "↓ New". Clicking it, or the reader
+// scrolling to the bottom, turns following ("pinned") on for the rest of that answer. When the answer
+// finishes, the pill goes and the bottom fade says there is more. An item that fits scrolls nothing.
+// Every scroll is instant (scrollTop, never smooth). Pinned changes only by the user's own scrolling,
+// so a size change (the text box appearing under a finished answer) does not unpin it; a scroll the
+// browser makes itself (a shorter answer clamping the position) is not taken for the reader's.
 //
 // v12 Task 6 (plan section 11): the follow-up box is hidden until asked for. What the footer shows
 // beside the context line (nothing, the "Ask a follow-up" pill, or the box) is
@@ -68,6 +75,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const CLOSE_MS = 100;
 /** "At the bottom" allows this much, for fractional scroll positions at browser zoom. */
 const AT_BOTTOM_SLACK = 8;
+/** The thread's top padding (popupStyle.ts): an item scrolled to the top sits where the first one does. */
+const ITEM_TOP_INSET = 16;
 /** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
 const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT', 'SVG', 'MATH']);
 /** Formula containers by class (KaTeX, MathJax), should the sanitised output hold one. */
@@ -279,8 +288,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   // While a follow-up is in flight: its elements, and the latest answer to go back to if it fails.
   let pendingTurn: { questionEl: HTMLElement; answerEl: HTMLDivElement; prevAnswerEl: HTMLDivElement | null; prevBuffer: string } | null =
     null;
-  /** The view is at the bottom, as the user last left it: new text is followed. */
+  /** Following the end of the text: only after "↓ New" or the reader's own scroll to the bottom. */
   let pinned = true;
+  /** Where the item now on its way starts (its answer, or a follow-up's question), until it is done. */
+  let itemStart: HTMLElement | null = null;
+  /** That item's start has not been brought to the top yet (it fit so far). */
+  let anchorPending = false;
   /** Where our own last scroll put the thread, so its scroll event is not taken for the user's. */
   let ownScrollTop: number | null = null;
   /** Bumped by every close and open, so an old fade's end never hides a newer popup. */
@@ -352,7 +365,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     updateFooter();
     setScrollTop(0);
     pinned = true;
-    if (newEl) newEl.hidden = true;
+    endItem();
     updateEdges();
   }
 
@@ -382,15 +395,56 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     updateEdges();
   }
 
-  /** New text went into the thread: followed when pinned, else "↓ New" if it is below the view. */
+  /**
+   * The thread's content just changed: a scroll the browser makes for it (clamping a position past a
+   * shorter content's end) is not the reader's, so it never turns following on.
+   */
+  function noteOwnPosition(): void {
+    if (threadEl) ownScrollTop = num(threadEl.scrollTop);
+  }
+
+  /** A new item starts (item 4): it is not followed; its start comes to the top once it does not fit. */
+  function beginItem(start: HTMLElement | null): void {
+    itemStart = start;
+    anchorPending = start !== null;
+    pinned = false;
+    if (newEl) newEl.hidden = true;
+  }
+
+  /** The item is done, failed or gone: nothing more to anchor, and no "↓ New" for it. */
+  function endItem(): void {
+    itemStart = null;
+    anchorPending = false;
+    if (newEl) newEl.hidden = true;
+  }
+
+  /** Where `el` starts in the thread's content, as a scroll position that puts it at the top. */
+  function scrollTopFor(el: HTMLElement): number {
+    return Math.max(0, num(el.offsetTop) - ITEM_TOP_INSET);
+  }
+
+  /** The item does not fit in the view (it runs past the bottom, or starts above the top): its start to the top, once. */
+  function anchorItem(): void {
+    if (!anchorPending || pinned || !itemStart || !threadEl || !itemStart.isConnected) return;
+    const top = scrollTopFor(itemStart);
+    const fits = top >= num(threadEl.scrollTop) - 1 && distanceToBottom() <= AT_BOTTOM_SLACK;
+    if (fits) return;
+    anchorPending = false;
+    setScrollTop(top);
+  }
+
+  /** New text went into the thread: followed when pinned; else the item's start is kept in view, and "↓ New" shows text below. */
   function afterNewText(): void {
+    noteOwnPosition();
     if (pinned) return scrollToBottom();
-    if (newEl && distanceToBottom() > AT_BOTTOM_SLACK) newEl.hidden = false;
+    anchorItem();
+    if (newEl && itemStart && distanceToBottom() > AT_BOTTOM_SLACK) newEl.hidden = false;
     updateEdges();
   }
 
   /** The thread changed size or shape, with nothing new to read: a pinned view stays at the bottom. */
   function keepPlace(): void {
+    noteOwnPosition();
     if (pinned) scrollToBottom();
     else updateEdges();
   }
@@ -898,6 +952,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       answerEl = newAnswerElement('skeleton');
       threadEl.append(answerEl);
       setScrollTop(0);
+      beginItem(answerEl);
       setFooterLine(READING_THE_CHAT, '');
       setFullShown(false);
       footerLoading = true;
@@ -927,6 +982,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       setBusy(false);
       clearRegenerate();
       pendingTurn = null;
+      endItem(); // the bottom fade is the "more below" signal from now on
       if (buffer === '' && answerEl) {
         answerEl.innerHTML = '<p class="popup-loading">No explanation was returned.</p>';
       } else {
@@ -1008,8 +1064,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       }
       updateFooter();
       setScrollTop(0);
-      pinned = true;
-      if (newEl) newEl.hidden = true;
+      beginItem(answerEl);
       updateEdges();
       if (hadFocus) popupEl.focus({ preventScroll: true });
     },
@@ -1038,6 +1093,8 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       pendingBadge = badge;
       render(false);
       answerEl.classList.add('stale');
+      // The rewrite is a new item: its first line comes to the top once it does not fit (on its chunks).
+      beginItem(answerEl);
       keepPlace();
     },
 
@@ -1050,6 +1107,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       }
       clearRegenerate();
       render(false);
+      endItem();
       keepPlace();
     },
 
@@ -1069,7 +1127,8 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       threadEl.append(questionEl, nextAnswer);
       answerEl = nextAnswer;
       buffer = '';
-      // At the bottom when Send was pressed: follow the question and its answer; else "↓ New".
+      // A new item, from its question: brought to the top if it does not fit, then not followed.
+      beginItem(questionEl);
       afterNewText();
     },
 
@@ -1085,6 +1144,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       }
       if (inputEl && boxIsEmpty()) inputEl.value = question; // never over a draft; spaces are not one
       updateSend();
+      endItem();
       keepPlace();
     },
 

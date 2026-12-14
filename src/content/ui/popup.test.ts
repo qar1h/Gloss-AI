@@ -671,6 +671,18 @@ function sized(content: number, view = 300): { content: number; view: number } {
   return size;
 }
 
+/** linkedom has no layout: every element's offsetTop comes from `top` until the returned undo runs. */
+function withOffsets(top: (el: HTMLElement) => number): () => void {
+  const proto = (win.HTMLElement as unknown as { prototype: object }).prototype;
+  Object.defineProperty(proto, 'offsetTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return top(this);
+    },
+  });
+  return () => void delete (proto as Record<string, unknown>).offsetTop;
+}
+
 /** The user scrolls the thread (a scroll the popup did not make). */
 function userScroll(top: number): void {
   thread().scrollTop = top;
@@ -827,43 +839,46 @@ describe('popup — motion (v12 Task 5)', () => {
 });
 
 describe('popup — scrolling (v12 Task 5)', () => {
-  it('the ↓ New pill appears only when scrolled up during streaming, and scrolls down on click', () => {
+  it('a fresh answer longer than the view keeps its start in view and shows "↓ New"; the pill follows; done hides it (batch A fix, item 4)', () => {
     popup.open(rect, handlers(), view());
     const size = sized(300);
     expect(newPill().hidden).toBe(true);
     popup.appendChunk('Refraction');
     size.content = 1000;
     popup.appendChunk(' is the bending of light.');
-    // At the bottom: the view follows the new text.
-    expect(thread().scrollTop).toBe(700);
-    expect(newPill().hidden).toBe(true);
-
-    userScroll(200); // the reader scrolls up
-    expect(newPill().hidden).toBe(true); // scrolling alone brings no pill
-    size.content = 1200;
-    popup.appendChunk(' It slows down in water.');
-    expect(thread().scrollTop).toBe(200); // the view stays put
+    // The answer's first line stays at the top; the text below is announced, not followed.
+    expect(thread().scrollTop).toBe(0);
     expect(newPill().hidden).toBe(false);
     expect(newPill().textContent).toBe('↓ New');
+    size.content = 1200;
+    popup.appendChunk(' It slows down in water.');
+    expect(thread().scrollTop).toBe(0);
 
     newPill().click();
     expect(thread().scrollTop).toBe(900);
     expect(newPill().hidden).toBe(true);
     size.content = 1300;
     popup.appendChunk(' More.');
-    expect(thread().scrollTop).toBe(1000); // following again
+    expect(thread().scrollTop).toBe(1000); // following now, for the rest of this answer
 
-    // Scrolling back to the bottom by hand hides it too.
+    // Scrolling up stops following; scrolling back to the bottom by hand turns it on again.
     userScroll(100);
     size.content = 1400;
     popup.appendChunk(' And more.');
+    expect(thread().scrollTop).toBe(100);
     expect(newPill().hidden).toBe(false);
     userScroll(1100);
     expect(newPill().hidden).toBe(true);
+    size.content = 1500;
+    popup.appendChunk(' Still more.');
+    expect(thread().scrollTop).toBe(1200);
 
-    // Once the answer is done, scrolling up brings no pill.
-    popup.markDone();
+    // Once the answer is done the pill goes (the bottom fade says there is more), even scrolled up.
     userScroll(0);
+    popup.markDone();
+    expect(newPill().hidden).toBe(true);
+    expect(bodyEl().classList.contains('more-below')).toBe(true);
+    userScroll(200);
     expect(newPill().hidden).toBe(true);
 
     // It floats over the bottom of the thread (it never scrolls away) and is not part of the answer.
@@ -872,47 +887,114 @@ describe('popup — scrolling (v12 Task 5)', () => {
     expect(thread().contains(newPill())).toBe(false);
     expect(ruleIn(plainRules(popupCss), '.popup-new')).toMatch(/position:\s*absolute/);
 
-    // A new popup starts without it.
-    userScroll(0);
-    popup.appendChunk('x');
-    expect(newPill().hidden).toBe(false);
-    size.content = 300; // the new popup's thread holds only its placeholder lines
+    // A new popup starts without it, at the top.
+    size.content = 300;
     popup.open(rect, handlers(), view());
     expect(newPill().hidden).toBe(true);
     expect(thread().scrollTop).toBe(0);
   });
 
-  it('a follow-up answer that arrives below the visible area brings up "↓ New" (or scrolls to it when the view was already at the bottom)', () => {
-    // At the bottom when Send is pressed: the question and its answer are followed, even though the
-    // text box appearing under the finished explanation moved the bottom out of view (no scroll event).
-    explained('EXPL');
-    const size = sized(1000, 250);
-    popup.beginFollowUp('why?');
-    expect(thread().scrollTop).toBe(750);
+  it('a short answer scrolls nothing and brings no pill (item 4)', () => {
+    popup.open(rect, handlers(), view());
+    const size = sized(120);
+    popup.appendChunk('Short.');
+    size.content = 200;
+    popup.appendChunk(' Still short.');
+    expect(thread().scrollTop).toBe(0);
     expect(newPill().hidden).toBe(true);
-    size.content = 1400;
-    popup.appendChunk('Because');
-    expect(thread().scrollTop).toBe(1150);
     popup.markDone();
-
-    // Scrolled up when Send is pressed: the view stays, and "↓ New" says there is more below.
-    userScroll(300);
-    size.content = 1500;
-    popup.beginFollowUp('and then?');
-    expect(thread().scrollTop).toBe(300);
-    expect(newPill().hidden).toBe(false);
-    size.content = 1900;
-    popup.appendChunk('Then');
-    expect(thread().scrollTop).toBe(300);
-    expect(newPill().hidden).toBe(false);
-    newPill().click();
-    expect(thread().scrollTop).toBe(1650);
-    expect(newPill().hidden).toBe(true);
-    size.content = 2000;
-    popup.appendChunk(' it bends.');
-    expect(thread().scrollTop).toBe(1750);
+    expect(thread().scrollTop).toBe(0);
   });
 
+  it('every scroll is instant: no smooth scrolling anywhere (reduce-motion included)', () => {
+    expect(popupCss).not.toMatch(/scroll-behavior:\s*smooth/);
+  });
+  it('a follow-up scrolls its question to the top, then does not follow its answer (item 4)', () => {
+    explained('EXPL');
+    const size = sized(1000, 250);
+    userScroll(750); // the reader at the end of the explanation
+    const restore = withOffsets((el) => (el.className === 'popup-question' ? 1016 : 0));
+    try {
+      size.content = 1250; // the question and "Thinking…" below the explanation
+      popup.beginFollowUp('why?');
+      expect(thread().scrollTop).toBe(1000); // the question's line at the top of the view
+      expect(newPill().hidden).toBe(true); // nothing below yet
+      size.content = 1600;
+      popup.appendChunk('Because');
+      expect(thread().scrollTop).toBe(1000); // not followed
+      expect(newPill().hidden).toBe(false);
+      newPill().click(); // the pill turns following on
+      size.content = 1700;
+      popup.appendChunk(' it bends.');
+      expect(thread().scrollTop).toBe(1450);
+      popup.markDone();
+      expect(newPill().hidden).toBe(true);
+
+      // The next follow-up starts unfollowed again, even though the view was following.
+      size.content = 1850;
+      popup.beginFollowUp('and then?');
+      expect(thread().scrollTop).toBe(1000); // its question at the top (offsetTop 1016 here too)
+    } finally {
+      restore();
+    }
+  });
+
+  it('a follow-up that fits in the view scrolls nothing (item 4)', () => {
+    explained('EXPL');
+    const size = sized(150, 400);
+    const restore = withOffsets((el) => (el.className === 'popup-question' ? 120 : 0));
+    try {
+      size.content = 220;
+      popup.beginFollowUp('why?');
+      size.content = 300;
+      popup.appendChunk('Because it bends.');
+      expect(thread().scrollTop).toBe(0);
+      expect(newPill().hidden).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("Simplify: the rewritten answer's first line comes to the top once it does not fit (item 4)", () => {
+    explained('EXPL');
+    popup.beginFollowUp('why?');
+    popup.appendChunk('because');
+    popup.markDone();
+    const size = sized(1500, 300);
+    userScroll(1200); // the reader at the end of the follow-up's answer
+    const latest = answers()[1]!;
+    const restore = withOffsets((el) => (el === latest ? 816 : 0));
+    try {
+      popup.beginRegenerate('simpler');
+      expect(thread().scrollTop).toBe(1200); // the old answer stays where the reader is until replaced
+      size.content = 1400;
+      popup.appendChunk('Simpler because');
+      expect(thread().scrollTop).toBe(800);
+      expect(newPill().hidden).toBe(false);
+      size.content = 1450;
+      popup.appendChunk(' it bends.');
+      expect(thread().scrollTop).toBe(800); // not followed
+      popup.markDone();
+      expect(newPill().hidden).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("a scroll the browser makes for a shorter text is not the reader's: following stays off (item 4)", () => {
+    popup.open(rect, handlers(), view());
+    const size = sized(1000);
+    popup.appendChunk('Long');
+    expect(thread().scrollTop).toBe(0);
+    // The content changes and the browser clamps the position (here: it moved to the bottom) before
+    // its scroll event; the next chunk notes that position as its own, so the event does not pin.
+    thread().scrollTop = 700;
+    popup.appendChunk(' text');
+    fire(thread(), 'scroll');
+    size.content = 1200;
+    popup.appendChunk(' more');
+    expect(thread().scrollTop).toBe(700);
+  });
   it('bottom fade only when there is more', () => {
     popup.open(rect, handlers(), view());
     const size = sized(300);
@@ -920,15 +1002,16 @@ describe('popup — scrolling (v12 Task 5)', () => {
     expect(bodyEl().classList.contains('more-below')).toBe(false);
     size.content = 1000;
     popup.appendChunk(' and long');
-    expect(bodyEl().classList.contains('more-below')).toBe(false); // followed to the bottom
-    userScroll(200);
-    expect(bodyEl().classList.contains('more-below')).toBe(true);
+    expect(bodyEl().classList.contains('more-below')).toBe(true); // its start kept at the top (item 4)
     userScroll(700);
     expect(bodyEl().classList.contains('more-below')).toBe(false);
-    // The text box appearing under a finished answer can push text below the view.
+    userScroll(200);
+    expect(bodyEl().classList.contains('more-below')).toBe(true);
+    // Once done, the fade is the "more below" signal (no pill).
     userScroll(600);
     popup.markDone();
     expect(bodyEl().classList.contains('more-below')).toBe(true);
+    expect(newPill().hidden).toBe(true);
 
     // Drawn only with the class, in the surface colour, over the thread, never taking a click.
     const always = plainRules(popupCss);
@@ -940,7 +1023,6 @@ describe('popup — scrolling (v12 Task 5)', () => {
     // The hover-only thin scrollbar from Task 4 stays.
     expect(ruleIn(always, '.popup-thread')).toMatch(/scrollbar-width:\s*thin/);
   });
-
   it('a gap or fade under the quote line, so thread text never shows half a line under it', () => {
     popup.open(rect, handlers(), view());
     sized(1000);
@@ -949,7 +1031,9 @@ describe('popup — scrolling (v12 Task 5)', () => {
     // quote line, then the thread's box (which holds the thread and draws the fades)
     expect(quoteEl().nextElementSibling).toBe(bodyEl());
     expect(thread().parentElement).toBe(bodyEl());
-    expect(bodyEl().classList.contains('more-above')).toBe(true); // followed down: text above
+    expect(bodyEl().classList.contains('more-above')).toBe(false); // the answer's start kept at the top (item 4)
+    userScroll(40);
+    expect(bodyEl().classList.contains('more-above')).toBe(true);
     userScroll(0);
     expect(bodyEl().classList.contains('more-above')).toBe(false);
     userScroll(40);
@@ -1595,17 +1679,22 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
     expect(footerMode()).toBe('button');
   });
 
-  it('a follow-up sent from the newly opened box is followed (ruling 5)', () => {
+  it('a follow-up sent from the newly opened box: its question comes to the top (item 4; was ruling 5, followed)', () => {
     explained('EXPL', false);
     const size = sized(1000, 300);
-    popup.markDone(); // at the bottom, as a finished answer is followed
-    expect(thread().scrollTop).toBe(700);
+    userScroll(700);
     askButton().click();
-    size.view = 220; // the box took room from the thread: no scroll event, the view is still pinned
+    size.view = 220; // the box took room from the thread: no scroll event
     type('why?');
-    popup.beginFollowUp('why?');
-    expect(thread().scrollTop).toBe(780);
-    expect(newPill().hidden).toBe(true);
+    const restore = withOffsets((el) => (el.className === 'popup-question' ? 1016 : 0));
+    try {
+      size.content = 1100;
+      popup.beginFollowUp('why?');
+      expect(thread().scrollTop).toBe(1000);
+      expect(newPill().hidden).toBe(true);
+    } finally {
+      restore();
+    }
   });
 });
 
