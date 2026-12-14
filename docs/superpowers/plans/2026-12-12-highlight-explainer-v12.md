@@ -1166,13 +1166,15 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-V6a (Task 4 fix, decided 2026-12-14): on ChatGPT, edit an earlier message (so the page-wide "this chat changed earlier on this page" note is set), then jump with the scrollbar to a part of the chat not connected to the indexed part and Explain there: the short line shows this click's warning (only nearby messages were used), not the "changed earlier" note, and the ⓘ button reads "ⓘ +1 more"; clicking "+1 more" opens the full text, which still holds both. A click with no warning shows no "+N more".
 - V12-V6b: a highlight whose question is not loaded (claude.ai, scrolled so the question row is unmounted, if reachable) shows "the question … isn't loaded" on the short line.
 - V12-V7: a long answer: the thin scrollbar on hover, the fade at the bottom.
-- V12-V8: scroll up while streaming: the "↓ New" pill appears; clicking it goes down.
+- V12-V8: a long answer streaming: the "↓ New" pill appears (since the Batch A fix round, without scrolling up: the view stays at the answer's start); clicking it goes down and follows.
 - V12-V9: open and close: a quick fade (and a small grow on open).
 - V12-V10: Windows reduce-motion on: no animation at all, the placeholder lines still.
 - V12-V11: Tab through the popup: a visible 2 px focus ring on each control.
 - V12-V12: a fresh popup leaves the caret in the chat's own box; after clicking into the popup and closing it, focus is back on the page.
 - V12-V14 (Task 5, from the Task 4 live run): scroll a thread: no half line of text shows under the quote line (a gap or fade).
-- V12-V15 (Task 5): send a follow-up while the thread is at the bottom: the view follows the new answer; scroll up during a follow-up answer: "↓ New" appears and takes you down.
+- V12-V15 (Task 5; rule changed in the Batch A fix round, item 4): send a follow-up: its question line comes to the top of the thread (unless the question and its answer fit in view, then nothing scrolls), and the answer is NOT followed: "↓ New" appears while text lands below; clicking it (or scrolling to the bottom by hand) follows the rest of that answer. When the answer finishes, the pill goes and the bottom fade shows there is more.
+- V12-V15a (Batch A fix, item 4): a fresh Explain with a long answer: the view stays at the answer's first line while it streams, "↓ New" shows, and at the end you are at the start of the answer, not its end. A short answer: nothing scrolls, no pill.
+- V12-V15b (Batch A fix, item 4): scroll to the end of a long answer, then Simplify: when the rewrite arrives, its first line is at the top of the thread; it is not followed ("↓ New" shows text below).
 - V12-V16 (Task 5): in light mode, while loading, the greyed Simplify is clearly different from the enabled one.
 - V12-V13 (Task 5, decided 2026-12-14): on ChatGPT, close a popup with Escape, then press-drag inside the same selected words: the Explain button comes back. Pressing Escape alone does not bring it back.
 
@@ -1233,6 +1235,24 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-E5: Simplify and a follow-up failing: the banner by the item; the question goes back in the box.
 - V12-E6: no raw JSON anywhere in the popup.
 - V12-E7: banners in dark mode: grey, no colour, readable.
+
+**Batch A fix round (2026-12-14, items 1–7):**
+- V12-X1a (item 1, popup): when an answer is cut short (if it happens; it cannot be forced by hand), the popup shows "The answer was cut short." with Try again (a fresh Explain), or the same banner by the item with the old answer kept (Simplify) or the question back in the box (a follow-up). Never a half sentence shown as finished: no caret-less half answer with "Ask a follow-up" under it.
+- V12-X1b (item 1, service worker console): after EVERY explanation, Simplify and follow-up, one line `[gloss-ai] Gemini API stream ended (model …): complete; finishReason STOP; body ended cleanly; N text chunks, M characters; usage prompt …, candidates …, thoughts …, total …`. Note whether it says `(CRLF line ends)`. On a cut answer it says what the finishReason was (or `none`) and how the body ended: copy that line into the report. It never contains prompt or answer text.
+- V12-X1c (item 1): re-run the two live cases: the Gemini app follow-up "Explain that in more detail with a few examples, please." and, on ChatGPT, a plain Explain sent by Try again right after going back online. Read the service worker line for each.
+- V12-X2a (item 2, ChatGPT): select words, click Explain: the Explain button does not come back while the popup is open (watch for a second or two; also press Shift, and click inside the popup).
+- V12-X2b (item 2, tab console): if the button ever tried to come back for the explained words, the line `[gloss-ai] the Explain button stays hidden: a selectionchange reported the words the open popup explains.` shows; note whether it appears on ChatGPT.
+- V12-X2c (item 2): with a sticky popup open (something typed), select different words in the chat: the Explain button still shows for them.
+- V12-X2d (item 2): V12-V13 again (Escape, then a press-drag in the same words: the button comes back; Escape alone does not).
+- V12-X3a (item 3, popup): on ChatGPT, Open settings on the bad-key banner, and on the first-run card: the options page opens (or, when already open in another window, that window comes to the front).
+- V12-X3b (item 3, tab console): `[gloss-ai] Open settings pressed.`, then `[gloss-ai] the settings page was opened (via …).` — or `could not open the settings` with a reason. If nothing at all shows after a press, the click never reached the button: say so.
+- V12-X3c (item 3, service worker console): `[gloss-ai] open-options received.`, then `opened via openOptionsPage` (and, if the page was already open, where it is and whether its window was brought to the front) or `fell back to tabs.create`, or `could not open the settings`.
+- V12-X3d (item 3): with the options page open in a SECOND window and the chat window in front, press Open settings: the second window comes to the front with the options tab active.
+- V12-X5a (item 5): a per-day quota 429 (if one happens): the banner "You've reached the Gemini API's free daily limit. It resets tomorrow." shows at once, with no Try again; the service worker shows one request, not five.
+- V12-X5b (item 5): a per-minute 429: the per-minute sentence with Try again, after the retries (unchanged).
+- V12-X6 (item 6): a local failure before the call (hard to force; for example the chat index unreadable): "Something went wrong while preparing the explanation." with Try again. A failure of the call itself still names the Gemini API.
+- V12-X7a (item 7, popup): highlight something that can't be explained (a claude.ai tool row or source chip, the Gemini app's thinking, ChatGPT's interactive widget): the reason shows with the ⓘ icon, in normal-weight text, in a grey box; no warning icon, no bold.
+- V12-X7b (item 7): a real failure (a wrong key) still shows the warning icon and the bold sentence.
 
 **Formulas (section 6), reading `__glossPrompt()`'s `<highlight>`:**
 - V12-M1: word + whole inline formula + word: `$…$` between the words.
