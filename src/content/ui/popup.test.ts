@@ -4,7 +4,8 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseHTML } from 'linkedom';
-import type { PopupHandle, PopupHandlers } from './popup';
+import type { PopupAnchorSource, PopupHandle, PopupHandlers } from './popup';
+import type { PopupAnchor } from './placement';
 import { initialThreadState, threadReduce, type ThreadEvent, type ThreadState } from '../threadState';
 
 let popup: PopupHandle;
@@ -14,7 +15,9 @@ let win: Record<string, unknown>;
 /** The CSS the popup handed to createShadowRootUi. */
 let popupCss = '';
 
-const rect = { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect;
+const RECT = { top: 10, bottom: 20, left: 10, right: 50 };
+/** Where the popups of most tests open: a one-line highlight near the top left, no message rect. */
+const AT: PopupAnchorSource = { anchor: { rect: RECT, lastLine: RECT, message: null } };
 const QUOTE = 'a process called refraction';
 const view = (theme: 'light' | 'dark' = 'light', quote = QUOTE) => ({ theme, quote });
 
@@ -95,7 +98,7 @@ function footerMode(): 'hidden' | 'button' | 'box' | 'both' {
  * opened from its Ask a follow-up button, as the user would before typing.
  */
 function explained(text = 'The original explanation.', box = true): void {
-  popup.open(rect, handlers(), view());
+  popup.open(AT, handlers(), view());
   popup.appendChunk(text);
   popup.markDone();
   popup.setComposer(THREAD.idle());
@@ -316,24 +319,250 @@ describe('popup — the text box', () => {
   });
 
   it('has no text box without onAsk', () => {
-    popup.open(rect, { onClose: () => undefined }, view());
+    popup.open(AT, { onClose: () => undefined }, view());
     popup.setComposer(THREAD.idle());
     expect(footerMode()).toBe('hidden'); // nor an Ask a follow-up button
   });
 });
 
-describe('popup — placement', () => {
+// ---- v12 Task 8: placement (plan section 1) ------------------------------------------------------
+
+/** A one-line highlight at these rows (its last line is itself), optionally with its message's rect. */
+function at(top: number, bottom: number, left = 50, message: PopupAnchor['message'] = null): PopupAnchor {
+  const r = { top, bottom, left, right: left + 40 };
+  return { rect: r, lastLine: r, message };
+}
+
+describe('popup — placement (Task 8)', () => {
+  let frames: Array<(time: number) => void>;
+  let viewportListeners: Map<string, Set<() => void>>;
+  let undo: Array<() => void>;
+
+  /** linkedom has no layout: `el` reports `height()` as its rendered height until the test ends. */
+  function measured(el: Element, height: () => number): void {
+    Object.defineProperty(el, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top: 0, left: 0, right: 0, bottom: height(), width: 0, height: height() }),
+    });
+    undo.push(() => void delete (el as unknown as Record<string, unknown>).getBoundingClientRect);
+  }
+
+  /** The window's client size (no scrollbar), until the test ends. */
+  function clientSize(width: number, height: number): void {
+    const root = doc.documentElement as unknown as Record<string, unknown>;
+    Object.defineProperty(root, 'clientWidth', { configurable: true, get: () => width });
+    Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => height });
+    undo.push(() => {
+      delete root.clientWidth;
+      delete root.clientHeight;
+    });
+  }
+
+  const header = () => container.querySelector('.popup-header') as HTMLElement;
+  const footer = () => container.querySelector('.popup-footer') as HTMLElement;
+  const runFrames = (): void => {
+    for (const frame of frames.splice(0)) frame(0);
+  };
+  const fireViewport = (type: string): void => {
+    for (const listener of viewportListeners.get(type) ?? []) listener();
+  };
+
+  beforeEach(() => {
+    frames = [];
+    viewportListeners = new Map();
+    undo = [];
+    win.requestAnimationFrame = (callback: (time: number) => void) => frames.push(callback);
+    win.cancelAnimationFrame = (id: number) => {
+      frames[id - 1] = () => undefined;
+    };
+    win.visualViewport = {
+      addEventListener: (type: string, listener: () => void) => {
+        if (!viewportListeners.has(type)) viewportListeners.set(type, new Set());
+        viewportListeners.get(type)!.add(listener);
+      },
+      removeEventListener: (type: string, listener: () => void) => void viewportListeners.get(type)?.delete(listener),
+    };
+  });
+
+  afterEach(() => {
+    popup.close();
+    for (const step of undo.splice(0).reverse()) step();
+    delete win.requestAnimationFrame;
+    delete win.cancelAnimationFrame;
+    delete win.visualViewport;
+  });
+
   it('opening near the bottom of the screen places it above the highlight', () => {
-    popup.open({ top: 740, bottom: 760, left: 50, right: 90, width: 40, height: 20 } as DOMRect, handlers(), view());
+    popup.open({ anchor: at(740, 760) }, handlers(), view());
     expect(popupEl().style.bottom).toBe('66px');
     expect(popupEl().style.top).toBe('');
-    expect(popupEl().style.maxHeight).toBe('600px');
+    expect(popupEl().style.maxHeight).toBe('480px'); // 60 % of 800
+    expect(popupEl().style.width).toBe('420px');
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
   });
 
   it('opening with room below places it below', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     expect(popupEl().style.top).toBe('26px');
     expect(popupEl().style.bottom).toBe('');
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+  });
+
+  it('beside the answer when the margin next to its message fits', () => {
+    popup.open({ anchor: at(200, 220, 400, { top: 0, bottom: 2000, left: 300, right: 700 }) }, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('side');
+    expect(popupEl().style.left).toBe('708px');
+    expect(popupEl().style.top).toBe('200px');
+  });
+
+  it('client width, not inner width: nothing under a page scrollbar', () => {
+    clientSize(1185, 800); // innerWidth is 1200: a 15 px scrollbar
+    popup.open({ anchor: at(100, 120, 1150) }, handlers(), view());
+    expect(popupEl().style.left).toBe(`${1185 - 8 - 420}px`);
+  });
+
+  it('the minimum height is the measured header, quote line and footer (box hidden) + MIN_THREAD_HEIGHT', () => {
+    // Top chrome 44 + 2 (borders) + 36 + 16 (the quote, shown from the first words) = 98; the footer
+    // with the box hidden is 51, with it 97. Minimum: 98 + 51 + 80 = 229. Below has exactly 240.
+    measured(header(), () => 44);
+    measured(quoteEl(), () => 36);
+    measured(footer(), () => (composerEl().hidden ? 51 : 97));
+    popup.open({ anchor: at(526, 546) }, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(popupEl().style.maxHeight).toBe('240px');
+    expect(quoteEl().hidden).toBe(true); // measured, not shown, while loading
+    // The first words show the quote line: its room was kept, so nothing moves.
+    popup.appendChunk('Refraction');
+    expect(quoteEl().hidden).toBe(false);
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+  });
+
+  it('the first words never move it: the quote line\'s room is kept from open', () => {
+    // Below has 200: enough without the quote (44 + 2 + 51 + 80 = 177), not with it (229).
+    measured(header(), () => 44);
+    measured(quoteEl(), () => 36);
+    measured(footer(), () => (composerEl().hidden ? 51 : 97));
+    popup.open({ anchor: at(566, 586) }, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    const before = popupEl().getAttribute('style');
+    popup.appendChunk('Refraction');
+    expect(popupEl().getAttribute('style')).toBe(before);
+    // No quote text, no quote line: nothing is kept for it.
+    popup.open({ anchor: at(566, 586) }, handlers(), view('light', ''));
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+  });
+
+  it('the footer is never clipped: opening the box at the minimum height places the popup again', () => {
+    measured(header(), () => 44);
+    measured(quoteEl(), () => 36);
+    measured(footer(), () => (composerEl().hidden ? 51 : 97));
+    popup.open({ anchor: at(526, 546) }, handlers(), view());
+    popup.appendChunk('Refraction');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    expect(popupEl().getAttribute('data-placement')).toBe('below'); // the pill keeps the footer's height
+    askButton().click(); // 98 + 97 + 80 = 275 > 240: below no longer fits
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    expect(popupEl().style.maxHeight).toBe('480px');
+  });
+
+  it('a box that fits changes nothing', () => {
+    measured(header(), () => 44);
+    measured(footer(), () => (composerEl().hidden ? 51 : 97));
+    explained();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(popupEl().style.top).toBe('26px');
+  });
+
+  it('M3: with the full context open, the thread keeps MIN_THREAD_HEIGHT (the text is capped against the popup)', () => {
+    // Below has 260: 98 top + 51 footer + 8 gap + 80 thread leaves 23 px for the opened text.
+    measured(header(), () => 44);
+    measured(quoteEl(), () => 36);
+    measured(contextFull(), () => 75);
+    measured(footer(), () => 51 + (contextFull().hidden ? 0 : 8 + 75));
+    popup.open({ anchor: at(506, 526) }, handlers(), view());
+    popup.appendChunk('Refraction');
+    popup.markDone();
+    popup.setFooter({ short: 'a', full: 'a · b · c' });
+    expect(popupEl().style.maxHeight).toBe('260px');
+    infoButton().click();
+    expect(contextFull().hidden).toBe(false);
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(contextFull().style.maxHeight).toBe('min(calc(4 * 1.45em), 23px)');
+    infoButton().click();
+    expect(contextFull().style.maxHeight).toBe('');
+  });
+
+  it('M3: with no room for one line of the opened text, the popup is placed again', () => {
+    // Below has 240: 98 + 51 + 8 + 19 (one line) + 80 = 256 does not fit.
+    measured(header(), () => 44);
+    measured(quoteEl(), () => 36);
+    measured(contextFull(), () => 75);
+    measured(footer(), () => 51 + (contextFull().hidden ? 0 : 8 + 75));
+    popup.open({ anchor: at(526, 546) }, handlers(), view());
+    popup.setFooter({ short: 'a', full: 'a · b · c' });
+    infoButton().click();
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    // 480 - 98 - 51 - 8 - 80
+    expect(contextFull().style.maxHeight).toBe('min(calc(4 * 1.45em), 243px)');
+  });
+
+  it('the CSS sizes the popup measures by: the quote line\'s 16 px gap, the footer\'s 8 px gap, one 13 px line of full text', () => {
+    expect(rule('.popup-quote')).toMatch(/margin:\s*16px 16px 0/);
+    expect(rule('.popup-footer')).toMatch(/gap:\s*8px/);
+    expect(rule('.popup-context-full')).toMatch(/font-size:\s*13px/);
+    expect(rule('.popup-context-full')).toMatch(/line-height:\s*1\.45/);
+    expect(rule('.popup-context-full')).toMatch(/max-height:\s*calc\(4 \* 1\.45em\)/);
+    expect(rule('.popup')).toMatch(/border:\s*1px solid/);
+  });
+
+  it('placed again on a window resize, at most once per frame, from the anchor read again', () => {
+    let reads = 0;
+    let fresh: PopupAnchor | null = at(300, 320);
+    popup.open({ anchor: at(100, 120), reread: () => (reads++, fresh) }, handlers(), view());
+    expect(popupEl().style.top).toBe('126px');
+    fire(win as unknown as EventTarget, 'resize');
+    fire(win as unknown as EventTarget, 'resize');
+    expect(frames).toHaveLength(1);
+    expect(reads).toBe(0);
+    runFrames();
+    expect(reads).toBe(1);
+    expect(popupEl().style.top).toBe('326px');
+
+    // The range is gone (or collapsed): the last anchor is kept, the new window size is used.
+    fresh = null;
+    clientSize(1200, 300);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    expect(popupEl().style.bottom).toBe('8px'); // its top edge: 300 - 6 = 294 is past 300 - 8
+  });
+
+  it('V12-P9: a zoom change (visualViewport resize) places it again beside or below its highlight', () => {
+    const message = { top: 0, bottom: 2000, left: 300, right: 700 };
+    let anchor = at(200, 220, 400, message);
+    popup.open({ anchor, reread: () => anchor }, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('side');
+    // At 200 % the page is half as wide in CSS px and the highlight is elsewhere: no room beside it.
+    clientSize(600, 400);
+    anchor = at(150, 170, 200, { top: 0, bottom: 1000, left: 100, right: 500 });
+    fireViewport('resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(popupEl().style.top).toBe('176px');
+    expect(popupEl().style.width).toBe('420px'); // 70 % of 600
+  });
+
+  it('nothing is placed after close, and a pending frame is dropped', () => {
+    let reads = 0;
+    popup.open({ anchor: at(100, 120), reread: () => (reads++, null) }, handlers(), view());
+    fire(win as unknown as EventTarget, 'resize');
+    popup.close();
+    runFrames();
+    expect(reads).toBe(0);
+    fire(win as unknown as EventTarget, 'resize');
+    fireViewport('resize');
+    expect(frames).toHaveLength(0);
   });
 });
 
@@ -360,9 +589,9 @@ describe('popup — theme (v12, plan section 9)', () => {
   });
 
   it('open sets the theme it is given on the popup', () => {
-    popup.open(rect, handlers(), view('dark'));
+    popup.open(AT, handlers(), view('dark'));
     expect(popupEl().getAttribute('data-theme')).toBe('dark');
-    popup.open(rect, handlers(), view('light'));
+    popup.open(AT, handlers(), view('light'));
     expect(popupEl().getAttribute('data-theme')).toBe('light');
   });
 });
@@ -379,7 +608,7 @@ const moreEl = () => container.querySelector('.popup-context-more') as HTMLEleme
 
 describe('popup — each state (v12)', () => {
   it('loading shows 3 placeholder lines and "Reading the chat…"', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     const skeleton = answers()[0]!.querySelectorAll('.popup-skeleton-line');
     expect(skeleton).toHaveLength(3);
     expect(contextText().textContent).toBe('Reading the chat…');
@@ -393,7 +622,7 @@ describe('popup — each state (v12)', () => {
   });
 
   it('streaming shows the caret; done removes it', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     expect(caret()).toBeNull(); // not while loading
     popup.appendChunk('**Refraction** is the bending');
     popup.appendChunk(' of light.\n\nIt slows in water');
@@ -429,7 +658,7 @@ describe('popup — each state (v12)', () => {
 
   it('the quote is the selection text, cut by CSS, set as text', () => {
     const selected = '<b>a</b> process called\nrefraction';
-    popup.open(rect, handlers(), view('light', selected));
+    popup.open(AT, handlers(), view('light', selected));
     popup.appendChunk('Refraction');
     expect(quoteEl().hidden).toBe(false);
     expect(quoteEl().textContent).toBe(selected);
@@ -446,30 +675,30 @@ describe('popup — each state (v12)', () => {
     popup.beginFollowUp('why?');
     expect(quoteEl().hidden).toBe(false);
     // A new open shows the new selection.
-    popup.open(rect, handlers(), view('light', 'another'));
+    popup.open(AT, handlers(), view('light', 'another'));
     popup.appendChunk('x');
     expect(quoteEl().textContent).toBe('another');
   });
 
   it('the quote is absent while loading, on errors and on first run', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     expect(quoteEl().hidden).toBe(true); // loading
     popup.showErrorBanner('Could not prepare the explanation: index unreadable', null, 'top');
     expect(quoteEl().hidden).toBe(true);
 
     // A first explanation that failed after it began streaming: the error replaces it, so does the quote.
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.appendChunk('Half');
     popup.showErrorBanner('the connection closed', null, 'top');
     expect(quoteEl().hidden).toBe(true);
 
     // An unreadable selection (index.ts) shows its reason as a banner too.
-    popup.open(rect, { onClose: () => undefined }, view());
+    popup.open(AT, { onClose: () => undefined }, view());
     popup.showErrorBanner('This message is still being written.', null, 'top');
     expect(quoteEl().hidden).toBe(true);
 
     // The first-run card (no key yet).
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.showFirstRun(() => undefined, 'https://aistudio.google.com/apikey');
     expect(quoteEl().hidden).toBe(true);
     // And the footer no longer says it is reading the chat.
@@ -614,7 +843,7 @@ describe('popup — each state (v12)', () => {
       ['A shape <svg><circle r="1"></circle></svg>', 'svg'],
       ['The formula <span class="katex"><span class="katex-html">x</span></span>', '.katex'],
     ] as const) {
-      popup.open(rect, handlers(), view());
+      popup.open(AT, handlers(), view());
       popup.appendChunk(markdown);
       expect(answers()[0]!.querySelector(inside), `${markdown} survives sanitising`).not.toBeNull();
       const c = caret();
@@ -863,7 +1092,7 @@ describe('popup — motion (v12 Task 5)', () => {
 
 describe('popup — scrolling (v12 Task 5)', () => {
   it('a fresh answer longer than the view keeps its start in view and shows "↓ New"; the pill follows; done hides it (batch A fix, item 4)', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     const size = sized(300);
     expect(newPill().hidden).toBe(true);
     popup.appendChunk('Refraction');
@@ -912,13 +1141,13 @@ describe('popup — scrolling (v12 Task 5)', () => {
 
     // A new popup starts without it, at the top.
     size.content = 300;
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     expect(newPill().hidden).toBe(true);
     expect(thread().scrollTop).toBe(0);
   });
 
   it('a short answer scrolls nothing and brings no pill (item 4)', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     const size = sized(120);
     popup.appendChunk('Short.');
     size.content = 200;
@@ -1023,7 +1252,7 @@ describe('popup — scrolling (v12 Task 5)', () => {
   });
 
   it("a scroll the browser makes for a shorter text is not the reader's: following stays off (item 4)", () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     const size = sized(1000);
     popup.appendChunk('Long');
     expect(thread().scrollTop).toBe(0);
@@ -1037,7 +1266,7 @@ describe('popup — scrolling (v12 Task 5)', () => {
     expect(thread().scrollTop).toBe(700);
   });
   it('bottom fade only when there is more', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     const size = sized(300);
     popup.appendChunk('short');
     expect(bodyEl().classList.contains('more-below')).toBe(false);
@@ -1065,7 +1294,7 @@ describe('popup — scrolling (v12 Task 5)', () => {
     expect(ruleIn(always, '.popup-thread')).toMatch(/scrollbar-width:\s*thin/);
   });
   it('a gap or fade under the quote line, so thread text never shows half a line under it', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     sized(1000);
     popup.appendChunk('Refraction');
     expect(quoteEl().hidden).toBe(false);
@@ -1095,7 +1324,7 @@ describe('popup — scrolling (v12 Task 5)', () => {
 
 describe('popup — accessibility (v12 Task 5)', () => {
   it('role=dialog named Explanation; answer in a polite live region', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     expect(popupEl().getAttribute('role')).toBe('dialog');
     expect(popupEl().getAttribute('aria-label')).toBe('Explanation');
     expect(popupEl().getAttribute('aria-modal')).toBeNull(); // the page stays usable
@@ -1124,7 +1353,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
     popup.beginFollowUp('again?');
     popup.failFollowUp('again?');
     expect(thread().getAttribute('aria-busy')).toBe('false');
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.showErrorBanner('the connection closed', null, 'top');
     expect(thread().getAttribute('aria-busy')).toBe('false');
     // The pill is not read out as part of the answer.
@@ -1147,7 +1376,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
       expect(seen.every((b) => b === 'true'), `${label}: ${seen.join(',')}`).toBe(true);
     };
 
-    busyOnly(() => popup.open(rect, handlers(), view()), 'open');
+    busyOnly(() => popup.open(AT, handlers(), view()), 'open');
     busyOnly(() => popup.appendChunk('Refraction'), 'streaming');
     finalOnly(() => popup.markDone(), 'markDone');
     popup.setComposer(THREAD.idle());
@@ -1168,10 +1397,10 @@ describe('popup — accessibility (v12 Task 5)', () => {
     popup.appendChunk('half');
     finalOnly(() => popup.failFollowUp('and then?'), 'failFollowUp');
 
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     finalOnly(() => popup.markDone(), 'markDone with nothing returned');
 
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.appendChunk('Half');
     finalOnly(() => popup.showErrorBanner('the connection closed', null, 'top'), 'top banner');
 
@@ -1186,9 +1415,9 @@ describe('popup — accessibility (v12 Task 5)', () => {
     finalOnly(() => popup.showErrorBanner('The Gemini API took too long to answer.', null, 'thread-end'), 'thread-end banner');
 
     // The first-run card is announced once too; Try again starts a new answer, busy.
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     finalOnly(() => popup.showFirstRun(() => undefined, 'https://aistudio.google.com/apikey'), 'first run');
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.showErrorBanner('The Gemini API took too long to answer.', { label: 'Try again', run: () => undefined }, 'top');
     busyOnly(() => popup.beginRetry(), 'beginRetry');
   });
@@ -1320,7 +1549,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
       expect(TOKENS[mode].muted).not.toBe(TOKENS[mode].text);
     }
     // Its tooltip still says when it will be available.
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.setSimplerButton({ visible: true, enabled: false, label: 'Simplify', title: 'Available when this explanation finishes' });
     const simpler = container.querySelector('.popup-simpler') as HTMLButtonElement;
     expect(simpler.disabled).toBe(true);
@@ -1363,7 +1592,7 @@ function type(text: string): void {
 
 describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
   it('loading, streaming: the context line only (no button, no box)', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.setComposer(THREAD.loading());
     expect(footerMode()).toBe('hidden');
     expect((container.querySelector('.popup-context') as HTMLElement).hidden).toBe(false); // "Reading the chat…"
@@ -1469,7 +1698,7 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
       expect(seen).toEqual([]);
 
       // While the answer is still loading there is nothing to open.
-      popup.open(rect, handlers(), view());
+      popup.open(AT, handlers(), view());
       popup.setComposer(THREAD.loading());
       const early = fire(popupEl(), 'keydown', { key: '/' });
       expect(footerMode()).toBe('hidden');
@@ -1567,7 +1796,7 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
   });
 
   it('an error (the failed first explanation): no button, no box', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.setComposer(THREAD.loading());
     popup.showErrorBanner('quota exceeded', null, 'top');
     popup.setComposer(THREAD.failed());
@@ -1750,7 +1979,7 @@ const BAD_KEY = 'The Gemini API rejected the key. Paste a fresh key from Google 
 /** A popup whose first explanation failed, with a Try again banner; returns the press count. */
 function failedFirst(): { presses: () => number } {
   let presses = 0;
-  popup.open(rect, handlers(), view());
+  popup.open(AT, handlers(), view());
   popup.setComposer(THREAD.loading());
   popup.showErrorBanner('The Gemini API took too long to answer.', { label: 'Try again', run: () => void presses++ }, 'top');
   popup.setComposer(THREAD.failed());
@@ -1759,7 +1988,7 @@ function failedFirst(): { presses: () => number } {
 
 describe('popup — error banners (v12 Task 7)', () => {
   it("the banner's sentence and button are text, never HTML", () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.showErrorBanner('<b>bold</b> & <img src=x onerror=alert(1)>', { label: '<i>Go</i>', run: () => undefined }, 'top');
     const b = banner()!;
     expect(b.querySelector('.popup-banner-text')!.textContent).toBe('<b>bold</b> & <img src=x onerror=alert(1)>');
@@ -1796,7 +2025,7 @@ describe('popup — error banners (v12 Task 7)', () => {
   });
 
   it('with no action there is no button; the action runs once per click', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.showErrorBanner('Gloss-AI was updated. Reload this tab to keep using it.', null, 'top');
     expect(banner()!.querySelector('button')).toBeNull();
 
@@ -1806,7 +2035,7 @@ describe('popup — error banners (v12 Task 7)', () => {
   });
 
   it('the first explanation\'s banner is at the top of the body, with no quote, no answer and no footer', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.appendChunk('Half an answ');
     popup.setFooter({ short: 'Whole chat · 3 messages indexed', full: 'Whole indexed chat included · 3 messages indexed' });
     popup.showErrorBanner(BAD_KEY, { label: 'Open settings', run: () => undefined }, 'top');
@@ -1967,7 +2196,7 @@ describe('popup — a banner is scrolled fully into view, clear of the fades (ba
   });
 
   it('the first explanation\'s banner (top) is at the top of the view', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.appendChunk('Half an answ');
     sized(1000, 300);
     userScroll(400);
@@ -2045,7 +2274,7 @@ describe('popup — Try again (v12 Task 7)', () => {
 describe('popup — the first-run card (v12 Task 7, picture 09)', () => {
   it('the mark, the bold line, the muted line, Open settings (filled) and Get a free key (an outlined link)', () => {
     let opened = 0;
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.setComposer(THREAD.loading());
     popup.showFirstRun(() => void opened++, KEY_URL);
     popup.setComposer(THREAD.failed());
@@ -2075,7 +2304,7 @@ describe('popup — the first-run card (v12 Task 7, picture 09)', () => {
   });
 
   it('no quote, no Ask a follow-up, no box, no footer, no loading lines; not busy', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.setComposer(THREAD.loading());
     popup.showFirstRun(() => undefined, KEY_URL);
     popup.setComposer(THREAD.failed());
@@ -2088,9 +2317,9 @@ describe('popup — the first-run card (v12 Task 7, picture 09)', () => {
   });
 
   it('a new popup after it starts as usual', () => {
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     popup.showFirstRun(() => undefined, KEY_URL);
-    popup.open(rect, handlers(), view());
+    popup.open(AT, handlers(), view());
     expect(firstRun()).toBeNull();
     expect(footerEl().hidden).toBe(false);
     expect(container.querySelector('.popup-skeleton')).not.toBeNull();
@@ -2107,7 +2336,7 @@ describe('popup — "can\'t explain this" reasons in the info style (batch A fix
   const css = (selector: string) => ruleIn(plainRules(popupCss), selector);
 
   it('a refusal: the ⓘ icon, normal-weight text, no warning icon, no button; alone in the body', () => {
-    popup.open(rect, { onClose: () => undefined }, view());
+    popup.open(AT, { onClose: () => undefined }, view());
     popup.showInfo(REASON);
     const notice = banner()!;
     expect(notice.classList.contains('popup-banner-info')).toBe(true);

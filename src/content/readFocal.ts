@@ -54,6 +54,14 @@ export function whyNotExplainable(selected: Range): string | null {
 }
 
 export function readRawFocal(selected: Range, highlight: string): RawFocal | null {
+  return readFocalAtClick(selected, highlight)?.raw ?? null;
+}
+
+/**
+ * readRawFocal, plus the element of the message it was read from (v12 Task 8: the popup opens beside
+ * that answer when its margin has room). The same single adapter lookup, so no new selector.
+ */
+export function readFocalAtClick(selected: Range, highlight: string): { raw: RawFocal; messageElement: HTMLElement } | null {
   const adapter = requireAdapter();
   // A boundary at the very edge of a part that is not the answer (a source chip) moves just outside
   // it, so a zero-width overlap is not read as a selection inside that part. Never mutates `selected`.
@@ -67,5 +75,6 @@ export function readRawFocal(selected: Range, highlight: string): RawFocal | nul
   // adjusted range touches no excluded part, so asking it would return null and keep that text.
   // When no boundary moved, range === selected and this is exactly as before.
   const formula = adapter.getFormulaHighlight?.(selected) ?? null;
-  return rawFocalForMessage(message, formula ?? highlight, adapter.getParagraphAround(range));
+  const raw = rawFocalForMessage(message, formula ?? highlight, adapter.getParagraphAround(range));
+  return raw ? { raw, messageElement: message.element } : null;
 }

@@ -1,7 +1,8 @@
 // The popup's CSS (v12, plan section 12; spec "Size, shape and text", "Body", "Footer"). Every
 // colour is a `var(--gl-*)` from theme.ts (popup.test.ts checks it, and theme.test.ts scans this
 // folder for colour literals). Sizes: body 15 px at 1.55, inner padding 16 px, buttons 28 px tall.
-// The width and the maximum height come from placement.ts at open.
+/// The width, the position and the maximum height come from placement.ts (at open, on a resize or zoom,
+// and when the chrome outgrows them; popup.ts). `data-placement` on `.popup` names the mode.
 //
 // Task 5: opening fades and grows (150 ms), closing fades (100 ms; popup.ts keeps `.closing` on for
 // that long); with reduce-motion on nothing moves at all: no open or close motion, the placeholder

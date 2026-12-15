@@ -52,6 +52,18 @@
 // the first-run card (picture 09). Banners and the card sit in the thread, the polite live region, and
 // go in with the region not busy, so each is announced once (no role="alert", which would announce it
 // a second time). Their sentences and labels go in with textContent.
+//
+// v12 Task 8 (plan section 1): where it opens is placement.ts's, from the anchor read at the click
+// (PopupAnchorSource) and the window's client size (no scrollbar). The chrome is measured at open, as
+// it is then (loading, the follow-up box hidden), with the quote line's room kept although it only
+// shows from the first words, so those never move the popup. It is placed again on a window resize and
+// a visualViewport resize (zoom, pinch), at most once per frame, from the anchor read again (the
+// highlight's screen rect changes with the zoom); a range that is gone keeps the last anchor. When the
+// chrome grows past what the placement left the thread (the box opening, the full context opening, the
+// footer coming back), it is placed again with the chrome as it is then, so the footer is never
+// clipped. The opened full context text is capped against the popup's height, so the thread keeps
+// MIN_THREAD_HEIGHT (Task 4 review M3). Both re-places go through placeAgain, the one place Task 9's
+// "moved" and Task 10's scroll following gate. Scrolling is not followed yet (Task 10).
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
@@ -61,7 +73,7 @@ import { FIRST_RUN } from '../errorCopy';
 import { composerView, type ComposerView, type SimplerButtonView, type ThreadState } from '../threadState';
 import type { FooterLine } from './footerLine';
 import { glossMark } from './mark';
-import { placePopup } from './placement';
+import { MIN_THREAD_HEIGHT, placePopup, viewportSize, type Placement, type PopupAnchor, type PopupChrome } from './placement';
 import { POPUP_STYLE } from './popupStyle';
 import { themeCss, type ThemeName } from './theme';
 
@@ -82,6 +94,16 @@ const ITEM_TOP_INSET = 16;
  * equal). A banner's top edge scrolled to sit this far below the thread's top is clear of it.
  */
 const TOP_FADE_PX = 24;
+/** The popup's top and bottom borders (popupStyle.ts `.popup`, border-box): inside its max-height. */
+const POPUP_BORDERS = 2;
+/** The quote line's top margin (popupStyle.ts `.popup-quote`). */
+const QUOTE_GAP = 16;
+/** The gap between the footer's rows (popupStyle.ts `.popup-footer`). */
+const FOOTER_GAP = 8;
+/** The opened full context text's own cap (popupStyle.ts `.popup-context-full`): 4 lines. */
+const CONTEXT_FULL_MAX = 'calc(4 * 1.45em)';
+/** One line of it (13 px at 1.45): kept for it when the popup is placed with it open. */
+const CONTEXT_FULL_LINE = Math.ceil(13 * 1.45);
 /** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
 const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT', 'SVG', 'MATH']);
 /** Formula containers by class (KaTeX, MathJax), should the sanitised output hold one. */
@@ -124,6 +146,13 @@ export interface BannerAction {
  */
 export type BannerPlace = 'top' | 'above-answer' | 'thread-end';
 
+/** Where the popup opens (v12 Task 8): the anchor read at the click, and how to read it again. */
+export interface PopupAnchorSource {
+  anchor: PopupAnchor;
+  /** Reads it again (a resize or zoom moves the highlight on screen); null keeps the last one. */
+  reread?: () => PopupAnchor | null;
+}
+
 export interface PopupView {
   /** Read at every open (theme.ts), so the popup matches the site's current theme. */
   theme: ThemeName;
@@ -132,7 +161,7 @@ export interface PopupView {
 }
 
 export interface PopupHandle {
-  open(anchorRect: DOMRect, handlers: PopupHandlers, view: PopupView): void;
+  open(anchor: PopupAnchorSource, handlers: PopupHandlers, view: PopupView): void;
   /** Open now (not closed, nor fading out). */
   isOpen(): boolean;
   /** Into the latest answer. */
@@ -254,6 +283,7 @@ const num = (n: number | undefined): number => (typeof n === 'number' && Number.
 
 export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandle> {
   let popupEl: HTMLDivElement | null = null;
+  let headerEl: HTMLDivElement | null = null;
   let bodyEl: HTMLDivElement | null = null;
   let threadEl: HTMLDivElement | null = null;
   let newEl: HTMLButtonElement | null = null;
@@ -311,6 +341,16 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   let closeToken = 0;
   /** The page element that had focus before a click moved it into the popup. */
   let returnFocus: HTMLElement | null = null;
+  /** This popup's anchor: where it was read at the click, and how to read it again. */
+  let anchorSource: PopupAnchorSource | null = null;
+  /** The anchor last placed by (the click's, or a newer read). */
+  let lastAnchor: PopupAnchor | null = null;
+  /** Where it is now; null until it is placed at open. */
+  let placement: Placement | null = null;
+  /** A re-place waiting for the next frame (a resize or zoom), so it runs at most once per frame. */
+  let placeFrame: number | null = null;
+  /** The visualViewport listened to, kept so the same one is let go. */
+  let listenedViewport: VisualViewport | null = null;
 
   function setBadge(text: string): void {
     if (!badgeEl) return;
@@ -359,6 +399,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   /** The footer shows unless the body stands alone (a first explanation's banner, the first-run card). */
   function updateFooter(): void {
     if (footerEl) footerEl.hidden = bodyOnly;
+    fitChrome(); // the footer coming back may need more room than the placement left
   }
 
   /** The body becomes `el` alone: no answer, no quote, no footer (a first explanation's banner, the first-run card). */
@@ -378,6 +419,97 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     pinned = true;
     endItem();
     updateEdges();
+  }
+
+  /** An element's rendered height; 0 when it is hidden (or where there is no layout, linkedom). */
+  function heightOf(el: HTMLElement | null): number {
+    if (!el || el.hidden) return 0;
+    return num(el.getBoundingClientRect?.()?.height);
+  }
+
+  /**
+   * The quote line's height. While loading it is hidden, but it shows with the first words of every
+   * answer (conflict 7), so its room is measured now (unhidden for the read, nothing is drawn between)
+   * and those words never move the popup. None when the body stands alone (an error, the first run).
+   */
+  function quoteHeight(): number {
+    if (!quoteEl || bodyOnly || !quoteEl.textContent) return 0;
+    if (!quoteEl.hidden) return heightOf(quoteEl);
+    quoteEl.hidden = false;
+    const height = heightOf(quoteEl);
+    quoteEl.hidden = true;
+    return height;
+  }
+
+  /**
+   * The chrome as it is now: above the thread the header, the quote line and the borders; below it the
+   * footer. With the full context open the footer counts only one line of that text (M3): the rest of it
+   * gives way to the thread (capContextFull).
+   */
+  function measureChrome(): { chrome: PopupChrome; top: number; footerBase: number; fullShown: boolean } {
+    const quote = quoteHeight();
+    const top = heightOf(headerEl) + (quote > 0 ? quote + QUOTE_GAP : 0) + POPUP_BORDERS;
+    const footer = heightOf(footerEl);
+    const fullShown = !!contextFullEl && !contextFullEl.hidden && footer > 0;
+    const footerBase = fullShown ? Math.max(0, footer - heightOf(contextFullEl) - FOOTER_GAP) : footer;
+    const chromeFooter = footerBase + (fullShown ? FOOTER_GAP + CONTEXT_FULL_LINE : 0);
+    return { chrome: { header: top, footer: chromeFooter }, top, footerBase, fullShown };
+  }
+
+  /** The opened full context text is capped so the thread keeps MIN_THREAD_HEIGHT at the popup's max height (M3). */
+  function capContextFull(measured: ReturnType<typeof measureChrome>): void {
+    if (!contextFullEl) return;
+    if (!measured.fullShown || !placement) {
+      contextFullEl.style.maxHeight = '';
+      return;
+    }
+    const room = placement.maxHeight - measured.top - measured.footerBase - FOOTER_GAP - MIN_THREAD_HEIGHT;
+    contextFullEl.style.maxHeight = `min(${CONTEXT_FULL_MAX}, ${Math.max(0, Math.floor(room))}px)`;
+  }
+
+  /** Places the popup by the last anchor, the window's client size and the chrome as measured now. */
+  function place(): void {
+    if (!popupEl || !lastAnchor) return;
+    const measured = measureChrome();
+    placement = placePopup(lastAnchor, viewportSize(document, window), measured.chrome);
+    popupEl.style.left = `${placement.left}px`;
+    popupEl.style.width = `${placement.width}px`;
+    popupEl.style.maxHeight = `${placement.maxHeight}px`;
+    popupEl.style.top = placement.top === null ? '' : `${placement.top}px`;
+    popupEl.style.bottom = placement.bottom === null ? '' : `${placement.bottom}px`;
+    popupEl.setAttribute('data-placement', placement.mode);
+    capContextFull(measured);
+  }
+
+  /**
+   * Places an open popup again: `viewport` (a resize or zoom) reads the anchor again first; `chrome`
+   * (the chrome outgrew the placement) keeps it. The one place a later task gates re-placing (Task 9:
+   * a moved popup stays put; Task 10: scroll following).
+   */
+  function placeAgain(reason: 'viewport' | 'chrome'): void {
+    if (!popupEl?.classList.contains('visible')) return;
+    if (reason === 'viewport') {
+      const fresh = anchorSource?.reread?.() ?? null;
+      if (fresh) lastAnchor = fresh;
+    }
+    place();
+  }
+
+  /** The chrome changed: placed again only if it no longer leaves the thread its minimum; else the full text is re-capped. */
+  function fitChrome(): void {
+    if (!placement || !popupEl?.classList.contains('visible')) return;
+    const measured = measureChrome();
+    if (measured.chrome.header + measured.chrome.footer + MIN_THREAD_HEIGHT > placement.maxHeight + 0.5) placeAgain('chrome');
+    else capContextFull(measured);
+  }
+
+  /** A window resize or a zoom: placed again on the next frame, at most once per frame. */
+  function onViewportResize(): void {
+    if (placeFrame !== null) return;
+    placeFrame = window.requestAnimationFrame(() => {
+      placeFrame = null;
+      placeAgain('viewport');
+    });
   }
 
   function setScrollTop(top: number): void {
@@ -577,8 +709,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   function setFullShown(shown: boolean): void {
     if (!infoEl || !contextFullEl) return;
     contextFullEl.hidden = !shown;
+    if (!shown) contextFullEl.style.maxHeight = '';
     infoEl.setAttribute('aria-expanded', String(shown));
     keepPlace(); // the full text takes room from the thread
+    fitChrome(); // never more than leaves the thread its minimum (M3)
   }
 
   function submit(): void {
@@ -606,6 +740,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     canSend = view.canSend;
     updateSend();
     keepPlace(); // the box appearing (or going) changes the thread's room
+    fitChrome(); // the box may need more room than the placement left: the footer is never clipped
   }
 
   /** The button (or "/") opens the box, with the cursor in it. */
@@ -686,11 +821,20 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   function attachGlobalListeners(): void {
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown, true);
+    // A zoom change fires the window's resize; a pinch zoom only the visual viewport's.
+    window.addEventListener('resize', onViewportResize);
+    listenedViewport = window.visualViewport ?? null;
+    listenedViewport?.addEventListener('resize', onViewportResize);
   }
 
   function detachGlobalListeners(): void {
     document.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('resize', onViewportResize);
+    listenedViewport?.removeEventListener('resize', onViewportResize);
+    listenedViewport = null;
+    if (placeFrame !== null) window.cancelAnimationFrame(placeFrame);
+    placeFrame = null;
   }
 
   function close(): void {
@@ -742,6 +886,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       // Header: mark · "Explain" · badge · Simplify · ×. (The grip comes with dragging, Task 9.)
       const header = document.createElement('div');
       header.className = 'popup-header';
+      headerEl = header;
 
       const mark = glossMark(16);
       mark.classList.add('popup-mark');
@@ -921,13 +1066,17 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   ui.mount();
 
   return {
-    open(anchorRect: DOMRect, next: PopupHandlers, view: PopupView) {
+    open(source: PopupAnchorSource, next: PopupHandlers, view: PopupView) {
       if (!popupEl || !threadEl) return;
 
       // A popup that is still open belongs to an earlier request (e.g. the Explain button was
       // activated from the keyboard, which never triggers the outside-click close). Close it
       // properly first so its onClose runs and its call is cancelled.
       if (popupEl.classList.contains('visible')) close();
+
+      anchorSource = source;
+      lastAnchor = source.anchor;
+      placement = null; // nothing is placed by the chrome changes below, only once it is all set
 
       handlers = next;
       closeToken++; // a fade still running from an earlier close ends now
@@ -965,13 +1114,6 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
         sendEl.disabled = true;
       }
 
-      const place = placePopup(anchorRect, { width: window.innerWidth, height: window.innerHeight });
-      popupEl.style.left = `${place.left}px`;
-      popupEl.style.width = `${place.width}px`;
-      popupEl.style.maxHeight = `${place.maxHeight}px`;
-      popupEl.style.top = place.top === null ? '' : `${place.top}px`;
-      popupEl.style.bottom = place.bottom === null ? '' : `${place.bottom}px`;
-
       setBusy(true);
       threadEl.replaceChildren();
       answerEl = newAnswerElement('skeleton');
@@ -983,6 +1125,9 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       footerLoading = true;
       // Shown without taking focus: the reader stays where they were on the page.
       popupEl.classList.add('visible');
+      // Placed once it is drawn (its chrome is measured), before anything is painted. The rows measured
+      // do not wrap (nowrap), so their heights do not depend on the width this sets.
+      place();
       updateEdges();
       attachGlobalListeners();
     },
@@ -997,7 +1142,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
         pendingBadge = null;
         answerEl?.classList.remove('stale');
       }
-      if (quoteEl && quoteEl.textContent) quoteEl.hidden = false;
+      if (quoteEl && quoteEl.textContent && quoteEl.hidden) {
+        quoteEl.hidden = false;
+        fitChrome(); // its room was kept at open, so normally nothing moves
+      }
       buffer += text;
       render(true);
       afterNewText();

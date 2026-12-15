@@ -15,14 +15,23 @@ import { assemblePrompt } from '@/context/assemble';
 import { SIMPLICITY_LEVELS } from '@/context/levels';
 import type { FocalInput, RawFocal } from '@/context/types';
 import type { CallPort } from './explainCall';
-import type { BannerAction, PopupHandle, PopupHandlers } from './ui/popup';
+import type { BannerAction, PopupAnchorSource, PopupHandle, PopupHandlers } from './ui/popup';
 import { startExplainSession, type ExplainSession, type SessionDeps } from './explainSession';
 import { composerView } from './threadState';
+
+const ANCHOR_RECT = { top: 10, bottom: 20, left: 10, right: 50 };
+/** The click-time anchor (Task 8): read at the click, and read again on a resize or zoom. */
+const ANCHOR: PopupAnchorSource = {
+  anchor: { rect: ANCHOR_RECT, lastLine: ANCHOR_RECT, message: null },
+  reread: () => null,
+};
 
 /** Everything the session did, in order, across the popup, the ports and the recorder. */
 let log: string[];
 /** The view each popup.open was given. */
 let openedViews: { theme: string; quote: string }[];
+/** Where each popup.open was told to open (v12 Task 8). */
+let openedAnchors: PopupAnchorSource[];
 /** Every footer line the session set (the log keeps its full text as `note:`, today's note). */
 let footers: { short: string; full: string; more?: number }[];
 /** The button of the banner shown last (null: none), and the first-run card's Open settings. */
@@ -72,7 +81,8 @@ function fakePopup() {
   /** Like the real popup's flag: a follow-up was sent from this popup, so its box stays. */
   let sentAny = false;
   const popup: PopupHandle = {
-    open: (_rect, next, view) => {
+    open: (anchor, next, view) => {
+      openedAnchors.push(anchor);
       handlers = next;
       sentAny = false;
       log.push('open');
@@ -250,7 +260,7 @@ function start(options: StartOptions = {}): Harness {
     range: {} as Range,
     selectionText: 'pool_pre_ping',
     conversationId: 'chat-1',
-    anchorRect: { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect,
+    anchor: ANCHOR,
     theme: options.theme ?? 'light',
   });
   return {
@@ -285,6 +295,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   log = [];
   openedViews = [];
+  openedAnchors = [];
   footers = [];
   shownText = [];
   lastBannerAction = null;
@@ -323,6 +334,11 @@ describe('startExplainSession', () => {
     expect(harness.ports).toHaveLength(1);
     expect(harness.ports[0]!.prompt).toBe(prepared(harness.prepareCalls[0]!.focal).assembled.prompt);
     expect(log).toContain('note:Whole indexed chat included · 3 messages indexed');
+  });
+
+  it('opens the popup where the click read the highlight, with its way to read it again (v12 Task 8)', () => {
+    harness = start();
+    expect(openedAnchors).toEqual([ANCHOR]);
   });
 
   it('opens the popup in the theme read at click time (v12)', () => {
@@ -550,7 +566,7 @@ describe('startExplainSession', () => {
         openSettings: async () => undefined,
         now: () => 0,
       },
-      { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchorRect: {} as DOMRect, theme: 'light' },
+      { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: null, anchor: ANCHOR, theme: 'light' },
     );
     await flush();
     expect(warn).toHaveBeenCalledTimes(1);

@@ -1,0 +1,28 @@
+// Reads the popup's anchor (placement.ts) from the page: the selection's rect, its last line, and the
+// rect of the message it is in. Used at click time and again on a resize or zoom (the highlight's
+// screen rect changes with the zoom). The message element is the one the site adapter returned for
+// the highlight, so no selector lives here. Generic Web Platform calls only.
+
+import type { PopupAnchor, Rect } from './placement';
+
+const plain = (r: Rect): Rect => ({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+const hasSize = (r: { width?: number; height?: number; top: number; bottom: number; left: number; right: number }): boolean =>
+  (r.width ?? r.right - r.left) > 0 || (r.height ?? r.bottom - r.top) > 0;
+
+/**
+ * The anchor as it is now, or null when the range can no longer place anything (collapsed, its text
+ * gone from the page, or no size): the caller then keeps the anchor it had. A message element that
+ * left the page gives no message rect (the popup then goes below or above, never beside a stale box).
+ */
+export function readAnchor(range: Range, message: Element | null): PopupAnchor | null {
+  if (range.collapsed || !range.startContainer.isConnected) return null;
+  const rect = range.getBoundingClientRect();
+  if (!hasSize(rect)) return null;
+  const lines = [...range.getClientRects()].filter(hasSize);
+  const last = lines.at(-1) ?? rect;
+  return {
+    rect: plain(rect),
+    lastLine: plain(last),
+    message: message?.isConnected ? plain(message.getBoundingClientRect()) : null,
+  };
+}

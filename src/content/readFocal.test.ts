@@ -28,7 +28,7 @@ vi.mock('@/sites', () => ({
   }),
 }));
 
-import { readRawFocal, whyNotExplainable } from './readFocal';
+import { readFocalAtClick, readRawFocal, whyNotExplainable } from './readFocal';
 
 const range = { startContainer: {} } as unknown as Range;
 
@@ -75,6 +75,23 @@ describe('readRawFocal: the highlight of a selection that is all one formula', (
     expect(readRawFocal(range, 'plain words')?.highlight).toBe('plain words');
     state.formula = () => null;
     expect(readRawFocal(range, 'plain words')?.highlight).toBe('plain words');
+  });
+});
+
+// v12 Task 8: the popup opens beside the answer when its margin has room, so the click also hands
+// over the message's element, from the same adapter call (no second lookup, no new selector).
+describe('readFocalAtClick: the message element for placement', () => {
+  it('returns the element of the message the focal was read from, with the same focal', () => {
+    const element = { tag: 'the answer' };
+    state.message = { id: '3', role: 'assistant', element };
+    const read = readFocalAtClick(range, 'words');
+    expect(read?.messageElement).toBe(element);
+    expect(read?.raw).toEqual(readRawFocal(range, 'words'));
+    expect(state.seen).toHaveLength(2); // one lookup per call
+  });
+
+  it('null where readRawFocal is null', () => {
+    expect(readFocalAtClick(range, 'words')).toBeNull();
   });
 });
 

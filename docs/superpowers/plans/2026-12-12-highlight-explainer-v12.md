@@ -1198,6 +1198,8 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-P7: resize and zoom with a popup open: it stays on screen.
 - V12-P9 (Task 8, from the Task 3 live run 2026-12-14): change the page zoom (100 % → 200 % and back) with a popup open: it is placed again beside or below its highlight, not left at its old screen spot.
 - V12-P8: [N] about 635 × 618, a line in the middle of the screen: the thread shows more than P1 saw (the Gemini app 5 lines, ChatGPT 4; the follow-up box is hidden at open), and the footer is whole.
+- V12-P10 (Task 8): a highlight with just enough room below for a short popup (a line about a third of a short window from the bottom): when the first words arrive, the popup does not move (the quote line's room was kept at open). Then click "Ask a follow-up": if the box no longer fits below, the popup moves above the highlight; either way the box and the footer are whole, nothing cut off at the bottom.
+- V12-P11 (Task 8, Task 4 review M3): in the same tight spot, open the ⓘ full context: the thread keeps at least 80 px (about 2 lines of text inside its 16 px padding), the opened text scrolls inside its own box, and the footer is whole. If it cannot fit even one line of that text, the popup moves above instead.
 
 **Drag (section 10):**
 - V12-D1: drag by the header: an open hand, then a closed hand; the popup moves.

@@ -1,54 +1,154 @@
-// Where the popup opens (v10). Below the highlight when there is room, else above it, anchored by
-// its bottom edge so a growing thread grows upward, away from the highlight; else (a selection
-// taller than the screen) as an overlay at the top. Its height is capped to the room on the chosen
-// side, so it is never off screen: a long thread scrolls inside it instead.
-// Fixes a v1 bug: `top` used to be clamped to `innerHeight - 40`, so a highlight near the bottom of
-// the screen opened a popup that was almost entirely below it. Computed once, at open; the popup
-// still does not follow page scroll (v1 limitation). Pure.
+// Where the popup opens. Pure: the anchor's rects, the window's client size and the popup's measured
+// chrome go in; a placement comes out.
+//
+// v10: below the highlight when there is room, else above it (anchored by its bottom edge, so a
+// growing thread grows upward, away from the highlight), else an overlay at the top. Its height is
+// capped to the room on the chosen side, so it is never off screen: a long thread scrolls inside it.
+// That fixed a v1 bug (`top` clamped to `innerHeight - 40` opened a popup near the bottom of the
+// screen almost entirely below it).
+//
+// v12 Task 8 (plan section 1; D1 C, D2 A/B; spec "Size, shape and text"):
+// - 420 px wide; at most 60 % of the window's height, never more than 560 px.
+// - D1 C: beside the answer (its right side first, then its left) when the margin next to the
+//   message's element is at least the popup's width + 2 × 8 px, level with the highlight. Otherwise
+//   below the highlight's LAST line, or above it when below has less than the popup's minimum height.
+// - D2: below 720 px the popup is 70 % of the window's width (never under 280), same rules; below
+//   480 px it is a sheet the full width minus 8 px margins, at most 40 % of the window's height,
+//   docked to the bottom, or to the top when the highlight is in the bottom half.
+// - The minimum height is the measured chrome (header, footer) + MIN_THREAD_HEIGHT, so the footer is
+//   never clipped and the thread always gets at least that much. Where the 60 % (or the sheet's 40 %)
+//   is less than that minimum, the minimum wins, never past the window minus its margins.
+// - The window size is the client size (viewportSize), which leaves out a page scrollbar.
+// Re-placing (resize, zoom) and the click-time anchor are popup.ts's.
 
-export const POPUP_WIDTH = 460;
-export const POPUP_MAX_HEIGHT = 600;
+export const POPUP_WIDTH = 420;
+export const MAX_HEIGHT_FRACTION = 0.6;
+export const MAX_HEIGHT = 560;
+/** Below this window width the popup is a fraction of it (D2 A). */
+export const NARROW_WIDTH = 720;
+export const NARROW_WIDTH_FRACTION = 0.7;
+export const NARROW_MIN_WIDTH = 280;
+/** Below this window width the popup is a sheet docked to an edge (D2 B). */
+export const SHEET_WIDTH = 480;
+export const SHEET_HEIGHT_FRACTION = 0.4;
+/** Between the popup and the window's edges, and between the popup and the answer beside it. */
 export const VIEWPORT_MARGIN = 8;
+/** Between the highlight and a popup below or above it. */
 export const ANCHOR_GAP = 6;
-/** Below is preferred whenever it has at least this much room. */
-export const PREFER_BELOW_MIN = 320;
-/** Less room than this on a side is not worth using; the overlay is used instead. */
-export const MIN_USABLE_HEIGHT = 160;
+/** The thread always gets at least this much of the popup's height (plan section 1). */
+export const MIN_THREAD_HEIGHT = 80;
 
-export interface Placement {
+/** A box on screen, in CSS px from the viewport's top left (a DOMRect fits). */
+export interface Rect {
+  top: number;
+  bottom: number;
   left: number;
-  width: number;
-  maxHeight: number;
-  /** Set when the popup opens below (or as the overlay); null when it opens above. */
-  top: number | null;
-  /** Distance from the viewport's bottom edge; set only when the popup opens above. */
-  bottom: number | null;
+  right: number;
 }
 
-export function placePopup(
-  anchor: { top: number; bottom: number; left: number },
-  viewport: { width: number; height: number },
-): Placement {
-  const width = Math.min(POPUP_WIDTH, viewport.width - 32);
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(anchor.left, viewport.width - width - VIEWPORT_MARGIN));
+/** What the popup is placed by, read at click time (and again on a resize or zoom). */
+export interface PopupAnchor {
+  /** The whole selection. */
+  rect: Rect;
+  /** Its last line: a popup below opens under it. */
+  lastLine: Rect;
+  /** The message the highlight is in (the adapter's element), or null: the popup can't go beside it. */
+  message: Rect | null;
+}
 
-  // Clamped to the viewport, so a highlight that runs off screen still gets an on-screen popup.
-  const belowTop = Math.max(VIEWPORT_MARGIN, anchor.bottom + ANCHOR_GAP);
-  const roomBelow = viewport.height - VIEWPORT_MARGIN - belowTop;
-  const aboveEdge = Math.min(viewport.height - VIEWPORT_MARGIN, anchor.top - ANCHOR_GAP);
-  const roomAbove = aboveEdge - VIEWPORT_MARGIN;
+export type PlacementMode = 'side' | 'below' | 'above' | 'sheet' | 'overlay';
 
-  if (roomBelow >= PREFER_BELOW_MIN || (roomBelow >= roomAbove && roomBelow >= MIN_USABLE_HEIGHT)) {
-    return { left, width, top: belowTop, bottom: null, maxHeight: Math.min(POPUP_MAX_HEIGHT, roomBelow) };
-  }
-  if (roomAbove >= MIN_USABLE_HEIGHT) {
-    return { left, width, top: null, bottom: viewport.height - aboveEdge, maxHeight: Math.min(POPUP_MAX_HEIGHT, roomAbove) };
-  }
+export interface Placement {
+  mode: PlacementMode;
+  left: number;
+  width: number;
+  /** Set when the popup's top edge is fixed (side, below, a top sheet, the overlay); else null. */
+  top: number | null;
+  /** Distance from the viewport's bottom edge when its bottom edge is fixed (above, a bottom sheet, side near the bottom). */
+  bottom: number | null;
+  maxHeight: number;
+}
+
+/** The measured chrome: everything above the thread (header, quote line, borders) and below it (footer). */
+export interface PopupChrome {
+  header: number;
+  footer: number;
+}
+
+/** The window's size without a page scrollbar: the root element's client size, else the inner size. */
+export function viewportSize(
+  doc: { documentElement: { clientWidth?: number; clientHeight?: number } | null },
+  win: { innerWidth: number; innerHeight: number },
+): { width: number; height: number } {
+  const root = doc.documentElement;
+  const width = root?.clientWidth;
+  const height = root?.clientHeight;
   return {
-    left,
-    width,
-    top: VIEWPORT_MARGIN,
-    bottom: null,
-    maxHeight: Math.min(POPUP_MAX_HEIGHT, viewport.height - 2 * VIEWPORT_MARGIN),
+    width: typeof width === 'number' && width > 0 ? width : win.innerWidth,
+    height: typeof height === 'number' && height > 0 ? height : win.innerHeight,
   };
+}
+
+/** The popup's width in a window this wide (not the sheet's). */
+function popupWidth(viewportWidth: number): number {
+  const wanted = viewportWidth < NARROW_WIDTH ? Math.max(NARROW_MIN_WIDTH, Math.round(NARROW_WIDTH_FRACTION * viewportWidth)) : POPUP_WIDTH;
+  return Math.max(0, Math.min(wanted, viewportWidth - 2 * VIEWPORT_MARGIN));
+}
+
+const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));
+
+export function placePopup(anchor: PopupAnchor, viewport: { width: number; height: number }, chrome: PopupChrome): Placement {
+  const m = VIEWPORT_MARGIN;
+  /** The most any popup can be: the window minus its margins. */
+  const room = Math.max(0, viewport.height - 2 * m);
+  const minHeight = Math.min(room, chrome.header + chrome.footer + MIN_THREAD_HEIGHT);
+  /** The size cap, never under the minimum (the footer is never clipped), never past the room. */
+  const capped = (fraction: number, limit: number): number =>
+    Math.min(room, Math.max(minHeight, Math.min(limit, fraction * viewport.height)));
+
+  if (viewport.width < SHEET_WIDTH) {
+    const centre = (anchor.rect.top + anchor.rect.bottom) / 2;
+    const atTop = centre > viewport.height / 2; // the highlight is in the bottom half: dock to the top
+    return {
+      mode: 'sheet',
+      left: m,
+      width: Math.max(0, viewport.width - 2 * m),
+      top: atTop ? m : null,
+      bottom: atTop ? null : m,
+      maxHeight: capped(SHEET_HEIGHT_FRACTION, Infinity),
+    };
+  }
+
+  const width = popupWidth(viewport.width);
+  const cap = capped(MAX_HEIGHT_FRACTION, MAX_HEIGHT);
+
+  // D1 C: beside the answer, right side first, when its margin holds the popup and 8 px either side.
+  const message = anchor.message;
+  if (message) {
+    const needed = width + 2 * m;
+    const left =
+      viewport.width - message.right >= needed ? message.right + m : message.left >= needed ? message.left - m - width : null;
+    if (left !== null) {
+      const top = Math.max(m, anchor.rect.top);
+      if (viewport.height - m - top >= cap) return { mode: 'side', left, width, top, bottom: null, maxHeight: cap };
+      // Near the bottom: its bottom edge level with the highlight's, growing upward, kept on screen.
+      const edge = Math.min(viewport.height - m, Math.max(anchor.rect.bottom, m + cap));
+      return { mode: 'side', left, width, top: null, bottom: viewport.height - edge, maxHeight: cap };
+    }
+  }
+
+  const left = clamp(anchor.rect.left, m, viewport.width - width - m);
+  // Clamped to the viewport, so a highlight that runs off screen still gets an on-screen popup.
+  const belowTop = Math.max(m, anchor.lastLine.bottom + ANCHOR_GAP);
+  const roomBelow = viewport.height - m - belowTop;
+  if (roomBelow >= minHeight) {
+    return { mode: 'below', left, width, top: belowTop, bottom: null, maxHeight: Math.min(cap, roomBelow) };
+  }
+  const aboveEdge = Math.min(viewport.height - m, anchor.rect.top - ANCHOR_GAP);
+  const roomAbove = aboveEdge - m;
+  if (roomAbove >= minHeight) {
+    return { mode: 'above', left, width, top: null, bottom: viewport.height - aboveEdge, maxHeight: Math.min(cap, roomAbove) };
+  }
+  // Neither side has the minimum (a selection taller than the screen, or a very short window).
+  return { mode: 'overlay', left, width, top: m, bottom: null, maxHeight: cap };
 }

@@ -49,7 +49,7 @@ import {
   type ThreadSend,
 } from './threadState';
 import { footerLine } from './ui/footerLine';
-import type { BannerAction, BannerPlace, PopupHandle } from './ui/popup';
+import type { BannerAction, BannerPlace, PopupAnchorSource, PopupHandle } from './ui/popup';
 import type { ThemeName } from './ui/theme';
 
 export interface SessionDeps {
@@ -76,8 +76,8 @@ export interface SessionInput {
   selectionText: string;
   /** Read in the same tick as `raw`. */
   conversationId: string | null;
-  /** Where the popup opens: the selection's rect as last reported. */
-  anchorRect: DOMRect;
+  /** Where the popup opens (v12 Task 8): the anchor read at the click, and how to read it again. */
+  anchor: PopupAnchorSource;
   /** The popup's look, read at click time (v12, theme.ts). */
   theme: ThemeName;
 }
@@ -216,7 +216,7 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   };
 
   popup.open(
-    input.anchorRect,
+    input.anchor,
     {
       onClose: finish,
       onSimpler: () => dispatch({ type: 'press' }),
