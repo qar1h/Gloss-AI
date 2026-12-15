@@ -1856,6 +1856,131 @@ describe('popup — error banners (v12 Task 7)', () => {
   });
 });
 
+// ---- Batch B step 0, item 2 (V12-Z2, live): a failed Simplify left the thread scrolled 16 px, so the
+// banner's top edge sat under the top fade. After a banner is shown, the whole banner is in view with
+// its top edge clear of the fade. linkedom has no layout: offsetTop and offsetHeight are stubbed.
+
+describe('popup — a banner is scrolled fully into view, clear of the fades (batch B step 0, item 2)', () => {
+  // Read from the CSS the popup drew (popupCss is set in beforeAll, so a function, not a constant).
+  const fadeHeight = (): number =>
+    Number(/(?:^|[;\s])height:\s*(\d+)px/.exec(ruleIn(plainRules(popupCss), '.popup-body::before'))?.[1]);
+
+  /** Stubs where each banner and the elements around it sit; returns what to undo. */
+  function layout(tops: { banner: number; height: number; other?: number }): () => void {
+    const restoreTop = withOffsets((el) => (el.classList.contains('popup-banner') ? tops.banner : (tops.other ?? 16)));
+    const proto = (win.HTMLElement as unknown as { prototype: object }).prototype;
+    Object.defineProperty(proto, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('popup-banner') ? tops.height : 0;
+      },
+    });
+    return () => {
+      restoreTop();
+      delete (proto as Record<string, unknown>).offsetHeight;
+    };
+  }
+
+  /** The banner's box, relative to what is visible, must lie inside the visible part below the top fade. */
+  function expectClearOfFades(view: number, tops: { banner: number; height: number }, atEnd: boolean): void {
+    const scrolled = thread().scrollTop;
+    const topInView = tops.banner - scrolled;
+    // The top fade shows only once the thread is scrolled (more-above); the banner's top is clear of it.
+    expect(topInView).toBeGreaterThanOrEqual(scrolled > 1 ? fadeHeight() : 0);
+    if (atEnd) expect(tops.banner + tops.height - scrolled).toBeLessThanOrEqual(view); // whole banner in view
+  }
+
+  it('the fade the code assumes is the one the CSS draws', () => {
+    expect(fadeHeight()).toBe(24);
+  });
+
+  it('a failed Simplify with the banner first in the thread: scrolled to the very top, not 16 px down', () => {
+    explained();
+    const size = sized(1000, 300);
+    userScroll(300); // the reader had scrolled down the explanation
+    popup.beginRegenerate('Explain · simpler');
+    popup.appendChunk('Half');
+    popup.failRegenerate();
+    const restore = layout({ banner: 16, height: 70 });
+    try {
+      size.content = 1000;
+      popup.showErrorBanner('The Gemini API is having trouble right now.', null, 'above-answer');
+      expect(thread().scrollTop).toBe(0);
+      expectClearOfFades(300, { banner: 16, height: 70 }, false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('a failed Simplify with a quote and earlier turns above the banner: its top edge is a fade below the view top', () => {
+    explained('EXPL');
+    popup.beginFollowUp('why?');
+    popup.appendChunk('because');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    popup.beginRegenerate('Explain · simpler');
+    popup.failRegenerate();
+    sized(2000, 300);
+    const tops = { banner: 900, height: 80 };
+    const restore = layout(tops);
+    try {
+      popup.showErrorBanner('The Gemini API is having trouble right now.', null, 'above-answer');
+      expect(thread().scrollTop).toBe(900 - fadeHeight());
+      expectClearOfFades(300, tops, true);
+      expect(bodyEl().classList.contains('more-above')).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("a failed follow-up's banner at the end of the thread is whole in the view, not under the bottom fade", () => {
+    explained('EXPL');
+    popup.beginFollowUp('why?');
+    popup.failFollowUp('why?');
+    sized(1000, 300); // the banner ends the content: 920 + 64 + the 16 px padding
+    const tops = { banner: 920, height: 64 };
+    const restore = layout(tops);
+    try {
+      popup.showErrorBanner('The Gemini API took too long to answer.', null, 'thread-end');
+      expect(thread().scrollTop).toBe(700); // as far as the thread goes: the end, which has no fade
+      expectClearOfFades(300, tops, true);
+      expect(bodyEl().classList.contains('more-below')).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('a banner taller than the view keeps its top edge clear and runs off the bottom', () => {
+    explained('EXPL');
+    popup.beginFollowUp('why?');
+    popup.failFollowUp('why?');
+    sized(1200, 100);
+    const tops = { banner: 900, height: 250 };
+    const restore = layout(tops);
+    try {
+      popup.showErrorBanner('The Gemini API took too long to answer.', null, 'thread-end');
+      expect(thread().scrollTop).toBe(900 - fadeHeight());
+      expectClearOfFades(100, tops, false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('the first explanation\'s banner (top) is at the top of the view', () => {
+    popup.open(rect, handlers(), view());
+    popup.appendChunk('Half an answ');
+    sized(1000, 300);
+    userScroll(400);
+    const restore = layout({ banner: 16, height: 70 });
+    try {
+      popup.showErrorBanner('the connection closed', null, 'top');
+      expect(thread().scrollTop).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+});
+
 describe('popup — Try again (v12 Task 7)', () => {
   it('Try again after a failed first explanation keeps a draft', () => {
     // M2: whatever the box holds, and the popup's stickiness, survive Try again: the same popup is

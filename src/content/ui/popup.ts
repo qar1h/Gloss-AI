@@ -77,6 +77,11 @@ const CLOSE_MS = 100;
 const AT_BOTTOM_SLACK = 8;
 /** The thread's top padding (popupStyle.ts): an item scrolled to the top sits where the first one does. */
 const ITEM_TOP_INSET = 16;
+/**
+ * The height of the thread's top fade (`.popup-body::before`, popupStyle.ts; a test keeps the two
+ * equal). A banner's top edge scrolled to sit this far below the thread's top is clear of it.
+ */
+const TOP_FADE_PX = 24;
 /** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
 const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT', 'SVG', 'MATH']);
 /** Formula containers by class (KaTeX, MathJax), should the sanitised output hold one. */
@@ -455,9 +460,19 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     else updateEdges();
   }
 
-  /** Scroll the thread itself, never the page (scrollIntoView could scroll the chat). */
+  /**
+   * Scroll the thread itself, never the page (scrollIntoView could scroll the chat), so that the
+   * banner `el` is seen whole, its top edge clear of the top fade (batch B step 0, item 2: it used to
+   * go to the very top of the view, under the fade, and a banner first in the thread sat at 16 px).
+   * The thread's own top (0) when the banner is first; else a fade's height above the banner. A thread
+   * that ends at the banner (a follow-up's) can't scroll further than its end, so a banner that fits
+   * ends up whole above the bottom edge, which has no fade at the very end. A banner taller than the
+   * view keeps its top edge clear and runs off the bottom. The scroll is the popup's own (setScrollTop).
+   */
   function scrollThreadTo(el: HTMLElement): void {
-    setScrollTop(Number.isFinite(el.offsetTop) ? el.offsetTop : 0);
+    const top = Math.max(0, num(el.offsetTop) - TOP_FADE_PX);
+    const maxScroll = Math.max(0, num(threadEl?.scrollHeight) - num(threadEl?.clientHeight));
+    setScrollTop(maxScroll > 0 ? Math.min(top, maxScroll) : top);
     pinned = distanceToBottom() <= AT_BOTTOM_SLACK;
     if (pinned && newEl) newEl.hidden = true;
     updateEdges();
