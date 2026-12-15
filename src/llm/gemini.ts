@@ -146,12 +146,21 @@ const USAGE_FIELDS: [keyof StreamUsage, string][] = [
 ];
 
 /**
+ * The outcome word when the signal was aborted: the reader closed the popup, or a new request replaced
+ * this one (batch B step 0, item 3: it used to say "aborted" with "body read failed", which read like
+ * a fault). It is not a failure, so it is logged at info.
+ */
+export const CANCELLED_OUTCOME = 'cancelled by the reader';
+
+/**
  * The service worker's line at every stream end (item 1): built only from counts, reasons and the
  * model id, so no prompt or answer text can reach it. Pure.
  */
 export function streamEndLine(modelId: string, stats: StreamStats, outcome: string): string {
-  const body =
-    stats.body === 'read-failed'
+  const cancelled = outcome === CANCELLED_OUTCOME && stats.body !== 'ended';
+  const body = cancelled
+    ? 'body read stopped by the cancel' // the cancel is what ended the read: not a failed body
+    : stats.body === 'read-failed'
       ? 'body read failed'
       : stats.body === 'open'
         ? 'body not read to its end'
@@ -180,8 +189,8 @@ export function streamNotOpenedLine(modelId: string, outcome: string, status: nu
   return `[gloss-ai] Gemini API stream ended (model ${modelId}): ${outcome}; the stream never opened (${why}).`;
 }
 
-/** The outcomes that are not a failure: the popup closed (aborted), or the caller stopped reading. Logged at info. */
-const QUIET_OUTCOMES = new Set(['complete', 'aborted', 'stopped by the caller']);
+/** The outcomes that are not a failure: the popup closed (cancelled by the reader), or the caller stopped reading. Logged at info. */
+const QUIET_OUTCOMES = new Set(['complete', CANCELLED_OUTCOME, 'stopped by the caller']);
 
 function logStreamEnd(line: string, outcome: string): void {
   if (QUIET_OUTCOMES.has(outcome)) console.info(line);
@@ -310,7 +319,7 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
       response = await openStream(prompt, apiKey, modelId, signal, wait, seen);
     } catch (error) {
       const outcome = signal.aborted
-        ? 'aborted'
+        ? CANCELLED_OUTCOME
         : error instanceof GeminiApiError
           ? error.kind
           : classifyThrown(error, online(), { network: true });
@@ -394,7 +403,7 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
     } catch (error) {
       if (outcome === null) {
         outcome = signal.aborted
-          ? 'aborted'
+          ? CANCELLED_OUTCOME
           : error instanceof GeminiApiError
             ? error.kind
             : classifyThrown(error, online(), { network: true });
@@ -405,7 +414,7 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
       // Every end, success or not, whatever the debug toggle says (item 1). A stop by the caller
       // (the generator returned early) leaves `outcome` null.
       // An abort (the popup closed) or a stop by the caller is not a failure: info, not warn (M5).
-      const ended = outcome ?? (signal.aborted ? 'aborted' : 'stopped by the caller');
+      const ended = outcome ?? (signal.aborted ? CANCELLED_OUTCOME : 'stopped by the caller');
       logStreamEnd(streamEndLine(modelId, stats, ended), ended);
     }
   }

@@ -467,7 +467,9 @@ describe('createGeminiProvider — the stream-end line when the stream never ope
     const { info, warn } = await run([Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })], controller.signal);
     expect(ended(warn)).toHaveLength(0);
     expect(ended(info)).toHaveLength(1);
-    expect(ended(info)[0]).toContain('aborted');
+    expect(ended(info)[0]).toContain('cancelled by the reader');
+    expect(ended(info)[0]).not.toContain('aborted');
+    expect(ended(info)[0]).toContain('the stream never opened');
   });
 
   it('an abort mid-stream is logged at info, not warn', async () => {
@@ -490,7 +492,27 @@ describe('createGeminiProvider — the stream-end line when the stream never ope
     const { info, warn } = await run([body], controller.signal);
     expect(ended(warn)).toHaveLength(0);
     expect(ended(info)).toHaveLength(1);
-    expect(ended(info)[0]).toContain('aborted');
+    // Batch B step 0, item 3 (V12-Z3): the reader's cancel is not a failed body read.
+    expect(ended(info)[0]).toMatch(/: cancelled by the reader; finishReason none; body read stopped by the cancel; 1 text chunks, 4 characters/);
+    expect(ended(info)[0]).not.toMatch(/aborted|body read failed|CRLF/);
+  });
+
+  it('a read that fails with the signal NOT aborted still says the body read failed (a real failure)', async () => {
+    const { warn } = await run([
+      () =>
+        new Response(
+          new ReadableStream({
+            pulls: 0,
+            pull(this: { pulls: number }, stream: ReadableStreamDefaultController<Uint8Array>) {
+              if (this.pulls++ === 0) stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(text('part'))}\n\n`));
+              else stream.error(new TypeError('network error'));
+            },
+          } as UnderlyingDefaultSource<Uint8Array> & { pulls: number }),
+          { status: 200 },
+        ),
+    ]);
+    expect(ended(warn)[0]).toMatch(/body read failed/);
+    expect(ended(warn)[0]).not.toContain('cancelled by the reader');
   });
 
   it('never logs the prompt, whatever happens before the stream opens', async () => {
