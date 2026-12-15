@@ -63,26 +63,27 @@ const RESHOW_EVENTS = ['mouseup', 'keyup', 'dragend'] as const;
  * the browser's drag of that text, so the selection never changes (inferred from the code, not
  * reproduced). So after every mouse-up, key-up (not Escape's own) and drag end, with no popup open
  * (`canShow`), a selection that is still there is reported to `show` again; Escape keeps it hidden
- * until that next click or key. The check waits one task, so a click that collapses the selection
- * (the browser does that after mouseup) shows nothing. Selections touching `ignoreHosts()` never
+ * until that next click or key. `canShow` is given the selection (null when there is none), so a rule
+ * can block just the words an open popup explains and let other words through (batch B step 0, item 1).
+ * The check waits one task, so a click that collapses the selection (the browser does that after
+ * mouseup) shows nothing. Selections touching `ignoreHosts()` never
  * count. Listened for on `target` (window) in the capture phase, so a page that stops these events
  * on their way down can't hide them from us. Returns an unsubscribe function.
  */
 export function onSelectionReshow(
   show: (info: SelectionInfo) => void,
-  canShow: () => boolean,
+  canShow: (info: SelectionInfo | null) => boolean,
   ignoreHosts: () => readonly Node[] = () => [],
   target: EventTarget = window,
 ): () => void {
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const handler = (event: Event): void => {
     if (event.type === 'keyup' && (event as KeyboardEvent).key === 'Escape') return;
-    if (!canShow()) return; // e.g. the mouse-up of a click on the popup's ×
+    if (!canShow(getCurrentSelectionInfo(ignoreHosts()))) return; // e.g. the mouse-up of a click on the popup's ×
     const timer = setTimeout(() => {
       timers.delete(timer);
-      if (!canShow()) return;
       const info = getCurrentSelectionInfo(ignoreHosts());
-      if (info) show(info);
+      if (info && canShow(info)) show(info);
     }, 0);
     timers.add(timer);
   };

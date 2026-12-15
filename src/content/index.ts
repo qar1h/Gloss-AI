@@ -103,8 +103,8 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   );
   // v12 Task 5: after Escape hid the button over a selection that is still there, the next mouse-up,
   // key-up or drag end brings it back (a press-drag inside a selection never changes it). Never while
-  // a popup is open or an Explain is in progress.
-  ctx.onInvalidated(onSelectionReshow(showButton, () => gate.mayReshow(), ownHosts));
+  // an Explain is in progress, and never for the words an open popup explains (other words: yes).
+  ctx.onInvalidated(onSelectionReshow(showButton, (info) => gate.mayReshow(info), ownHosts));
 
   async function handleExplainClick(): Promise<void> {
     const selection = lastSelection;

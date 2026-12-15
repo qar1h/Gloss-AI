@@ -3,7 +3,10 @@
 // show the button (index.ts), and both now ask this gate:
 //
 // - the re-show rule (Task 5: a mouseup, keyup or dragend with text still selected, selection.ts):
-//   never while a popup is open or an Explain is in progress (from the click until its popup is open);
+//   never while an Explain is in progress (from the click until its popup is open), and, while a popup
+//   is open, never for the very words it explains. DIFFERENT words with a popup open do get the button
+//   back (batch B step 0, item 1: V12-X2c shows it on selection, so after Escape a press-drag inside
+//   those words must bring it back too; it used to want "no popup open" and did not);
 // - a selectionchange: never while an Explain is in progress, and, while the popup is open, never for
 //   the very selection being explained. A page that re-applies its own selection after a click (which
 //   is what a selectionchange with the same words most likely is; the live cause is not confirmed)
@@ -31,8 +34,8 @@ export interface ButtonGate {
   beginExplain(info: SelectionInfo): void;
   /** The click's own part is over (its popup is open, or nothing opened). */
   endExplain(): void;
-  /** The re-show rule (mouseup / keyup / dragend) may show the button now. */
-  mayReshow(): boolean;
+  /** The re-show rule (mouseup / keyup / dragend) may show the button for `info` (null: no selection) now. */
+  mayReshow(info: SelectionInfo | null): boolean;
   /** A selectionchange reporting `info` may show the button now. */
   mayShowOnChange(info: SelectionInfo): boolean;
 }
@@ -81,8 +84,11 @@ export function createButtonGate(popupOpen: () => boolean): ButtonGate {
     endExplain() {
       explaining = false;
     },
-    mayReshow() {
-      return !explaining && !popupOpen();
+    mayReshow(info) {
+      if (explaining) return false;
+      if (!popupOpen()) return true;
+      // A popup is open: nothing selected has nothing to show; the words it explains never come back.
+      return info !== null && !(explained !== null && sameSelection(explained, info));
     },
     mayShowOnChange(info) {
       if (explaining) return false;

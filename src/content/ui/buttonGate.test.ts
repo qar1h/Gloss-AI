@@ -51,24 +51,28 @@ describe('createButtonGate', () => {
   });
 
   it('with no popup and no Explain under way, both paths may show it', () => {
-    expect(gate.mayReshow()).toBe(true);
+    expect(gate.mayReshow(EXPLAINED())).toBe(true);
+    expect(gate.mayReshow(null)).toBe(true);
     expect(gate.mayShowOnChange(EXPLAINED())).toBe(true);
   });
 
   it('while an Explain is in progress (the click, before its popup is open) nothing shows it', () => {
     gate.beginExplain(EXPLAINED());
-    expect(gate.mayReshow()).toBe(false);
+    expect(gate.mayReshow(EXPLAINED())).toBe(false);
+    expect(gate.mayReshow(info(range(other, 0, 5), 'Other'))).toBe(false);
     expect(gate.mayShowOnChange(EXPLAINED())).toBe(false);
     expect(gate.mayShowOnChange(info(range(other, 0, 5), 'Other'))).toBe(false);
     gate.endExplain();
-    expect(gate.mayReshow()).toBe(true); // no popup opened (an unreadable selection with no reason)
+    expect(gate.mayReshow(EXPLAINED())).toBe(true); // no popup opened (an unreadable selection with no reason)
   });
 
-  it('while the popup is open: no re-show at all, and a selectionchange of the same words does not show it', () => {
+  it('while the popup is open: no re-show of the words it explains, and a selectionchange of the same words does not show it', () => {
     gate.beginExplain(EXPLAINED());
     popupOpen = true;
     gate.endExplain();
-    expect(gate.mayReshow()).toBe(false);
+    expect(gate.mayReshow(EXPLAINED())).toBe(false);
+    expect(gate.mayReshow(info(range(words.parentNode!, 0, 1), 'Selected words'))).toBe(false); // same text, same place
+    expect(gate.mayReshow(null)).toBe(false); // nothing selected: nothing to show
     expect(gate.mayShowOnChange(EXPLAINED())).toBe(false);
     // The same words as a fresh Range object, or with the same text and place (boundaries normalised).
     expect(gate.mayShowOnChange(info(range(words, 0, 14), 'Selected words'))).toBe(false);
@@ -83,12 +87,20 @@ describe('createButtonGate', () => {
     expect(gate.mayShowOnChange(info(range(words, 0, 8), 'Selected'))).toBe(true);
   });
 
+  it('batch B item 1: a re-show of DIFFERENT words while the popup is open is allowed', () => {
+    gate.beginExplain(EXPLAINED());
+    popupOpen = true;
+    gate.endExplain();
+    expect(gate.mayReshow(info(range(other, 0, 5, 300), 'Other'))).toBe(true);
+    expect(gate.mayReshow(info(range(words, 0, 8), 'Selected'))).toBe(true);
+  });
+
   it('once the popup is closed, the same words may show it again', () => {
     gate.beginExplain(EXPLAINED());
     popupOpen = true;
     gate.endExplain();
     popupOpen = false;
-    expect(gate.mayReshow()).toBe(true);
+    expect(gate.mayReshow(EXPLAINED())).toBe(true);
     expect(gate.mayShowOnChange(EXPLAINED())).toBe(true);
   });
 });
@@ -101,6 +113,11 @@ describe('the re-show rule through the gate (item 2)', () => {
   let popupOpen: boolean;
   let gate: ButtonGate;
   let stop: () => void;
+  // What the page's selection is right now: the explained words by default, switchable per test.
+  let current: { node: Node; range: FakeRange; text: string };
+  const select = (node: Node, r: FakeRange, text: string): void => {
+    current = { node, range: r, text };
+  };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -108,18 +125,18 @@ describe('the re-show rule through the gate (item 2)', () => {
     shown = 0;
     popupOpen = false;
     gate = createButtonGate(() => popupOpen);
-    const selected = range(words, 0, 14);
+    select(words, range(words, 0, 14), 'Selected words');
     (globalThis as unknown as { window: unknown }).window = {
       getSelection: () => ({
         isCollapsed: false,
         rangeCount: 1,
-        anchorNode: words,
-        focusNode: words,
-        toString: () => 'Selected words',
-        getRangeAt: () => selected,
+        anchorNode: current.node,
+        focusNode: current.node,
+        toString: () => current.text,
+        getRangeAt: () => current.range,
       }),
     };
-    stop = onSelectionReshow(() => void shown++, () => gate.mayReshow(), () => [], target);
+    stop = onSelectionReshow(() => void shown++, (now) => gate.mayReshow(now), () => [], target);
   });
 
   afterEach(() => {
@@ -161,5 +178,36 @@ describe('the re-show rule through the gate (item 2)', () => {
     send('dragend'); // a press-drag inside the selection ends in dragend (or mouseup)
     vi.runAllTimers();
     expect(shown).toBe(1);
+  });
+
+  // Batch B step 0, item 1 (V12-Z1, live): a popup for OTHER words is open; the user selects new
+  // words (the button shows), Escape hides it, and a press-drag inside the new selection did not
+  // bring it back, because the re-show rule wanted "no popup open". Now only the popup's own words
+  // block it.
+  describe.each([
+    ['mouseup', 'mouseup', {}],
+    ['keyup', 'keyup', { key: 'a' }],
+    ['dragend', 'dragend', {}],
+  ] as const)('batch B item 1, on %s', (_name, type, props) => {
+    it('the popup is open and the selection is its own words: no button', () => {
+      clickExplain();
+      send(type, { ...props });
+      vi.runAllTimers();
+      expect(shown).toBe(0);
+    });
+
+    it('the popup is open and the selection is DIFFERENT words: the button comes back', () => {
+      clickExplain();
+      select(other, range(other, 0, 5, 300), 'Other');
+      send(type, { ...props });
+      vi.runAllTimers();
+      expect(shown).toBe(1);
+    });
+
+    it('no popup is open: unchanged (V12-V13), the button comes back', () => {
+      send(type, { ...props });
+      vi.runAllTimers();
+      expect(shown).toBe(1);
+    });
   });
 });
