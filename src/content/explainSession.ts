@@ -36,6 +36,7 @@ import { promptAtLevel } from '@/context/simplicity';
 import { followUpPrompt } from '@/context/thread';
 import type { FocalInput, RawFocal } from '@/context/types';
 import type { Settings } from '@/options/storage';
+import { cleanApiKey } from '@/options/apiKey';
 import { browserOnline, describeFailure, type ExplainFailure } from '@/llm/geminiErrors';
 import { ACTION_LABELS, errorCopy, FIRST_RUN } from './errorCopy';
 import { startExplainCall, type CallPort, type ExplainCall } from './explainCall';
@@ -234,7 +235,7 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
     try {
       const settings = await deps.getSettings();
       if (state.closed) return;
-      if (!settings.apiKey.trim()) {
+      if (!cleanApiKey(settings.apiKey)) {
         // No key (or only spaces): the first-run card. Nothing is read from the index or sent.
         popup.showFirstRun(() => openSettings('top'), FIRST_RUN.keyUrl);
         dispatch({ type: 'error', request });

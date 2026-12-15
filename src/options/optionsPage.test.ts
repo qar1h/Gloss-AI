@@ -76,3 +76,60 @@ describe('options page', () => {
     expect(select().value).toBe('light');
   });
 });
+
+// Batch B step 0, item 4 (V12-Z4): the key is cleaned on save; notes say what was done and whether the
+// key has the usual shape. A shape note never blocks the save or changes what is saved.
+describe('options page — the API key (batch B step 0, item 4)', () => {
+  const KEY = 'AIzaSyA-1234567890abcdefghijklmnopqrstu';
+
+  async function save(doc: Document, typed: string): Promise<string[]> {
+    doc.querySelector<HTMLInputElement>('#api-key')!.value = typed;
+    doc.querySelector('#settings-form')!.dispatchEvent(new (window.Event as typeof Event)('submit', { cancelable: true }));
+    await flush();
+    return [...doc.querySelectorAll('#key-notes p')].map((p) => p.textContent ?? '');
+  }
+
+  it('a pasted key with a line break and wrapping quotes is saved clean, with the cleaned note', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const doc = await openPage();
+    const notes = await save(doc, `"${KEY.slice(0, 12)}\n${KEY.slice(12)}"`);
+    expect(stored.get('local:apiKey')).toBe(KEY);
+    expect(notes).toEqual(['Removed spaces or hidden characters from the pasted key.']);
+    expect(doc.querySelector<HTMLInputElement>('#api-key')!.value).toBe(KEY); // the field shows what was stored
+  });
+
+  it('a clean key in the usual shape: saved as typed, no notes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const doc = await openPage();
+    expect(await save(doc, KEY)).toEqual([]);
+    expect(stored.get('local:apiKey')).toBe(KEY);
+  });
+
+  it('a key without the usual shape is SAVED anyway (as cleaned), with the note; the note never holds the key', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const doc = await openPage();
+    const odd = 'sk-not-a-gemini-key-0123456789';
+    const notes = await save(doc, odd);
+    expect(stored.get('local:apiKey')).toBe(odd); // never blocked, never changed by the shape check
+    expect(notes).toEqual([
+      "This doesn't look like a Gemini API key (they usually start with AIza). Check that you copied the whole key.",
+    ]);
+    expect(notes.join(' ')).not.toContain(odd.slice(0, 6));
+  });
+
+  it('both notes at once when the key was cleaned and still has the wrong shape; none for an empty field', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const doc = await openPage();
+    expect(await save(doc, ' not-a-key \n')).toHaveLength(2);
+    expect(await save(doc, '')).toEqual([]);
+    expect(stored.get('local:apiKey')).toBe('');
+  });
+
+  it('typing in the field takes the notes away', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const doc = await openPage();
+    expect((await save(doc, ' abc')).length).toBeGreaterThan(0);
+    doc.querySelector('#api-key')!.dispatchEvent(new (window.Event as typeof Event)('input'));
+    expect(doc.querySelectorAll('#key-notes p')).toHaveLength(0);
+  });
+});

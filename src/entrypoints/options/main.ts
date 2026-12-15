@@ -2,6 +2,7 @@
 // chrome.storage.local directly through src/options/storage.ts — no messaging involved.
 
 import { getSettings, setSettings } from '@/options/storage';
+import { describeKeyEntry } from '@/options/apiKey';
 import { DEFAULT_MODEL_ID } from '@/llm/gemini';
 import {
   DEFAULT_BUDGET_TOKENS,
@@ -22,7 +23,20 @@ const promptBudgetInput = document.querySelector<HTMLInputElement>('#prompt-budg
 const thresholdInput = document.querySelector<HTMLInputElement>('#full-chat-threshold')!;
 const recentCountInput = document.querySelector<HTMLInputElement>('#recent-count')!;
 const themeInput = document.querySelector<HTMLSelectElement>('#theme')!;
+const keyNotes = document.querySelector<HTMLDivElement>('#key-notes')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
+
+/** The notes beside the key field (never the key): replaces what was shown before. */
+function showKeyNotes(notes: string[]): void {
+  keyNotes.replaceChildren(
+    ...notes.map((text) => {
+      const line = document.createElement('p');
+      line.className = 'hint';
+      line.textContent = text;
+      return line;
+    }),
+  );
+}
 
 async function loadSettings(): Promise<void> {
   const settings = await getSettings();
@@ -45,8 +59,12 @@ form.addEventListener('submit', async (event) => {
     maxChunks: Number(retrievalKInput.value),
   });
 
+  // Stray characters in a pasted key (a line break inside, invisible characters, wrapping quotes, a
+  // NAME= prefix) are removed; the shape check is a note only and never changes what is saved.
+  const entry = describeKeyEntry(apiKeyInput.value);
+
   await setSettings({
-    apiKey: apiKeyInput.value.trim(),
+    apiKey: entry.cleaned,
     modelId: modelIdInput.value.trim() || DEFAULT_MODEL_ID,
     debugEnabled: debugEnabledInput.checked,
     retrievalK: numbers.maxChunks,
@@ -58,10 +76,14 @@ form.addEventListener('submit', async (event) => {
   });
 
   await loadSettings(); // show the values that were actually stored (bad input is clamped)
+  showKeyNotes(entry.notes);
   status.textContent = 'Saved.';
   setTimeout(() => {
     status.textContent = '';
   }, 2000);
 });
+
+// A note belongs to the key that was saved: typing in the field takes it away.
+apiKeyInput.addEventListener('input', () => showKeyNotes([]));
 
 void loadSettings();

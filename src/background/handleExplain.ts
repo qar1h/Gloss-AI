@@ -11,6 +11,7 @@ import { EXPLAIN_PORT_NAME, type ExplainToBackground, type ExplainToContent } fr
 import { createGeminiProvider, DEFAULT_MODEL_ID } from '@/llm/gemini';
 import { browserOnline, describeFailure, GeminiApiError } from '@/llm/geminiErrors';
 import { getSettings } from '@/options/storage';
+import { cleanApiKey } from '@/options/apiKey';
 
 function send(port: Browser.runtime.Port, message: ExplainToContent): void {
   try {
@@ -25,9 +26,12 @@ async function handleRequest(port: Browser.runtime.Port, message: ExplainToBackg
 
   const settings = await getSettings();
   // The content script checks first (the first-run card); this is the backstop for a key removed since.
-  if (!settings.apiKey.trim()) throw new GeminiApiError('no-key', 'No Gemini API key is saved.');
+  // The key as saved may still hold stray characters (a line break inside, wrapping quotes, a NAME=
+  // prefix) from before the options page cleaned it; the call always uses it cleaned (batch B step 0, item 4).
+  const apiKey = cleanApiKey(settings.apiKey);
+  if (!apiKey) throw new GeminiApiError('no-key', 'No Gemini API key is saved.');
 
-  const provider = createGeminiProvider(settings.apiKey.trim(), settings.modelId || DEFAULT_MODEL_ID);
+  const provider = createGeminiProvider(apiKey, settings.modelId || DEFAULT_MODEL_ID);
 
   for await (const chunk of provider.streamExplain(prompt, signal)) {
     send(port, { type: 'explain-chunk', requestId, text: chunk });
