@@ -26,7 +26,11 @@
 // `.popup-strong` is the filled Strong pill (Try again, Open settings), `.popup-outlined` the outlined
 // one (Get a free key).
 //
-// Not here yet, on purpose (a later v12 task): the grip and dragging (Task 9).
+// Task 9: the header is the drag handle: its text can't be selected, the cursor is an open hand (a
+// closed one while dragging); its buttons keep the pointer cursor. The six-dot grip at its left is the
+// hint, and the keyboard's way to move it. The bottom-right corner (`.popup-resize`) resizes it.
+// `.snapping` glides it back to its highlight (left and top, 150 ms; at once with reduce-motion). A
+// sheet (`data-placement="sheet"`) has neither the grip nor the corner, and its header is not a handle.
 
 export const POPUP_STYLE = `
   .popup {
@@ -80,9 +84,46 @@ export const POPUP_STYLE = `
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 10px 10px 16px;
+    padding: 10px 10px 10px 6px;
     border-bottom: 1px solid var(--gl-border);
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+    touch-action: none;
   }
+  .popup.dragging, .popup.dragging .popup-header, .popup.dragging .popup-grip { cursor: grabbing; }
+  .popup-grip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin-right: -4px;
+    border-radius: 6px;
+    color: var(--gl-muted);
+    cursor: grab;
+  }
+  .popup-grip:hover { color: var(--gl-text); }
+  .popup-resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    color: var(--gl-muted);
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+  .popup.resizing, .popup.resizing .popup-header { cursor: nwse-resize; }
+  .popup[data-placement="sheet"] .popup-grip { display: none; }
+  .popup[data-placement="sheet"] .popup-resize { display: none; }
+  .popup[data-placement="sheet"] .popup-header { cursor: auto; padding-left: 16px; }
+  .popup.snapping { transition: left 150ms ease-out, top 150ms ease-out; }
   .popup-mark { flex: none; }
   .popup-title { font-size: 16px; font-weight: 600; line-height: 1.2; }
   .popup-badge {
@@ -425,5 +466,6 @@ export const POPUP_STYLE = `
     .popup.closing { display: none; }
     .popup-skeleton-line { animation: none; }
     .popup-caret { animation: none; }
+    .popup.snapping { transition: none; }
   }
 `;

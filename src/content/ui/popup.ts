@@ -64,6 +64,22 @@
 // clipped. The opened full context text is capped against the popup's height, so the thread keeps
 // MIN_THREAD_HEIGHT (Task 4 review M3). Both re-places go through placeAgain, the one place Task 9's
 // "moved" and Task 10's scroll following gate. Scrolling is not followed yet (Task 10).
+//
+// v12 Task 9 (plan section 10; drag.ts): the whole header drags the popup (a six-dot grip at its left
+// is the hint); a press on a header button (Simplify, ×) never does, and a press becomes a drag only
+// after 4 px. The press is cancelled (no text selection; the page's selection is untouched, checked in
+// Chrome) and the header captures the pointer; the click that ends a drag is swallowed, so it does not
+// count as a click elsewhere in the popup. The bottom-right corner resizes it (280 × 200 up to the
+// window minus 8 px margins). Arrow keys on the grip move it 16 px. Dragged, moved by keys or resized,
+// the popup is MOVED: it stays where it was put, whole inside the window (clamped on every re-place),
+// and counts as kept (conflict 11: outside clicks and page Escapes do not close it). Its height is
+// held so it never grows past the window's bottom edge: its box is never under the popup's minimum
+// height (chrome + MIN_THREAD_HEIGHT), so the footer is never clipped. A double-click on the header,
+// or Enter on the grip, snaps it back next to its highlight (the D1 rules, placed again from the anchor
+// read again), forgetting the move and any resize, so it follows again; with reduce-motion at once. A
+// sheet (below 480 px) has no grip, no drag, no resize; a moved popup in a window narrowed under 480 px
+// is shown as the sheet and comes back where it was when the window widens. Sizes and positions are
+// never remembered for the next popup (conflict 12). Task 10 reads isMoved() and onMoved().
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
@@ -73,7 +89,19 @@ import { FIRST_RUN } from '../errorCopy';
 import { composerView, type ComposerView, type SimplerButtonView, type ThreadState } from '../threadState';
 import type { FooterLine } from './footerLine';
 import { glossMark } from './mark';
-import { MIN_THREAD_HEIGHT, placePopup, viewportSize, type Placement, type PopupAnchor, type PopupChrome } from './placement';
+import { EDGE_MARGIN, MIN_SIZE, canDrag, clampToViewport, isDrag, keyStep, moveBox, resizeBox } from './drag';
+import {
+  MIN_THREAD_HEIGHT,
+  SHEET_WIDTH,
+  heightLimits,
+  placePopup,
+  viewportSize,
+  type Placement,
+  type PlacementMode,
+  type PopupAnchor,
+  type PopupChrome,
+  type Rect,
+} from './placement';
 import { POPUP_STYLE } from './popupStyle';
 import { themeCss, type ThemeName } from './theme';
 
@@ -104,6 +132,8 @@ const FOOTER_GAP = 8;
 const CONTEXT_FULL_MAX = 'calc(4 * 1.45em)';
 /** One line of it (13 px at 1.45): kept for it when the popup is placed with it open. */
 const CONTEXT_FULL_LINE = Math.ceil(13 * 1.45);
+/** How long `.snapping` (the glide back to the highlight) stays on (popupStyle.ts; none with reduce-motion). */
+const SNAP_MS = 150;
 /** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
 const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT', 'SVG', 'MATH']);
 /** Formula containers by class (KaTeX, MathJax), should the sanitised output hold one. */
@@ -210,8 +240,23 @@ export interface PopupHandle {
   setFooter(line: Pick<FooterLine, 'short' | 'full'> & { more?: number }): void;
   /** The shadow host, so selections inside our own UI can be ignored. */
   hostElement(): HTMLElement | null;
+  /**
+   * The reader moved this popup (a drag, the arrow keys on the grip) or resized it, and has not snapped
+   * it back: it stays where it was put and counts as kept. False again at every open.
+   */
+  isMoved(): boolean;
+  /**
+   * `listener` is called each time an open popup becomes moved (once per move, not per pointer step;
+   * again only after a snap back or a new open). For every popup this handle shows. Returns an unsubscribe.
+   */
+  onMoved(listener: () => void): () => void;
+  /** Back next to its highlight (the D1 rules, the anchor read again), following again; the move and any resize are forgotten. */
+  snapBack(): void;
   close(): void;
 }
+
+/** How the popup is shown now: a placement (placement.ts), or where the reader moved it. */
+type Shown = Omit<Placement, 'mode'> & { mode: PlacementMode | 'moved' };
 
 /** A small stroked icon in `currentColor`, built with DOM calls. Decorative: its button carries the name. */
 function icon(size: number, shapes: [string, Record<string, string>][]): SVGElement {
@@ -254,6 +299,16 @@ const warningIcon = (): SVGElement =>
     ['path', { d: 'M8 6.4 V9.3', ...STROKE, 'stroke-width': '1.5' }],
     ['circle', { cx: '8', cy: '11.4', r: '0.85', fill: 'currentColor' }],
   ]);
+/** Six dots, two columns of three: the grip's hint that the header moves the popup. */
+const gripIcon = (): SVGElement =>
+  icon(
+    16,
+    [5.5, 10.5].flatMap((cx) =>
+      [3.5, 8, 12.5].map((cy): [string, Record<string, string>] => ['circle', { cx: String(cx), cy: String(cy), r: '1.3', fill: 'currentColor' }]),
+    ),
+  );
+/** Two short diagonal strokes in the bottom-right corner: the resize handle. */
+const resizeIcon = (): SVGElement => icon(14, [['path', { d: 'M13.5 7 L7 13.5 M13.5 10.5 L10.5 13.5', ...STROKE, 'stroke-width': '1.4' }]]);
 const infoIcon = (): SVGElement =>
   icon(16, [
     ['circle', { cx: '8', cy: '8', r: '6.5', ...STROKE, 'stroke-width': '1.3' }],
@@ -346,7 +401,18 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   /** The anchor last placed by (the click's, or a newer read). */
   let lastAnchor: PopupAnchor | null = null;
   /** Where it is now; null until it is placed at open. */
-  let placement: Placement | null = null;
+  let placement: Shown | null = null;
+  /**
+   * Where the reader put it (a drag, arrow keys, a resize), with its height when they resized it (null:
+   * content-sized); null while it is placed by its highlight. Cleared by a snap back and at every open.
+   */
+  let moved: { left: number; top: number; width: number; height: number | null } | null = null;
+  const movedListeners = new Set<() => void>();
+  /** A press on the header (move) or the corner (resize), until it ends; `from` is set once it is a drag. */
+  let press: { kind: 'move' | 'resize'; pointerId: number; x: number; y: number; el: HTMLElement; from: Rect | null } | null = null;
+  /** A drag just ended: the click it ends with is not a click. */
+  let swallowClick = false;
+  let snapTimer: ReturnType<typeof setTimeout> | null = null;
   /** A re-place waiting for the next frame (a resize or zoom), so it runs at most once per frame. */
   let placeFrame: number | null = null;
   /** The visualViewport listened to, kept so the same one is let go. */
@@ -476,27 +542,219 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     if (!popupEl || !lastAnchor) return;
     const measured = measureChrome();
     placement = placePopup(lastAnchor, viewportSize(document, window), measured.chrome);
-    popupEl.style.left = `${placement.left}px`;
-    popupEl.style.width = `${placement.width}px`;
-    popupEl.style.maxHeight = `${placement.maxHeight}px`;
-    popupEl.style.top = placement.top === null ? '' : `${placement.top}px`;
-    popupEl.style.bottom = placement.bottom === null ? '' : `${placement.bottom}px`;
-    popupEl.setAttribute('data-placement', placement.mode);
+    show(placement, null);
+    capContextFull(measured);
+  }
+
+  /** Writes where it is shown; `height` is set only for a popup the reader resized. */
+  function show(at: Shown, height: number | null): void {
+    if (!popupEl) return;
+    popupEl.style.left = `${at.left}px`;
+    popupEl.style.width = `${at.width}px`;
+    popupEl.style.maxHeight = `${at.maxHeight}px`;
+    popupEl.style.height = height === null ? '' : `${height}px`;
+    popupEl.style.top = at.top === null ? '' : `${at.top}px`;
+    popupEl.style.bottom = at.bottom === null ? '' : `${at.bottom}px`;
+    popupEl.setAttribute('data-placement', at.mode);
+  }
+
+  /**
+   * A moved popup where the reader put it, pulled back whole inside the window (8 px margins). Its box
+   * is its layout height, never under the minimum height (chrome + MIN_THREAD_HEIGHT) nor over the
+   * placement's cap; its max height is what is left down to the bottom margin, so content arriving later
+   * never takes it past the window's edge and the footer is never clipped: the thread scrolls. A resized
+   * one keeps its size (never under its chrome, so the footer shows), shrunk only to fit the window.
+   */
+  function placeMoved(): void {
+    if (!popupEl || !moved) return;
+    const viewport = viewportSize(document, window);
+    const measured = measureChrome();
+    const limits = heightLimits(viewport, measured.chrome);
+    const height =
+      moved.height !== null
+        ? Math.max(moved.height, measured.chrome.header + measured.chrome.footer)
+        : Math.min(limits.cap, Math.max(num(popupEl.offsetHeight), limits.minHeight));
+    const box = clampToViewport({ left: moved.left, top: moved.top, right: moved.left + moved.width, bottom: moved.top + height }, viewport);
+    const width = box.right - box.left;
+    const fixed = moved.height !== null ? box.bottom - box.top : null;
+    const maxHeight = fixed ?? Math.min(limits.cap, viewport.height - EDGE_MARGIN - box.top);
+    moved = { left: box.left, top: box.top, width, height: fixed };
+    placement = { mode: 'moved', left: box.left, width, top: box.top, bottom: null, maxHeight };
+    show(placement, fixed);
     capContextFull(measured);
   }
 
   /**
    * Places an open popup again: `viewport` (a resize or zoom) reads the anchor again first; `chrome`
-   * (the chrome outgrew the placement) keeps it. The one place a later task gates re-placing (Task 9:
-   * a moved popup stays put; Task 10: scroll following).
+   * (the chrome outgrew the placement) keeps it. The one place re-placing is gated: a moved popup
+   * (Task 9) stays where the reader put it, only pulled back inside the window, and keeps its size (its
+   * thread gives way to a grown chrome); below 480 px it is shown as the sheet, and comes back where it
+   * was when the window widens. Task 10's scroll following gates here too.
    */
   function placeAgain(reason: 'viewport' | 'chrome'): void {
     if (!popupEl?.classList.contains('visible')) return;
+    if (moved && viewportSize(document, window).width >= SHEET_WIDTH) {
+      placeMoved();
+      return;
+    }
     if (reason === 'viewport') {
       const fresh = anchorSource?.reread?.() ?? null;
       if (fresh) lastAnchor = fresh;
     }
     place();
+  }
+
+  /** The popup's box on screen now: its placement, its layout height (or the size the reader gave it). */
+  function currentBox(): Rect | null {
+    if (!popupEl || !placement) return null;
+    const height = moved?.height ?? num(popupEl.offsetHeight);
+    const top = placement.top ?? viewportSize(document, window).height - (placement.bottom ?? 0) - height;
+    return { left: placement.left, top, right: placement.left + placement.width, bottom: top + height };
+  }
+
+  /** It can be moved now: open, placed, and not the sheet. */
+  function canMove(): boolean {
+    return !!popupEl?.classList.contains('visible') && !!placement && canDrag(placement.mode);
+  }
+
+  /** The reader put it at `box` (with `resized`, at that size too): moved from now on, and placed there. */
+  function moveTo(box: Rect, resized: boolean): void {
+    if (!popupEl) return;
+    const was = moved !== null;
+    const height = resized ? box.bottom - box.top : (moved?.height ?? null);
+    moved = { left: box.left, top: box.top, width: box.right - box.left, height };
+    popupEl.setAttribute('data-moved', 'true');
+    placeMoved();
+    if (!was) for (const listener of [...movedListeners]) listener();
+  }
+
+  /** Back next to its highlight, following again: the move and any resize are forgotten. */
+  function snapBack(): void {
+    if (!popupEl?.classList.contains('visible')) return;
+    endPress();
+    if (moved) {
+      // A short glide back (left and top only; none with reduce-motion, popupStyle.ts).
+      popupEl.classList.add('snapping');
+      if (snapTimer !== null) clearTimeout(snapTimer);
+      const el = popupEl;
+      snapTimer = setTimeout(() => {
+        snapTimer = null;
+        el.classList.remove('snapping');
+      }, SNAP_MS);
+    }
+    moved = null;
+    popupEl.removeAttribute('data-moved');
+    placeAgain('viewport'); // the anchor read again: the highlight may have moved since
+  }
+
+  /** Kept: outside clicks and page Escapes do not close it (v10: something typed or sent; conflict 11: moved). */
+  function isKept(): boolean {
+    return sticky || moved !== null;
+  }
+
+  /** A primary-button press on `el` starts a press of `kind`; it becomes a drag after DRAG_THRESHOLD px. */
+  function beginPress(kind: 'move' | 'resize', event: PointerEvent, el: HTMLElement): void {
+    endPress();
+    // No text selection, no focus change, the page's own selection untouched.
+    event.preventDefault();
+    press = { kind, pointerId: event.pointerId, x: event.clientX, y: event.clientY, el, from: null };
+    try {
+      el.setPointerCapture?.(event.pointerId);
+    } catch {
+      // The pointer is already gone (released before this ran): the press ends with its pointerup.
+    }
+  }
+
+  function endPress(): void {
+    if (!press) return;
+    const { el, pointerId } = press;
+    press = null;
+    popupEl?.classList.remove('dragging', 'resizing');
+    try {
+      if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
+    } catch {
+      // Nothing to release.
+    }
+  }
+
+  /** The header: a press anywhere but on its buttons moves the popup. */
+  function onHeaderPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const target = event.target as Element | null;
+    // A press on Simplify or × (or anything inside them) is a click, never a drag (Review Focus 2).
+    if (target?.closest?.('button, a, input, textarea')) return;
+    if (!canMove() || !headerEl) return;
+    beginPress('move', event, headerEl);
+  }
+
+  function onResizePointerDown(event: PointerEvent, handle: HTMLElement): void {
+    if (event.button !== 0 || !canMove()) return;
+    beginPress('resize', event, handle);
+  }
+
+  function onPressMove(event: PointerEvent): void {
+    if (!press || event.pointerId !== press.pointerId || !popupEl) return;
+    const dx = event.clientX - press.x;
+    const dy = event.clientY - press.y;
+    if (!press.from) {
+      if (!isDrag(dx, dy)) return;
+      press.from = currentBox();
+      if (!press.from) return endPress();
+      popupEl.classList.add(press.kind === 'move' ? 'dragging' : 'resizing');
+    }
+    event.preventDefault();
+    const viewport = viewportSize(document, window);
+    const from = press.from;
+    if (press.kind === 'move') {
+      moveTo(moveBox(from, dx, dy, viewport), false);
+    } else {
+      const chrome = measureChrome().chrome;
+      const minHeight = Math.max(MIN_SIZE.height, chrome.header + chrome.footer);
+      moveTo(resizeBox(from, from.right - from.left + dx, from.bottom - from.top + dy, viewport, minHeight), true);
+    }
+  }
+
+  function onPressEnd(event: PointerEvent): void {
+    if (!press || event.pointerId !== press.pointerId) return;
+    if (press.from && event.type === 'pointerup') {
+      // The click that follows is not a click (it would close an empty box, Task 6). Only that one.
+      swallowClick = true;
+      setTimeout(() => (swallowClick = false), 0);
+    }
+    endPress();
+  }
+
+  /** On the header and the corner, where a captured press's click lands. */
+  function onSwallowedClick(event: MouseEvent): void {
+    if (!swallowClick) return;
+    swallowClick = false;
+    event.stopPropagation();
+    event.preventDefault();
+  }
+
+  /** A double-click on the header (not on its buttons) snaps it back. */
+  function onHeaderDoubleClick(event: MouseEvent): void {
+    const target = event.target as Element | null;
+    if (target?.closest?.('button, a, input, textarea')) return;
+    if (!canMove()) return;
+    snapBack();
+  }
+
+  /** The grip: arrow keys move it 16 px, Enter puts it back. Neither reaches the page. */
+  function onGripKeyDown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (canMove()) snapBack();
+      return;
+    }
+    const step = keyStep(event.key);
+    if (!step) return;
+    event.preventDefault(); // no page scroll
+    event.stopPropagation();
+    const from = canMove() ? currentBox() : null;
+    if (from) moveTo(moveBox(from, step.dx, step.dy, viewportSize(document, window)), false);
   }
 
   /** The chrome changed: placed again only if it no longer leaves the thread its minimum; else the full text is re-capped. */
@@ -813,12 +1071,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
 
   function onKeyDown(event: KeyboardEvent): void {
     if (event.key !== 'Escape') return;
-    if (sticky && !escapeIsForPopup(event)) return;
+    if (isKept() && !escapeIsForPopup(event)) return;
     close();
   }
 
   function onPointerDown(event: PointerEvent): void {
-    if (sticky) return;
+    if (isKept()) return;
     if (hostEl && !hostEl.contains(event.target as Node)) close();
   }
 
@@ -851,6 +1109,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     setTimeout(() => {
       if (token === closeToken) el.classList.remove('closing');
     }, CLOSE_MS);
+    endPress(); // a drag or resize in progress ends with the popup
     detachGlobalListeners();
     giveFocusBack();
     setBusy(false);
@@ -886,11 +1145,31 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       popup.addEventListener('focusin', onFocusIn);
       popup.addEventListener('keydown', onPopupKeyDown);
       popup.addEventListener('click', onPopupClick);
+      // Task 9: the pointer is captured by the header (or the corner) during a press, so its moves and
+      // its end bubble here. The click that ends a drag lands on the capturing element, and is swallowed
+      // there (onSwallowedClick) before it reaches the popup's own click handling.
+      popup.addEventListener('pointermove', onPressMove);
+      popup.addEventListener('pointerup', onPressEnd);
+      popup.addEventListener('pointercancel', onPressEnd);
+      popup.addEventListener('lostpointercapture', onPressEnd);
 
-      // Header: mark · "Explain" · badge · Simplify · ×. (The grip comes with dragging, Task 9.)
+      // Header: grip · mark · "Explain" · badge · Simplify · ×. The whole header drags the popup; the
+      // grip is its hint, and its keyboard way (Task 9).
       const header = document.createElement('div');
       header.className = 'popup-header';
+      header.addEventListener('pointerdown', onHeaderPointerDown);
+      header.addEventListener('dblclick', onHeaderDoubleClick);
+      header.addEventListener('click', onSwallowedClick);
       headerEl = header;
+
+      const grip = document.createElement('div');
+      grip.className = 'popup-grip';
+      grip.setAttribute('role', 'button');
+      grip.setAttribute('tabindex', '0');
+      grip.setAttribute('aria-label', 'Move');
+      grip.title = 'Move: drag the header, or use the arrow keys. Enter or a double-click puts it back.';
+      grip.append(gripIcon());
+      grip.addEventListener('keydown', onGripKeyDown);
 
       const mark = glossMark(16);
       mark.classList.add('popup-mark');
@@ -920,7 +1199,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       const actions = document.createElement('div');
       actions.className = 'popup-actions';
       actions.append(simpler, closeButton);
-      header.append(mark, title, badge, actions);
+      header.append(grip, mark, title, badge, actions);
 
       const quote = document.createElement('div');
       quote.className = 'popup-quote';
@@ -1046,7 +1325,18 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
 
       composer.append(input, sendButton);
       footer.append(footerRow, contextFull, composer);
-      popup.append(header, quote, body, footer);
+
+      // The bottom-right corner resizes it (mouse only: the grip's arrow keys are the keyboard's way to
+      // move it, and its size does not hide anything). Not on a sheet (CSS).
+      const resize = document.createElement('div');
+      resize.className = 'popup-resize';
+      resize.setAttribute('aria-hidden', 'true');
+      resize.title = 'Resize';
+      resize.append(resizeIcon());
+      resize.addEventListener('pointerdown', (event) => onResizePointerDown(event, resize));
+      resize.addEventListener('click', onSwallowedClick);
+
+      popup.append(header, quote, body, footer, resize);
       container.append(popup);
 
       popupEl = popup;
@@ -1081,6 +1371,12 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       anchorSource = source;
       lastAnchor = source.anchor;
       placement = null; // nothing is placed by the chrome changes below, only once it is all set
+      // Opens next to its own highlight, at its normal size: an earlier move or resize is not remembered.
+      endPress();
+      moved = null;
+      swallowClick = false;
+      popupEl.removeAttribute('data-moved');
+      popupEl.classList.remove('dragging', 'resizing', 'snapping');
 
       handlers = next;
       closeToken++; // a fade still running from an earlier close ends now
@@ -1337,6 +1633,15 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     },
 
     hostElement: () => hostEl,
+
+    isMoved: () => moved !== null,
+
+    onMoved(listener: () => void) {
+      movedListeners.add(listener);
+      return () => void movedListeners.delete(listener);
+    },
+
+    snapBack,
 
     close,
   };

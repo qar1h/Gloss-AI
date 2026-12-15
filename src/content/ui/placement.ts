@@ -97,14 +97,28 @@ function popupWidth(viewportWidth: number): number {
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));
 
+/**
+ * The popup's height limits in this window with this chrome: `minHeight` (the chrome + MIN_THREAD_HEIGHT,
+ * never past the window minus its margins) and `cap`, `fraction` of the window's height up to `limit`,
+ * never under the minimum (the footer is never clipped), never past the window minus its margins.
+ * Also what a moved popup is held to (Task 9).
+ */
+export function heightLimits(
+  viewport: { width: number; height: number },
+  chrome: PopupChrome,
+  fraction: number = MAX_HEIGHT_FRACTION,
+  limit: number = MAX_HEIGHT,
+): { minHeight: number; cap: number } {
+  /** The most any popup can be: the window minus its margins. */
+  const room = Math.max(0, viewport.height - 2 * VIEWPORT_MARGIN);
+  const minHeight = Math.min(room, chrome.header + chrome.footer + MIN_THREAD_HEIGHT);
+  return { minHeight, cap: Math.min(room, Math.max(minHeight, Math.min(limit, fraction * viewport.height))) };
+}
+
 export function placePopup(anchor: PopupAnchor, viewport: { width: number; height: number }, chrome: PopupChrome): Placement {
   const m = VIEWPORT_MARGIN;
-  /** The most any popup can be: the window minus its margins. */
-  const room = Math.max(0, viewport.height - 2 * m);
-  const minHeight = Math.min(room, chrome.header + chrome.footer + MIN_THREAD_HEIGHT);
-  /** The size cap, never under the minimum (the footer is never clipped), never past the room. */
-  const capped = (fraction: number, limit: number): number =>
-    Math.min(room, Math.max(minHeight, Math.min(limit, fraction * viewport.height)));
+  const { minHeight } = heightLimits(viewport, chrome);
+  const capped = (fraction: number, limit: number): number => heightLimits(viewport, chrome, fraction, limit).cap;
 
   if (viewport.width < SHEET_WIDTH) {
     const centre = (anchor.rect.top + anchor.rect.bottom) / 2;

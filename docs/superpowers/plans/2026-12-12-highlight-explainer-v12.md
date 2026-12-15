@@ -1211,6 +1211,9 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-D7: Tab to the grip, arrow keys move it 16 px; Enter puts it back.
 - V12-D8: resize from the bottom-right corner; it stops at 280 × 200 and at the window edge.
 - V12-D9: [S] no drag and no resize on the sheet.
+- V12-D10 (added in Task 9): with the explained words still selected, drag the popup by its header: the page's selection is unchanged (still highlighted, the same words) and no Explain button appears. Separately: open an empty follow-up box, then drag the header: the box stays open (the drag's click is not a click).
+- V12-D11 (added in Task 9): once moved, click elsewhere on the page and press Escape in the chat's composer: the popup stays open (moved counts as kept, conflict 11); × still closes it.
+- V12-D12 (added in Task 9): move the popup near the bottom right, then make the window smaller: it is pulled back inside, footer included; narrow the window under 480 px: it becomes the sheet; widen it again: it comes back where it was.
 
 **Scrolling (section 4):**
 - V12-F1: a fresh popup follows a small scroll, keeping its side, with no lag.

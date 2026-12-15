@@ -911,12 +911,12 @@ describe('popup — each state (v12)', () => {
     // The hover look is a slight background tint.
     expect(popupCss).toMatch(/\.popup-simpler:hover[^{]*\{[^}]*background:\s*var\(--gl-surface-2\)/);
 
-    // The header: the Gloss mark (decorative), "Explain", the badge, Simplify, ×. No grip yet (Task 9).
+    // The header: the grip (Task 9), the Gloss mark (decorative), "Explain", the badge, Simplify, ×.
     const header = container.querySelector('.popup-header') as HTMLElement;
-    const mark = header.querySelector('svg') as SVGElement;
+    const mark = header.querySelector('.popup-mark') as SVGElement;
     expect(mark.getAttribute('aria-hidden')).toBe('true');
     expect(mark.getAttribute('focusable')).toBe('false');
-    expect(header.querySelector('.popup-grip')).toBeNull();
+    expect(header.firstElementChild!.className).toBe('popup-grip');
   });
 
   it('CSS uses only var(--gl-*)', async () => {
@@ -1110,11 +1110,18 @@ describe('popup — motion (v12 Task 5)', () => {
     const reduced = mediaBlock(popupCss, 'prefers-reduced-motion: reduce');
     const always = plainRules(popupCss);
     // Every rule that animates or transitions outside is stopped inside.
-    const moving = [...always.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-      .filter((m) => /(?:^|[;\s])(animation|transition):\s*(?!none)/.test(m[2]!))
-      .flatMap((m) => m[1]!.split(',').map((s) => s.trim()));
-    expect(moving).toEqual(expect.arrayContaining(['.popup.visible', '.popup.closing', '.popup-skeleton-line', '.popup-caret']));
-    for (const selector of moving) expect(ruleIn(reduced, selector), selector).toMatch(/animation:\s*none/);
+    // Each moving rule is stopped by the same property: an animation by `animation: none`, a transition
+    // (Task 9's snap back) by `transition: none`.
+    const moving = [...always.matchAll(/([^{}]+)\{([^}]*)\}/g)].flatMap((m) => {
+      const property = /(?:^|[;\s])(animation|transition):\s*(?!none)/.exec(m[2]!)?.[1];
+      return property ? m[1]!.split(',').map((s) => ({ selector: s.trim(), property })) : [];
+    });
+    expect(moving.map((m) => m.selector)).toEqual(
+      expect.arrayContaining(['.popup.visible', '.popup.closing', '.popup-skeleton-line', '.popup-caret', '.popup.snapping']),
+    );
+    for (const { selector, property } of moving) {
+      expect(ruleIn(reduced, selector), selector).toMatch(new RegExp(`${property}:\\s*none`));
+    }
     // Closing is instant: nothing left on screen to fade.
     expect(ruleIn(reduced, '.popup.closing')).toMatch(/display:\s*none/);
     // The placeholder lines and the caret are still there, only still.
@@ -2403,5 +2410,339 @@ describe('popup — "can\'t explain this" reasons in the info style (batch A fix
       expect(css(selector), selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl/i);
     }
     expect(css('.popup-banner-info .popup-banner-icon')).toMatch(/color:\s*var\(--gl-muted\)/);
+  });
+});
+
+// ---- v12 Task 9: drag, keyboard move, snap back, resize (plan section 10) -------------------------
+
+describe('popup — moving and resizing (Task 9)', () => {
+  let frames: Array<(time: number) => void>;
+  let undo: Array<() => void>;
+
+  const header = () => container.querySelector('.popup-header') as HTMLElement;
+  const title = () => container.querySelector('.popup-title') as HTMLElement;
+  const grip = () => container.querySelector('.popup-grip') as HTMLElement;
+  const handle = () => container.querySelector('.popup-resize') as HTMLElement;
+  const simplify = () => container.querySelector('.popup-simpler') as HTMLButtonElement;
+  const closeButton = () => container.querySelector('.popup-close') as HTMLButtonElement;
+  const runFrames = (): void => {
+    for (const frame of frames.splice(0)) frame(0);
+  };
+  /** A pointer event of the primary button, at (x, y). */
+  const pointer = (target: EventTarget, type: string, x: number, y: number): Event =>
+    fire(target, type, { clientX: x, clientY: y, button: 0, pointerId: 1 });
+  /** A press at (x, y) on `target`, moved by (dx, dy), and released. */
+  function drag(target: EventTarget, x: number, y: number, dx: number, dy: number): Event {
+    const down = pointer(target, 'pointerdown', x, y);
+    pointer(target, 'pointermove', x + dx / 2, y + dy / 2);
+    pointer(target, 'pointermove', x + dx, y + dy);
+    pointer(target, 'pointerup', x + dx, y + dy);
+    return down;
+  }
+  /** linkedom has no layout: the popup's layout height, until the test ends. */
+  function popupHeight(height: number): void {
+    const el = popupEl();
+    Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => height });
+    undo.push(() => delete (el as unknown as Record<string, unknown>).offsetHeight);
+  }
+  function clientSize(width: number, height: number): void {
+    const root = doc.documentElement as unknown as Record<string, unknown>;
+    Object.defineProperty(root, 'clientWidth', { configurable: true, get: () => width });
+    Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => height });
+    undo.push(() => {
+      delete root.clientWidth;
+      delete root.clientHeight;
+    });
+  }
+  const position = () => ({ left: popupEl().style.left, top: popupEl().style.top, bottom: popupEl().style.bottom });
+
+  beforeEach(() => {
+    frames = [];
+    undo = [];
+    win.requestAnimationFrame = (callback: (time: number) => void) => frames.push(callback);
+    win.cancelAnimationFrame = (id: number) => {
+      frames[id - 1] = () => undefined;
+    };
+  });
+
+  afterEach(() => {
+    popup.close();
+    for (const step of undo.splice(0).reverse()) step();
+    delete win.requestAnimationFrame;
+    delete win.cancelAnimationFrame;
+  });
+
+  it('the grip: at the header\'s left, focusable, named "Move"; the resize handle at the corner', () => {
+    popup.open(AT, handlers(), view());
+    expect(header().firstElementChild).toBe(grip());
+    expect(grip().getAttribute('tabindex')).toBe('0');
+    expect(grip().getAttribute('aria-label')).toBe('Move');
+    expect(grip().getAttribute('role')).toBe('button');
+    expect(handle().getAttribute('aria-hidden')).toBe('true');
+    expect(handle().parentElement).toBe(popupEl());
+    expect(popup.isMoved()).toBe(false);
+  });
+
+  it('a drag marks it moved: it moves with the pointer, and the listeners hear it once', () => {
+    popupHeight(300);
+    let heard = 0;
+    const stop = popup.onMoved(() => void heard++);
+    popup.open(AT, handlers(), view()); // below: left 10, top 26
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+
+    const down = pointer(title(), 'pointerdown', 100, 40);
+    expect(down.defaultPrevented).toBe(true); // no text selection, the page's selection untouched
+    pointer(title(), 'pointermove', 102, 41); // under 4 px: still a click
+    expect(popup.isMoved()).toBe(false);
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+    pointer(title(), 'pointermove', 150, 90);
+    expect(popup.isMoved()).toBe(true);
+    expect(popupEl().classList.contains('dragging')).toBe(true);
+    expect(position()).toEqual({ left: '60px', top: '76px', bottom: '' });
+    pointer(title(), 'pointermove', 160, 100);
+    expect(position()).toEqual({ left: '70px', top: '86px', bottom: '' });
+    pointer(title(), 'pointerup', 160, 100);
+    expect(popupEl().classList.contains('dragging')).toBe(false);
+    expect(heard).toBe(1);
+    expect(popupEl().getAttribute('data-placement')).toBe('moved');
+
+    // It never leaves the window: 8 px inside.
+    drag(title(), 100, 40, -5000, -5000);
+    expect(position()).toEqual({ left: '8px', top: '8px', bottom: '' });
+    drag(title(), 100, 40, 5000, 5000);
+    expect(position()).toEqual({ left: `${1200 - 8 - 420}px`, top: `${800 - 8 - 300}px`, bottom: '' });
+    expect(heard).toBe(1); // already moved
+    stop();
+  });
+
+  it('a moved popup is kept: an outside click and a page Escape do not close it; × does (conflict 11)', () => {
+    popupHeight(300);
+    explained('EXPL', false);
+    drag(header(), 100, 40, 40, 40);
+    expect(popup.isMoved()).toBe(true);
+    fire(doc.body, 'pointerdown');
+    const pageBox = doc.createElement('textarea');
+    doc.body.append(pageBox);
+    fire(pageBox, 'keydown', { key: 'Escape' });
+    pageBox.remove();
+    expect(closed).toBe(0);
+    expect(popup.isOpen()).toBe(true);
+    closeButton().click();
+    expect(closed).toBe(1);
+  });
+
+  it('a moved popup stays put on a window resize, only pulled back inside it (Review Focus 5)', () => {
+    popupHeight(300);
+    let reads = 0;
+    popup.open({ anchor: at(100, 120), reread: () => (reads++, at(300, 320)) }, handlers(), view());
+    drag(header(), 100, 140, 600, 300); // to left 650, top 426
+    expect(position()).toEqual({ left: '650px', top: '426px', bottom: '' });
+    clientSize(900, 600);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(reads).toBe(0); // not placed by its highlight
+    // 900 - 8 - 420 = 472; its box is its layout height (300), capped to 60 % of 600 = 360: 600 - 8 - 300 = 292.
+    expect(position()).toEqual({ left: '472px', top: '292px', bottom: '' });
+    const maxHeight = parseFloat(popupEl().style.maxHeight);
+    expect(292 + maxHeight).toBeLessThanOrEqual(600 - 8); // whole on screen, footer included
+  });
+
+  it('a click that ends a drag is not a click: an empty box stays open; the next real click works', () => {
+    popupHeight(300);
+    explained(); // the box was opened from its button, and is empty
+    expect(footerMode()).toBe('box');
+    drag(header(), 100, 40, 30, 30);
+    fire(header(), 'click');
+    expect(footerMode()).toBe('box');
+    fire(header(), 'click'); // a plain click elsewhere in the popup closes an empty box (Task 6)
+    expect(footerMode()).toBe('button');
+  });
+
+  it('a press on Simplify or × never starts a drag (Review Focus 2)', () => {
+    popupHeight(300);
+    let simplified = 0;
+    popup.open(AT, handlers({ onSimpler: () => void simplified++ }), view());
+    popup.appendChunk('EXPL');
+    popup.markDone();
+    popup.setSimplerButton({ visible: true, enabled: true, label: 'Simplify', title: '' });
+    const before = position();
+
+    const down = drag(simplify(), 300, 40, 40, 30);
+    expect(down.defaultPrevented).toBe(false);
+    expect(popup.isMoved()).toBe(false);
+    expect(position()).toEqual(before);
+    simplify().click();
+    expect(simplified).toBe(1);
+
+    // On the ×'s own icon (the press lands on the drawing inside the button).
+    const icon = closeButton().querySelector('svg') as unknown as EventTarget;
+    drag(icon, 400, 40, 40, 30);
+    drag(closeButton(), 400, 40, -40, 30);
+    expect(popup.isMoved()).toBe(false);
+    expect(position()).toEqual(before);
+    closeButton().click();
+    expect(closed).toBe(1);
+  });
+
+  it('double-click restores following: next to its highlight again, placed by it on a resize', () => {
+    popupHeight(300);
+    let anchor = at(100, 120);
+    popup.open({ anchor, reread: () => anchor }, handlers(), view());
+    expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
+    drag(header(), 100, 140, 300, 200);
+    expect(popup.isMoved()).toBe(true);
+
+    fire(title(), 'dblclick');
+    expect(popup.isMoved()).toBe(false);
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
+    expect(popupEl().classList.contains('snapping')).toBe(true); // a short glide back (none with reduce-motion)
+
+    // Following again: a resize places it by its highlight.
+    anchor = at(300, 320);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(position()).toEqual({ left: '50px', top: '326px', bottom: '' });
+
+    // A double-click on a header button is not a snap back.
+    drag(header(), 100, 340, 100, 100);
+    fire(closeButton(), 'dblclick');
+    expect(popup.isMoved()).toBe(true);
+  });
+
+  it('keyboard: arrow keys on the grip move it 16 px, unseen by the page; Enter puts it back', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    const seen: string[] = [];
+    const listen = (event: Event) => seen.push((event as KeyboardEvent).key);
+    doc.addEventListener('keydown', listen);
+    const right = fire(grip(), 'keydown', { key: 'ArrowRight' });
+    fire(grip(), 'keydown', { key: 'ArrowDown' });
+    doc.removeEventListener('keydown', listen);
+    expect(right.defaultPrevented).toBe(true); // no page scroll
+    expect(seen).toEqual([]);
+    expect(popup.isMoved()).toBe(true);
+    expect(position()).toEqual({ left: '26px', top: '42px', bottom: '' });
+    fire(grip(), 'keydown', { key: 'ArrowUp' });
+    fire(grip(), 'keydown', { key: 'ArrowLeft' });
+    fire(grip(), 'keydown', { key: 'ArrowLeft' }); // 10 - 16 stops at the margin
+    expect(position()).toEqual({ left: '8px', top: '26px', bottom: '' });
+
+    fire(grip(), 'keydown', { key: 'Enter' });
+    expect(popup.isMoved()).toBe(false);
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+    expect(popup.isOpen()).toBe(true); // Enter on the grip never closes or sends anything
+  });
+
+  it('resize min/max: the corner handle stops at 280 × 200 and at the window edge, and counts as moved', () => {
+    popupHeight(300);
+    let heard = 0;
+    const stop = popup.onMoved(() => void heard++);
+    popup.open(AT, handlers(), view()); // left 10, top 26, 420 wide
+    const down = drag(handle(), 428, 324, -1000, -1000);
+    expect(down.defaultPrevented).toBe(true);
+    expect(popupEl().style.width).toBe('280px');
+    expect(popupEl().style.height).toBe('200px');
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' }); // its top left stays
+    expect(popup.isMoved()).toBe(true);
+    expect(heard).toBe(1);
+
+    drag(handle(), 290, 226, 5000, 5000);
+    expect(popupEl().style.width).toBe(`${1200 - 8 - 10}px`);
+    expect(popupEl().style.height).toBe(`${800 - 8 - 26}px`);
+
+    drag(handle(), 1190, 790, -700, -400);
+    expect(popupEl().style.width).toBe(`${1182 - 700}px`);
+    expect(popupEl().style.height).toBe(`${766 - 400}px`);
+    expect(popupEl().style.maxHeight).toBe(popupEl().style.height);
+
+    // Not remembered: the next popup opens at its normal size, next to its highlight (conflict 12).
+    popup.open(AT, handlers(), view());
+    expect(popupEl().style.width).toBe('420px');
+    expect(popupEl().style.height).toBe('');
+    expect(popup.isMoved()).toBe(false);
+    stop();
+  });
+
+  it('a snap back forgets the resize too', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    drag(handle(), 428, 324, -100, -50);
+    expect(popupEl().style.width).toBe('320px');
+    fire(header(), 'dblclick');
+    expect(popupEl().style.width).toBe('420px');
+    expect(popupEl().style.height).toBe('');
+    expect(popupEl().style.maxHeight).toBe('480px');
+  });
+
+  it('a moved popup keeps its place when the chrome grows (the box opening): the thread gives way', () => {
+    popupHeight(300);
+    explained('EXPL', false);
+    drag(header(), 100, 40, 100, 100);
+    const moved = position();
+    askButton().click();
+    expect(footerMode()).toBe('box');
+    expect(position()).toEqual(moved);
+    expect(input().value).toBe('');
+  });
+
+  it('a sheet (below 480 px) has no drag, no keyboard move and no resize', () => {
+    clientSize(400, 700);
+    popupHeight(280);
+    popup.open(AT, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('sheet');
+    const before = position();
+    const down = drag(header(), 100, 600, 50, -100);
+    expect(down.defaultPrevented).toBe(false);
+    drag(handle(), 390, 690, -50, -50);
+    fire(grip(), 'keydown', { key: 'ArrowUp' });
+    expect(popup.isMoved()).toBe(false);
+    expect(position()).toEqual(before);
+    expect(popupEl().style.height).toBe('');
+    // Neither the grip nor the handle is shown on a sheet.
+    expect(rule('.popup[data-placement="sheet"] .popup-grip')).toMatch(/display:\s*none/);
+    expect(rule('.popup[data-placement="sheet"] .popup-resize')).toMatch(/display:\s*none/);
+  });
+
+  it('a moved popup in a window narrowed under 480 px becomes the sheet, and comes back where it was', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    drag(header(), 100, 40, 100, 100); // left 110, top 126
+    clientSize(400, 700);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('sheet');
+    expect(popup.isMoved()).toBe(true); // still kept
+    clientSize(1200, 800);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('moved');
+    expect(position()).toEqual({ left: '110px', top: '126px', bottom: '' });
+  });
+
+  it('the next popup opens next to its own highlight, not moved; a drag cut short by close leaves nothing', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    pointer(header(), 'pointerdown', 100, 40);
+    pointer(header(), 'pointermove', 200, 140);
+    popup.close();
+    pointer(header(), 'pointermove', 300, 240); // the press ended with the popup
+    popup.open(AT, handlers(), view());
+    expect(popup.isMoved()).toBe(false);
+    expect(popupEl().classList.contains('dragging')).toBe(false);
+    expect(popupEl().hasAttribute('data-moved')).toBe(false);
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+    pointer(header(), 'pointermove', 400, 340);
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+  });
+
+  it('the header: text not selectable, an open hand, a closed hand while dragging; reduce-motion snaps instantly', () => {
+    expect(rule('.popup-header')).toMatch(/user-select:\s*none/);
+    expect(rule('.popup-header')).toMatch(/cursor:\s*grab/);
+    expect(rule('.popup.dragging .popup-header')).toMatch(/cursor:\s*grabbing/);
+    expect(rule('.popup-resize')).toMatch(/cursor:\s*nwse-resize/);
+    expect(rule('.popup.snapping')).toMatch(/transition:/);
+    const reduced = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n  \}/.exec(popupCss)?.[1] ?? '';
+    expect(reduced).toMatch(/\.popup\.snapping\s*\{\s*transition:\s*none;?\s*\}/);
   });
 });
