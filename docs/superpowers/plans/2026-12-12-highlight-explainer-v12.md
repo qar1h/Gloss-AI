@@ -1264,6 +1264,24 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-Y5a (M5, service worker console): a request that fails before any answer arrives (a wrong key, offline, a per-day 429) still writes one `[gloss-ai] Gemini API stream ended (model …): <kind>; the stream never opened (HTTP <status>)` line (or `no HTTP response` when offline), with no body or prompt text.
 - V12-Y5b (M5): close the popup while an answer streams: the stream-end line says `aborted` and is an info line (not a yellow warning).
 - V12-Y6 (M6): nothing to see; every complete answer still says `complete; finishReason STOP` (one-line events read as before).
+- **Batch A fix round live results (2026-12-15; ChatGPT, the Gemini app, claude.ai; real key; Dark):**
+  - **Passed:**
+    - **X1c:** both old cut-off cases re-ran complete.
+    - **X1b:** 15+ answers on `gemini-3.5-flash-lite`, every line `complete; finishReason STOP; body ended cleanly (CRLF line ends)`; no thinking tokens in usage; candidates 49–443.
+    - **The likely cause of the two cut answers** is therefore the CRLF parsing gap (events were never split while streaming), not MAX_TOKENS.
+    - **Y5a and Y5b.**
+    - **The Explain button:** X2a, X2c, X2d.
+    - **Open settings is fixed:** X3a–X3d and Y3.
+    - **Scrolling:** V15, V15a, V15b, V8 and Y2.
+    - **Try again by the item:** E5/Y1a, Y1b, Y1c, Y1d.
+    - **The info style:** X7a (weight 400) and X7b (weight 600).
+    - **Regression:** B1/B2 on all three sites.
+  - **Not seen:** X1a (no cut happened), X2b (the case didn't come up), X5a, X6.
+  - **Four small findings,** taken as Batch B step 0:
+    1. **Escape with a popup open for OTHER words** blocks the press-drag re-show for the new selection. The block should apply only to the open popup's own words.
+    2. **A failed Simplify** leaves the thread scrolled 16 px, with the banner's top under the top fade.
+    3. **A user cancel's stream-end line** says "body read failed". It should say the reader cancelled, at info level.
+    4. **A pasted key with stray characters** gave a 401 that read as a bad key.
 
 **Formulas (section 6), reading `__glossPrompt()`'s `<highlight>`:**
 - V12-M1: word + whole inline formula + word: `$…$` between the words.
