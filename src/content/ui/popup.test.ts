@@ -338,13 +338,26 @@ describe('popup — placement (Task 8)', () => {
   let viewportListeners: Map<string, Set<() => void>>;
   let undo: Array<() => void>;
 
-  /** linkedom has no layout: `el` reports `height()` as its rendered height until the test ends. */
+  /** The popup's transform scale (its open animation starts at 0.97): it shrinks bounding rects, not layout. */
+  let transformScale = 1;
+
+  /**
+   * linkedom has no layout: `el` reports `height()` as its layout height (offsetHeight) until the test
+   * ends, and its bounding rect as that height under the popup's current transform scale.
+   */
   function measured(el: Element, height: () => number): void {
+    Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => height() });
     Object.defineProperty(el, 'getBoundingClientRect', {
       configurable: true,
-      value: () => ({ top: 0, left: 0, right: 0, bottom: height(), width: 0, height: height() }),
+      value: () => {
+        const h = height() * transformScale;
+        return { top: 0, left: 0, right: 0, bottom: h, width: 0, height: h };
+      },
     });
-    undo.push(() => void delete (el as unknown as Record<string, unknown>).getBoundingClientRect);
+    undo.push(() => {
+      delete (el as unknown as Record<string, unknown>).offsetHeight;
+      delete (el as unknown as Record<string, unknown>).getBoundingClientRect;
+    });
   }
 
   /** The window's client size (no scrollbar), until the test ends. */
@@ -369,6 +382,7 @@ describe('popup — placement (Task 8)', () => {
 
   beforeEach(() => {
     frames = [];
+    transformScale = 1;
     viewportListeners = new Map();
     undo = [];
     win.requestAnimationFrame = (callback: (time: number) => void) => frames.push(callback);
@@ -435,6 +449,26 @@ describe('popup — placement (Task 8)', () => {
     popup.appendChunk('Refraction');
     expect(quoteEl().hidden).toBe(false);
     expect(popupEl().getAttribute('data-placement')).toBe('below');
+  });
+
+  it('fix round 1, M1: the open animation\'s scale (0.97) does not change the measured chrome', () => {
+    // At the minimum exactly: 44 + 2 + 36 + 16 + 51 + 80 = 229, and below has 229. Read through the
+    // scaled bounding rects the chrome would be about 3 % short, and the popup would go below where the
+    // full chrome does not fit, so the first words or the box would then move it.
+    measured(header(), () => 44);
+    measured(quoteEl(), () => 36);
+    measured(footer(), () => (composerEl().hidden ? 51 : 97));
+    popup.open({ anchor: at(537, 557) }, handlers(), view());
+    const unscaled = popupEl().getAttribute('style');
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(popupEl().style.maxHeight).toBe('229px');
+
+    transformScale = 0.97;
+    popup.open({ anchor: at(537, 557) }, handlers(), view());
+    expect(popupEl().getAttribute('style')).toBe(unscaled);
+    // One pixel less room below: the full chrome no longer fits there, scaled or not.
+    popup.open({ anchor: at(538, 558) }, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
   });
 
   it('the first words never move it: the quote line\'s room is kept from open', () => {

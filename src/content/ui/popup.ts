@@ -421,10 +421,14 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     updateEdges();
   }
 
-  /** An element's rendered height; 0 when it is hidden (or where there is no layout, linkedom). */
+  /**
+   * An element's layout height; 0 when it is hidden (or where there is no layout, linkedom). The layout
+   * height (offsetHeight), not getBoundingClientRect: the popup is measured as it opens, while its open
+   * animation scales it to 0.97, and a transform shrinks the bounding rect but not the layout (fix round 1, M1).
+   */
   function heightOf(el: HTMLElement | null): number {
     if (!el || el.hidden) return 0;
-    return num(el.getBoundingClientRect?.()?.height);
+    return num(el.offsetHeight);
   }
 
   /**
