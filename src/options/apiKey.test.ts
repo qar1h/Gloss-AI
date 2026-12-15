@@ -22,13 +22,13 @@ describe('cleanApiKey', () => {
   });
 
   it('removes a zero-width space, joiners, a word joiner, a byte-order mark', () => {
-    for (const hidden of ['​', '‌', '‍', '⁠', '﻿']) {
+    for (const hidden of ['\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF']) {
       expect(cleanApiKey(`${hidden}${KEY.slice(0, 8)}${hidden}${KEY.slice(8)}${hidden}`), JSON.stringify(hidden)).toBe(KEY);
     }
   });
 
   it('removes a non-breaking space', () => {
-    expect(cleanApiKey(`${KEY.slice(0, 12)} ${KEY.slice(12)} `)).toBe(KEY);
+    expect(cleanApiKey(`${KEY.slice(0, 12)}\u00A0${KEY.slice(12)}\u00A0`)).toBe(KEY);
   });
 
   it('strips ONE pair of matching wrapping quotes or backticks', () => {
@@ -54,6 +54,18 @@ describe('cleanApiKey', () => {
     expect(cleanApiKey(`KEY2=${KEY}`)).toBe(KEY);
   });
 
+  it('removes the shell form: export NAME=key, with or without quotes (Google\'s docs form)', () => {
+    expect(cleanApiKey(`export GEMINI_API_KEY=${KEY}`)).toBe(KEY);
+    expect(cleanApiKey(`export GEMINI_API_KEY="${KEY}"`)).toBe(KEY);
+    expect(cleanApiKey(`  export  GOOGLE_API_KEY='${KEY}'\n`)).toBe(KEY);
+    expect(cleanApiKey(`\u200Bexport GEMINI_API_KEY=${KEY}`)).toBe(KEY);
+  });
+
+  it('export before a lowercase name is not removed (neither is the name)', () => {
+    expect(cleanApiKey(`export gemini_api_key=${KEY}`)).toBe(`exportgemini_api_key=${KEY}`); // only the space goes
+    expect(cleanApiKey(`export ${KEY}`)).toBe(`export${KEY}`);
+  });
+
   it('leaves a lowercase or mixed-case name= alone (it is not clearly a variable name)', () => {
     expect(cleanApiKey(`gemini_api_key=${KEY}`)).toBe(`gemini_api_key=${KEY}`);
     expect(cleanApiKey(`Gemini_Key=${KEY}`)).toBe(`Gemini_Key=${KEY}`);
@@ -61,7 +73,7 @@ describe('cleanApiKey', () => {
 
   it('an empty or all-whitespace paste is the empty string', () => {
     expect(cleanApiKey('')).toBe('');
-    expect(cleanApiKey(' \n\t​')).toBe('');
+    expect(cleanApiKey(' \n\t\u200B')).toBe('');
   });
 });
 

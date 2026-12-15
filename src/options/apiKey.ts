@@ -10,7 +10,7 @@
 // Google can change the key format, may only ever drive a note).
 
 /** Whitespace of every kind (a no-break space included) and the zero-width or invisible characters. */
-const STRAY = /[\s​-‍⁠﻿ ]/g;
+const STRAY = /[\s\u200B-\u200D\u2060\uFEFF\u00A0]/g;
 /** A variable name before `=`: capitals, digits and underscores only (GEMINI_API_KEY, GOOGLE_API_KEY). */
 const NAME_PREFIX = /^[A-Z0-9_]+=/;
 /** Today's keys: AIza followed by 35 characters. */
@@ -24,8 +24,15 @@ function stripWrappingPair(text: string): string {
   return text;
 }
 
+/** The shell form `export NAME=…` (Google's docs form): `export` and the space after it, before an all-capitals name. */
+const EXPORT_PREFIX = /^export\s+(?=[A-Z0-9_]+\s*=)/;
+const LEADING_STRAY = /^[\s\u200B-\u200D\u2060\uFEFF\u00A0]+/;
+
 export function cleanApiKey(raw: string): string {
-  let key = raw.replace(STRAY, '');
+  // `export` is a word, so it goes before whitespace removal glues it to the name. Only before a
+  // NAME= of capitals, digits and underscores; anything else is left as it is.
+  const text = raw.replace(LEADING_STRAY, '');
+  let key = (EXPORT_PREFIX.test(text) ? text.replace(EXPORT_PREFIX, '') : raw).replace(STRAY, '');
   const unquoted = stripWrappingPair(key);
   const quoted = unquoted !== key;
   key = unquoted;

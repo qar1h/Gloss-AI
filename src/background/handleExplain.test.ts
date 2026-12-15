@@ -57,7 +57,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('handleExplain uses the cleaned API key (batch B step 0, item 4)', () => {
   it('a key with a line break inside, wrapping quotes and a NAME= prefix reaches the provider clean', async () => {
-    for (const stored of [`${KEY.slice(0, 9)}\n${KEY.slice(9)}`, `"${KEY}"`, `GEMINI_API_KEY=${KEY}`, ` ${KEY}​\n`]) {
+    for (const stored of [`${KEY.slice(0, 9)}\n${KEY.slice(9)}`, `"${KEY}"`, `GEMINI_API_KEY=${KEY}`, ` ${KEY}\u200B\n`]) {
       created.length = 0;
       const { posted } = await explainWith(stored);
       expect(created, JSON.stringify(stored)).toEqual([{ apiKey: KEY }]);
@@ -66,7 +66,7 @@ describe('handleExplain uses the cleaned API key (batch B step 0, item 4)', () =
   });
 
   it('a key that is only stray characters is no key: the call is refused before any provider is made', async () => {
-    const { posted } = await explainWith(' ​\n"" ');
+    const { posted } = await explainWith(' \u200B\n"" ');
     expect(created).toEqual([]);
     expect(posted.map((m) => m.type)).toEqual(['explain-error']);
   });
