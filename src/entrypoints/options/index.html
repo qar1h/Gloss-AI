@@ -49,6 +49,13 @@
         font-size: 1rem;
         cursor: pointer;
       }
+      button:disabled {
+        cursor: default;
+      }
+      #reset-popup-size {
+        display: block;
+        margin-top: 0.4rem;
+      }
       #status {
         margin-top: 0.75rem;
         font-size: 0.9rem;
@@ -116,6 +123,13 @@
       <p class="hint">
         The look of the Explain button and the popup. Auto picks light or dark from the page behind
         the highlight, each time one opens.
+      </p>
+
+      <label for="reset-popup-size">Popup size</label>
+      <button type="button" id="reset-popup-size" disabled>Reset popup size</button>
+      <p class="hint">
+        The size you set by dragging the popup's bottom-right corner is used for every popup. This
+        puts the default size back. Double-clicking the corner does the same.
       </p>
 
       <button type="submit">Save</button>

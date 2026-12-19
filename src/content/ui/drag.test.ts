@@ -10,6 +10,7 @@ import {
   keyStep,
   moveBox,
   resizeBox,
+  resolvePopupSize,
 } from './drag';
 import { VIEWPORT_MARGIN, type Rect } from './placement';
 
@@ -108,5 +109,32 @@ describe('drag (Task 9, plan section 10)', () => {
     const grown = resizeBox(nearEdge, 0, 0, VIEWPORT);
     expectInside(grown, VIEWPORT);
     expect(grown).toEqual(box(1200 - 8 - 280, 800 - 8 - 200, 280, 200));
+  });
+});
+
+describe('resolvePopupSize (the remembered size, local:popupSize)', () => {
+  it('a stored size, rounded', () => {
+    expect(resolvePopupSize({ width: 320.4, height: 250.6 })).toEqual({ width: 320, height: 251 });
+    expect(resolvePopupSize({ width: 280, height: 200 })).toEqual({ width: 280, height: 200 });
+  });
+
+  it('a bad or missing value is no size (the default)', () => {
+    for (const bad of [
+      undefined,
+      null,
+      'big',
+      42,
+      [],
+      {},
+      { width: 320 },
+      { width: '320', height: '250' },
+      { width: Number.NaN, height: 250 },
+      { width: 320, height: Number.POSITIVE_INFINITY },
+      { width: 279.4, height: 250 }, // 279 after rounding
+      { width: 320, height: 199 },
+      { width: -320, height: 250 },
+    ]) {
+      expect(resolvePopupSize(bad), JSON.stringify(bad) ?? String(bad)).toBeNull();
+    }
   });
 });

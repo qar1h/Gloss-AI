@@ -298,11 +298,11 @@ describe('viewportSize: client width, not inner width', () => {
   });
 });
 
-describe('placePopup at the reader\'s size (Task 9 fix round 0, conflict 12)', () => {
+describe('placePopup at the reader\'s size (Task 9: remembered, the height a maximum; conflict 12 as changed 2026-12-19)', () => {
   const V = { width: 1200, height: 800 };
   const SIZE = { width: 320, height: 250 };
 
-  it('the same D1 rules, at that width and a fixed height', () => {
+  it('the same D1 rules, at that width, with the height as the maximum', () => {
     const below = placePopup(anchor(100, 120), V, CHROME, SIZE);
     expect(below).toEqual({ mode: 'below', left: 50, width: 320, top: 126, bottom: null, maxHeight: 250 });
     // Beside the answer: the margin only has to hold 320 + 16 now.
@@ -311,8 +311,16 @@ describe('placePopup at the reader\'s size (Task 9 fix round 0, conflict 12)', (
     expect(placePopup(anchor(200, 220, 400, message), V, CHROME).mode).toBe('below'); // 420 + 16 does not fit
   });
 
-  it('above when below has less than its height; the overlay holds it too', () => {
-    const above = placePopup(anchor(600, 620), V, CHROME, SIZE); // below: 800 - 8 - 626 = 166
+  it('the height is a maximum: below when below holds the minimum, capped by the room there', () => {
+    // Below has 800 - 8 - 566 = 226: under the reader's 250, over the minimum (44 + 51 + 80 = 175).
+    const below = placePopup(anchor(540, 560), V, CHROME, SIZE);
+    expect(below.mode).toBe('below');
+    expect(below.maxHeight).toBe(226);
+    expectOnScreen(below, V, 'below, shorter than the reader\'s height');
+  });
+
+  it('above when below has less than the minimum; the overlay holds it too', () => {
+    const above = placePopup(anchor(600, 620), V, CHROME, SIZE); // below: 800 - 8 - 626 = 166 < 175
     expect(above.mode).toBe('above');
     expect(above.maxHeight).toBe(250);
     expectOnScreen(above, V, 'above at the reader\'s size');
@@ -324,10 +332,15 @@ describe('placePopup at the reader\'s size (Task 9 fix round 0, conflict 12)', (
 
   it('never under chrome + MIN_THREAD_HEIGHT (the footer is never clipped), never past the window', () => {
     expect(placePopup(anchor(100, 120), V, BIG_CHROME, { width: 320, height: 200 }).maxHeight).toBe(44 + 119 + MIN_THREAD_HEIGHT);
+    // Clamped to this window (for this open only): the width to the window minus its margins, the
+    // height to the room below (it is a maximum).
     expect(placePopup(anchor(100, 120), V, CHROME, { width: 3000, height: 3000 })).toMatchObject({
+      mode: 'below',
       width: 1200 - 2 * VIEWPORT_MARGIN,
-      maxHeight: 800 - 2 * VIEWPORT_MARGIN,
+      maxHeight: 800 - 8 - 126,
     });
+    const overlay = placePopup(anchor(10, 790), V, CHROME, { width: 3000, height: 3000 });
+    expect(overlay.maxHeight).toBe(800 - 2 * VIEWPORT_MARGIN);
   });
 
   it('a sheet ignores it', () => {

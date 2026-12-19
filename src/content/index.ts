@@ -19,7 +19,16 @@ import { readFocalAtClick, whyNotExplainable } from './readFocal';
 import { initPromptDebug, printPrepared, recordPrepared } from './promptDebug';
 import { getAdapter, requireAdapter } from '@/sites';
 import { initIndexer } from '@/rag/indexer';
-import { getSettings, getThemeSetting, watchThemeSetting } from '@/options/storage';
+import {
+  clearPopupSize,
+  getPopupSize,
+  getSettings,
+  getThemeSetting,
+  savePopupSize,
+  watchPopupSize,
+  watchThemeSetting,
+} from '@/options/storage';
+import type { PopupSize } from './ui/drag';
 import { prepareExplainPrompt } from '@/context/gather';
 import { EXPLAIN_PORT_NAME } from '@/messaging/types';
 import { openSettingsPage } from './openSettings';
@@ -75,7 +84,35 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
       console.warn('[gloss-ai] could not start an explanation:', error);
     });
   });
-  const popup = await createPopup(ctx);
+  // v12 Task 9: the popup size set with its corner is remembered for every later popup (local:popupSize),
+  // read once and followed by a storage watch like the theme, so an open never waits for storage. A
+  // resize in another tab applies here from the next open; an open popup does not change.
+  let popupSize: PopupSize | null = null;
+  let popupSizeChanged = false;
+  ctx.onInvalidated(
+    watchPopupSize((value) => {
+      popupSizeChanged = true;
+      popupSize = value;
+    }),
+  );
+  getPopupSize()
+    .then((value) => {
+      if (!popupSizeChanged) popupSize = value;
+    })
+    .catch((error: unknown) => console.warn('[gloss-ai] could not read the saved popup size:', error));
+  const popup = await createPopup(ctx, {
+    remembered: () => popupSize,
+    save: (size) => {
+      popupSize = size;
+      popupSizeChanged = true;
+      savePopupSize(size).catch((error: unknown) => console.warn('[gloss-ai] could not save the popup size:', error));
+    },
+    clear: () => {
+      popupSize = null;
+      popupSizeChanged = true;
+      clearPopupSize().catch((error: unknown) => console.warn('[gloss-ai] could not reset the popup size:', error));
+    },
+  });
 
   let lastSelection: SelectionInfo | null = null;
   // Our own popup and button: a selection touching them never brings up Explain.

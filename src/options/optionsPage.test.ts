@@ -12,6 +12,8 @@ const HTML = readFileSync(fileURLToPath(new URL('../entrypoints/options/index.ht
 
 /** chrome.storage.local, in memory. */
 let stored: Map<string, unknown>;
+/** Its watchers, by key: a write from anywhere (the page, a popup in a tab) reaches them. */
+let watchers: Map<string, Set<(value: unknown) => void>>;
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -35,12 +37,29 @@ async function openPage(initial: Record<string, unknown> = {}): Promise<Document
   const g = globalThis as unknown as Record<string, unknown>;
   g.window = window;
   g.document = document;
+  watchers = new Map();
   g.storage = {
-    defineItem: (key: string, options: { fallback: unknown }) => ({
-      getValue: async () => (stored.has(key) ? stored.get(key) : options.fallback),
-      setValue: async (value: unknown) => void stored.set(key, value),
-      watch: () => () => undefined,
-    }),
+    defineItem: (key: string, options: { fallback: unknown }) => {
+      const notify = () => {
+        for (const callback of watchers.get(key) ?? []) callback(stored.has(key) ? stored.get(key) : options.fallback);
+      };
+      return {
+        getValue: async () => (stored.has(key) ? stored.get(key) : options.fallback),
+        setValue: async (value: unknown) => {
+          stored.set(key, value);
+          notify();
+        },
+        removeValue: async () => {
+          stored.delete(key);
+          notify();
+        },
+        watch: (callback: (value: unknown) => void) => {
+          if (!watchers.has(key)) watchers.set(key, new Set());
+          watchers.get(key)!.add(callback);
+          return () => void watchers.get(key)?.delete(callback);
+        },
+      };
+    },
   };
   vi.resetModules();
   await import('../entrypoints/options/main');
@@ -131,5 +150,54 @@ describe('options page — the API key (batch B step 0, item 4)', () => {
     expect((await save(doc, ' abc')).length).toBeGreaterThan(0);
     doc.querySelector('#api-key')!.dispatchEvent(new (window.Event as typeof Event)('input'));
     expect(doc.querySelectorAll('#key-notes p')).toHaveLength(0);
+  });
+});
+
+// Task 9 (plan conflict 12, changed by the user 2026-12-19): the popup size the reader sets with the
+// corner is remembered in local:popupSize; the options page can reset it.
+describe('options page — Reset popup size', () => {
+  const button = (doc: Document) => doc.querySelector<HTMLButtonElement>('#reset-popup-size')!;
+
+  it('disabled when nothing is saved, or what is saved is not a usable size', async () => {
+    expect(button(await openPage()).disabled).toBe(true);
+    expect(button(await openPage()).type).toBe('button'); // never submits the form
+    expect(button(await openPage({ 'local:popupSize': { width: 'wide', height: 250 } })).disabled).toBe(true);
+    expect(button(await openPage({ 'local:popupSize': { width: 320, height: 250 } })).disabled).toBe(false);
+  });
+
+  it('a press clears local:popupSize, and the button then disables; nothing else is touched', async () => {
+    const doc = await openPage({ 'local:popupSize': { width: 320, height: 250 }, 'local:theme': 'dark' });
+    button(doc).click();
+    await flush();
+    expect(stored.has('local:popupSize')).toBe(false);
+    expect(stored.get('local:theme')).toBe('dark');
+    expect(button(doc).disabled).toBe(true);
+  });
+
+  it('follows a size saved or reset from a popup while the page is open (storage watch)', async () => {
+    const doc = await openPage();
+    const { savePopupSize, clearPopupSize } = await import('@/options/storage');
+    await savePopupSize({ width: 360, height: 300 });
+    await flush();
+    expect(stored.get('local:popupSize')).toEqual({ width: 360, height: 300 });
+    expect(button(doc).disabled).toBe(false);
+    await clearPopupSize();
+    await flush();
+    expect(button(doc).disabled).toBe(true);
+  });
+
+  it('a bad or missing stored size reads as none (the default size), with one info line and no values', async () => {
+    await openPage({ 'local:popupSize': { width: Number.NaN, height: 250 }, 'local:apiKey': 'AIzaSECRET' });
+    const { getPopupSize } = await import('@/options/storage');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    expect(await getPopupSize()).toBeNull();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(info.mock.calls)).not.toContain('AIza');
+    expect(JSON.stringify(info.mock.calls)).not.toContain('250');
+    info.mockRestore();
+    stored.delete('local:popupSize');
+    expect(await getPopupSize()).toBeNull(); // missing: no line
+    stored.set('local:popupSize', { width: 320.4, height: 250 });
+    expect(await getPopupSize()).toEqual({ width: 320, height: 250 });
   });
 });

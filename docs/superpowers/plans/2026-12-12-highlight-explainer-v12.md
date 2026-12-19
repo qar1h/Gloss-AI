@@ -68,7 +68,13 @@ Where the spec disagrees with itself, with the earlier plan or with CLAUDE.md, a
 9. **Errors with no fixing action.** The spec says an error banner has "one button that fixes the problem", but `blocked` and `connection-lost` have nothing a button can fix. **The plan shows those banners with no button.** For connection-lost, the sentence says to reload the tab, rather than giving the popup a button that reloads your chat page.
 10. **Where a failed follow-up or failed Simplify shows its banner.** The spec puts error banners at the top of the body. A failed follow-up's banner at the top of a long thread would be off screen, which v9 found makes a press look ignored. **The plan:** the first explanation's error at the top of the body (as in picture 08); a failed Simplify's banner right above the answer it was about; a failed follow-up's banner at the end of the thread, scrolled to. All three use the same banner style.
 11. **Is a moved popup kept for outside clicks?** The spec says a moved popup "never closes on its own when the page scrolls", but doesn't mention clicks elsewhere on the page. **The plan treats moving as keeping** (like typing in v10): outside clicks and page Escapes don't close it. D4 still closes it on a chat switch, as you said.
-12. **Resizing (spec pick b).** The spec doesn't say whether a resized popup still follows its highlight. **The plan:** resizing alone doesn't stop following, and it doesn't make the popup kept. The size lasts until the popup closes (not remembered). Minimum 280 × 200 px; maximum the window minus 8 px margins. No resize handle on the sheet.
+12. **Resizing (spec pick b; changed by the user 2026-12-19).** The spec doesn't say whether a resized popup still follows its highlight. **The plan:** resizing alone doesn't stop following, and it doesn't make the popup kept. ~~The size lasts until the popup closes (not remembered).~~ **Changed by the user 2026-12-19: the size set with the corner handle is REMEMBERED and used for every later popup:**
+    - **Storage:** one size for all sites and tabs, in a new item `local:popupSize` (`{ width, height }` in CSS px, or unset). Saved once, when a resize ends (pointerup), never during the drag. Nothing else is stored. A bad or missing value is the default size.
+    - **Width:** a remembered width is the popup's width. **Height:** a remembered height is the popup's MAXIMUM height (a short answer stays short; a longer one grows to it, then the thread scrolls). While the corner is dragged, the box follows the pointer exactly, and keeps that box on release until its next re-place (no jump); from then on, and in every later popup, the height is a maximum.
+    - **Clamped to the current window:** minimum 280 × 200 px, maximum the window minus 8 px margins. A clamp is for that open only and never overwrites the saved size. The footer is never clipped: under chrome + 80 px the max height grows to it, within the window. The sheet (under 480 px) ignores the remembered size and keeps it for later. No resize handle on the sheet.
+    - **Placement:** the D1 rules apply with the remembered size. Resizing still doesn't stop following and doesn't make the popup kept. A snap back keeps the size.
+    - **Reset:** a double-click on the resize handle puts the default size back and clears `local:popupSize` (ignored while a resize is in progress, and right after one ends). The options page has a "Reset popup size" button, disabled when nothing is saved, which follows changes made from a popup while it is open.
+    - An open popup in another tab doesn't change live; the new size applies from its next open.
 13. **Theme detection** (spec pick a) reads "the page's background colour". **Corrected after P5 (2026-12-13):** the first draft took the first non-transparent background, and on a claude.ai own message in dark mode that is a 5 % white overlay (`hsl(none 0% 100% / 0.05)`), so it read LIGHT on a dark page. Now every CSS colour syntax is parsed by the browser itself, and translucent layers are composited over the first opaque layer beneath them (section 9). It stays generic, with no site selector. The setting's Auto means "match the site"; Light and Dark force a mode.
 14. **The Explain button's position:** picture 01 shows it below the selection's middle, while D5 A keeps today's spot (below the selection's start). **The plan follows D5;** P2 may move it.
 15. **The logo files (done 2026-12-13):** option C's files now sit directly in `public/icon/` (`gloss.svg`, `gloss-light.svg`, `icon-16/32/48/128.png`), and `public/icon/Gloss-AI-logo/` (options A and B) is deleted, so neither is shipped or committed. WXT doesn't discover icons named `icon/icon-<size>.png`, so `wxt.config.ts` lists them for `icons` and `action.default_icon` (the built manifest was checked). **The mark copies the path data of `public/icon/gloss.svg` into code** (`src/content/ui/mark.ts`): the speech bubble and the highlighted line, without the rounded tile, in `currentColor`. So nothing is fetched at runtime.
@@ -384,7 +390,7 @@ Live: V12-T1 to V12-T5.
   - the grip is focusable ("Move" as its accessible name);
   - arrow keys move the popup 16 px when the grip has focus;
   - Enter or a double-click puts it back.
-- **Resize (spec b):** a bottom-right corner handle, min 280 × 200 px, max the window minus margins, not remembered (conflict 12).
+- **Resize (spec b):** a bottom-right corner handle, min 280 × 200 px, max the window minus margins. Remembered for every later popup in `local:popupSize` (its width the width, its height a maximum), reset by a double-click on the handle or the options page's "Reset popup size" (conflict 12, changed by the user 2026-12-19).
 - **Sheet (below 480 px):** no grip, no drag, no resize (spec a).
 - **Next popup:** opens next to its own highlight as normal (spec a).
 
@@ -1055,11 +1061,13 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - `clampToViewport(box: Rect, viewport): Rect`;
   - `isDrag(dx: number, dy: number): boolean`;
   - `PopupHandle.onMoved(listener: () => void)`;
-  - `PopupHandle.snapBack()`.
+  - `PopupHandle.snapBack()`;
+  - (added 2026-12-19) `resolvePopupSize(value): PopupSize | null`; `createPopup(ctx, sizeMemory?: PopupSizeMemory)`; in `src/options/storage.ts`: `getPopupSize`, `watchPopupSize`, `savePopupSize`, `clearPopupSize` (`local:popupSize`).
 
 - [ ] **Step 1: Failing tests:** section 10's list, plus `a press on Simplify or × never starts a drag` (Review Focus 2).
 - [ ] **Step 2:** Implement with pointer events and pointer capture on the header. Header text can't be selected; the cursor is a grab/grabbing hand; the corner handle resizes.
 - [ ] **Step 3:** Suite, compile, build. Commit.
+- [ ] **Step 4 (added by the user 2026-12-19, conflict 12 changed): the remembered size.** Failing tests first: saved on pointerup only; the next open uses it; the height acts as a maximum (a short answer stays short); clamped to a smaller window without overwriting the saved size; the sheet ignores it; a double-click on the handle and the options button both reset and clear it; a bad or missing stored value falls back to the default. Then `local:popupSize` in `storage.ts` (read once, followed by a storage watch, like the theme), the popup's size memory, the options page's "Reset popup size" button. Suite, compile, build. Commit.
 
 ### Task 10: Follow on scroll (item 4; D3 A)
 
@@ -1211,12 +1219,15 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-D7: Tab to the grip, arrow keys move it 16 px; Enter puts it back.
 - V12-D8: resize from the bottom-right corner; it stops at 280 × 200 and at the window edge.
   - V12-D8a (Task 9 fix round 0, conflict 12): a resize alone does not keep it: click elsewhere on the page and it closes (nothing typed, not dragged).
-  - V12-D8b: resize it, then resize the window (or zoom): it goes back next to its highlight at the size you gave it, never with its footer cut off.
-  - V12-D8c: resize it, drag it, then double-click the header: it goes back next to the highlight and keeps the size you gave it. The next popup opens at the normal size.
+  - V12-D8b: resize it, then resize the window (or zoom): it goes back next to its highlight at the width you gave it, no taller than the height you gave it (shorter when the answer is short), never with its footer cut off.
+  - V12-D8c: resize it, drag it, then double-click the header: it goes back next to the highlight and keeps the size you gave it.
 - V12-D9: [S] no drag and no resize on the sheet.
 - V12-D10 (added in Task 9): with the explained words still selected, drag the popup by its header: the page's selection is unchanged (still highlighted, the same words) and no Explain button appears. Separately: open an empty follow-up box, then drag the header: the box stays open (the drag's click is not a click).
-- V12-D11 (added in Task 9): once moved, click elsewhere on the page and press Escape in the chat's composer: the popup stays open (moved counts as kept, conflict 11); × still closes it.
-- V12-D12 (added in Task 9): move the popup near the bottom right, then make the window smaller: it is pulled back inside, footer included; narrow the window under 480 px: it becomes the sheet; widen it again: it comes back where it was.
+- V12-D11 (the user, 2026-12-19): resize the popup, close it, explain again: the new popup has the same size (also in another tab, and on another site).
+- V12-D12 (the user, 2026-12-19): with a saved size, shrink the window: the popup fits it; grow the window back: the saved size returns.
+- V12-D13 (the user, 2026-12-19): double-click the resize corner: the default size comes back, and it stays the default next time. The options page's "Reset popup size" does the same, and is greyed out when nothing is saved (also when the reset was done from a popup while the options page was open).
+- V12-D14 (added in Task 9, was D11): once moved, click elsewhere on the page and press Escape in the chat's composer: the popup stays open (moved counts as kept, conflict 11); × still closes it.
+- V12-D15 (added in Task 9, was D12): move the popup near the bottom right, then make the window smaller: it is pulled back inside, footer included; narrow the window under 480 px: it becomes the sheet; widen it again: it comes back where it was.
 
 **Scrolling (section 4):**
 - V12-F1: a fresh popup follows a small scroll, keeping its side, with no lag.

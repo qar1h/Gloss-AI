@@ -66,6 +66,24 @@ export function canDrag(mode: PlacementMode | 'moved'): boolean {
   return mode !== 'sheet';
 }
 
+/** A popup size the reader set with the corner, in CSS px: remembered in `local:popupSize` (storage.ts). */
+export interface PopupSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * A stored size, or null (the default size) for anything else: missing, not an object, a number that is
+ * not finite, or under MIN_SIZE after rounding to whole pixels.
+ */
+export function resolvePopupSize(value: unknown): PopupSize | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { width, height } = value as Record<string, unknown>;
+  if (typeof width !== 'number' || typeof height !== 'number' || !Number.isFinite(width) || !Number.isFinite(height)) return null;
+  const size = { width: Math.round(width), height: Math.round(height) };
+  return size.width >= MIN_SIZE.width && size.height >= MIN_SIZE.height ? size : null;
+}
+
 /**
  * `box` resized by its bottom-right corner to `width` × `height`: its top left stays; at least
  * MIN_SIZE (or `minHeight`, when the popup's own chrome needs more), at most up to the window's edges

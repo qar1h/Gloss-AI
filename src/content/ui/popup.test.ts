@@ -40,8 +40,24 @@ beforeAll(async () => {
     return { mount: () => options.onMount(container, { host: container }) };
   };
   const { createPopup } = await import('./popup');
-  popup = await createPopup({} as never);
+  popup = await createPopup({} as never, sizeMemory);
 });
+
+/** The remembered size (local:popupSize, as index.ts keeps it): what the next open reads, what was saved and cleared. */
+let remembered: { width: number; height: number } | null = null;
+let savedSizes: Array<{ width: number; height: number }> = [];
+let sizeClears = 0;
+const sizeMemory = {
+  remembered: () => remembered,
+  save: (size: { width: number; height: number }) => {
+    savedSizes.push(size);
+    remembered = size;
+  },
+  clear: () => {
+    sizeClears++;
+    remembered = null;
+  },
+};
 
 let closed = 0;
 let asked: string[] = [];
@@ -56,6 +72,9 @@ beforeEach(() => {
   popup.close(); // the previous test's popup, before the counters are reset
   closed = 0;
   asked = [];
+  remembered = null;
+  savedSizes = [];
+  sizeClears = 0;
 });
 
 const thread = () => container.querySelector('.popup-thread') as HTMLElement;
@@ -2642,8 +2661,8 @@ describe('popup — moving and resizing (Task 9)', () => {
     const down = drag(handle(), 428, 324, -1000, -1000);
     expect(down.defaultPrevented).toBe(true);
     expect(popupEl().style.width).toBe('280px');
-    expect(popupEl().style.height).toBe('200px');
-    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' }); // its top left stays while resizing
+    expect(popupEl().style.height).toBe('200px'); // the box follows the pointer exactly while resizing
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' }); // its top left stays
     expect(popup.isMoved()).toBe(false); // a resize alone does not move it
     expect(heard).toBe(0);
 
@@ -2653,22 +2672,127 @@ describe('popup — moving and resizing (Task 9)', () => {
 
     drag(handle(), 1190, 790, -700, -400);
     expect(popupEl().style.width).toBe(`${1182 - 700}px`);
-    expect(popupEl().style.height).toBe(`${766 - 400}px`);
+    expect(popupEl().style.height).toBe(`${766 - 400}px`); // kept on release: no jump
     expect(popupEl().style.maxHeight).toBe(popupEl().style.height);
 
     // Not kept: an outside click still closes it (nothing typed, not moved).
     fire(doc.body, 'pointerdown');
     expect(closed).toBe(1);
-
-    // Not remembered: the next popup opens at its normal size, next to its highlight (conflict 12).
-    popup.open(AT, handlers(), view());
-    expect(popupEl().style.width).toBe('420px');
-    expect(popupEl().style.height).toBe('');
-    expect(popup.isMoved()).toBe(false);
     stop();
   });
 
-  it('a resized popup is placed again next to its highlight, at its size, on a window resize (D1 rules)', () => {
+  it('saved once, when a resize ends (pointerup), never during the drag; a press under 4 px saves nothing', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    pointer(handle(), 'pointerdown', 428, 324);
+    pointer(handle(), 'pointermove', 400, 300);
+    pointer(handle(), 'pointermove', 380, 280);
+    expect(savedSizes).toEqual([]);
+    pointer(handle(), 'pointerup', 380, 280);
+    expect(savedSizes).toEqual([{ width: 372, height: 256 }]);
+    // A click on the corner (no movement) and a cancelled resize save nothing.
+    drag(handle(), 382, 282, 1, 1);
+    pointer(handle(), 'pointerdown', 382, 282);
+    pointer(handle(), 'pointermove', 360, 260);
+    pointer(handle(), 'pointercancel', 360, 260);
+    expect(savedSizes).toHaveLength(1);
+  });
+
+  it('the next open uses the remembered size: its width, and its height as a MAXIMUM (a short answer stays short)', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    drag(handle(), 428, 324, -100, -50); // 320 × 250, saved on release
+    popup.close();
+    popup.open(AT, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+    expect(popupEl().style.width).toBe('320px');
+    expect(popupEl().style.maxHeight).toBe('250px');
+    expect(popupEl().style.height).toBe(''); // no fixed height: content-sized up to 250, then the thread scrolls
+    expect(popup.isMoved()).toBe(false);
+  });
+
+  it('clamped to a smaller window for this open only: the saved size is never overwritten', () => {
+    remembered = { width: 1000, height: 700 };
+    clientSize(800, 500);
+    popup.open(AT, handlers(), view());
+    expect(popupEl().style.width).toBe(`${800 - 16}px`);
+    expect(popupEl().style.maxHeight).toBe(`${500 - 8 - 26}px`); // the room below: the height is a maximum
+    clientSize(1200, 800);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().style.width).toBe('1000px'); // grown back: the saved size returns
+    expect(popupEl().style.maxHeight).toBe('700px');
+    expect(savedSizes).toEqual([]);
+    expect(sizeClears).toBe(0);
+    expect(remembered).toEqual({ width: 1000, height: 700 });
+  });
+
+  it('a sheet ignores the remembered size and keeps it for later', () => {
+    remembered = { width: 320, height: 250 };
+    clientSize(400, 800);
+    popup.open(AT, handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('sheet');
+    expect(popupEl().style.width).toBe('384px');
+    expect(popupEl().style.height).toBe('');
+    expect(popupEl().style.maxHeight).toBe('320px'); // the sheet's 40 % of 800
+    clientSize(1200, 800);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().style.width).toBe('320px');
+    expect(remembered).toEqual({ width: 320, height: 250 });
+  });
+
+  it('a bad or missing remembered size gives the default size', () => {
+    remembered = null;
+    popup.open(AT, handlers(), view());
+    expect(popupEl().style.width).toBe('420px');
+    expect(popupEl().style.maxHeight).toBe('480px');
+  });
+
+  it('double-click on the corner: back to the default size, and the remembered size is cleared', () => {
+    popupHeight(300);
+    remembered = { width: 320, height: 250 };
+    popup.open(AT, handlers(), view());
+    expect(popupEl().style.width).toBe('320px');
+    const dbl = fire(handle(), 'dblclick');
+    expect(sizeClears).toBe(1);
+    expect(remembered).toBeNull();
+    expect(popupEl().style.width).toBe('420px');
+    expect(popupEl().style.maxHeight).toBe('480px');
+    expect(popupEl().style.height).toBe('');
+    expect(dbl.defaultPrevented).toBe(true);
+    // And it stays default next time.
+    popup.open(AT, handlers(), view());
+    expect(popupEl().style.width).toBe('420px');
+  });
+
+  it('a double-click on the corner never snaps back a moved popup or starts a drag; one right after a resize is ignored', () => {
+    popupHeight(300);
+    remembered = { width: 320, height: 250 };
+    popup.open(AT, handlers(), view());
+    drag(header(), 100, 40, 100, 100); // moved to 110, 126
+    fire(handle(), 'dblclick');
+    expect(popup.isMoved()).toBe(true); // not the header's snap back
+    expect(position()).toEqual({ left: '110px', top: '126px', bottom: '' });
+    expect(popupEl().style.width).toBe('420px'); // default size, where it was put
+    expect(sizeClears).toBe(1);
+
+    // A resize, then the quick second click of a double-click: the resize is kept, nothing is cleared.
+    drag(handle(), 528, 424, -100, -50);
+    expect(savedSizes).toHaveLength(1);
+    fire(handle(), 'dblclick');
+    expect(sizeClears).toBe(1);
+    expect(popupEl().style.width).toBe('320px');
+    // While a resize is in progress, a double-click is ignored too.
+    pointer(handle(), 'pointerdown', 428, 374);
+    pointer(handle(), 'pointermove', 400, 350);
+    fire(handle(), 'dblclick');
+    expect(sizeClears).toBe(1);
+    pointer(handle(), 'pointerup', 400, 350);
+  });
+
+  it('a resized popup is placed again next to its highlight on a window resize: its width, its height a maximum (D1 rules)', () => {
     popupHeight(300);
     let anchor = at(100, 120);
     popup.open({ anchor, reread: () => anchor }, handlers(), view());
@@ -2683,33 +2807,19 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popupEl().getAttribute('data-placement')).toBe('below');
     expect(position()).toEqual({ left: '50px', top: '326px', bottom: '' });
     expect(popupEl().style.width).toBe('320px');
-    expect(popupEl().style.height).toBe('250px');
+    expect(popupEl().style.height).toBe(''); // from the first re-place on, a maximum
     expect(popupEl().style.maxHeight).toBe('250px');
 
-    // A shorter window: below has 166 px, less than its 250, so it goes above (the D1 rules at its size).
+    // A shorter window: below has 166 px, over the minimum (80 here), so it stays below, capped at 166.
     clientSize(1200, 500);
     fire(win as unknown as EventTarget, 'resize');
     runFrames();
-    expect(popupEl().getAttribute('data-placement')).toBe('above');
-    expect(position()).toEqual({ left: '50px', top: '', bottom: `${500 - 294}px` });
-    expect(popupEl().style.height).toBe('250px');
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(popupEl().style.maxHeight).toBe('166px');
     expect(popup.isMoved()).toBe(false);
-
-    // Under 480 px it is the sheet, at the sheet's own size; wider again, the reader's size comes back.
-    clientSize(400, 800);
-    fire(win as unknown as EventTarget, 'resize');
-    runFrames();
-    expect(popupEl().getAttribute('data-placement')).toBe('sheet');
-    expect(popupEl().style.width).toBe('384px');
-    expect(popupEl().style.height).toBe('');
-    clientSize(1200, 800);
-    fire(win as unknown as EventTarget, 'resize');
-    runFrames();
-    expect(popupEl().style.width).toBe('320px');
-    expect(popupEl().style.height).toBe('250px');
   });
 
-  it('the footer is never clipped: a resize stops at chrome + 80 px, and a re-place grows a size under it', () => {
+  it('the footer is never clipped: a resize stops at chrome + 80 px, and a re-place grows a height under it', () => {
     popupHeight(300);
     const stub = (el: Element, height: () => number) => {
       Object.defineProperty(el, 'offsetHeight', { configurable: true, get: height });
@@ -2725,14 +2835,15 @@ describe('popup — moving and resizing (Task 9)', () => {
     // The box opens: the footer is 97, the minimum 46 + 97 + 80 = 223, and the popup is placed again.
     askButton().click();
     expect(footerMode()).toBe('box');
-    expect(popupEl().style.height).toBe('223px');
+    expect(popupEl().style.maxHeight).toBe('223px');
+    expect(remembered).toEqual({ width: 280, height: 200 }); // the saved size is not overwritten by the growth
     // Resizing now stops at that minimum too.
     drag(handle(), 288, 247, -1000, -1000);
     expect(popupEl().style.height).toBe('223px');
     expect(popupEl().style.width).toBe('280px');
   });
 
-  it('a snap back keeps the size the reader gave it (conflict 12); a drag after a resize is moved and kept', () => {
+  it('a snap back keeps the size (conflict 12); a drag after a resize is moved and kept', () => {
     popupHeight(300);
     popup.open(AT, handlers(), view());
     drag(handle(), 428, 324, -100, -50); // 320 × 250
@@ -2741,7 +2852,7 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popup.isMoved()).toBe(true);
     expect(position()).toEqual({ left: '210px', top: '126px', bottom: '' });
     expect(popupEl().style.width).toBe('320px');
-    expect(popupEl().style.height).toBe('250px');
+    expect(popupEl().style.maxHeight).toBe('250px');
     fire(doc.body, 'pointerdown');
     expect(closed).toBe(0); // moved: kept
 
@@ -2749,7 +2860,7 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popup.isMoved()).toBe(false);
     expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
     expect(popupEl().style.width).toBe('320px');
-    expect(popupEl().style.height).toBe('250px');
+    expect(popupEl().style.height).toBe('');
     expect(popupEl().style.maxHeight).toBe('250px');
   });
 

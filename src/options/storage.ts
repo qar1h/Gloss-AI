@@ -1,5 +1,5 @@
-// Typed get/set for the API key, model id, debug toggle, the retrieval/prompt settings and the popup
-// theme in chrome.storage.local (via WXT's storage helper, which is auto-imported project-wide).
+// Typed get/set for the API key, model id, debug toggle, the retrieval/prompt settings, the popup
+// theme and the remembered popup size in chrome.storage.local (via WXT's storage helper, which is auto-imported project-wide).
 
 import { DEFAULT_MODEL_ID } from '@/llm/gemini';
 import {
@@ -9,6 +9,7 @@ import {
   DEFAULT_THRESHOLD_TOKENS,
 } from '@/context/limits';
 import { resolveThemeSetting, type ThemeSetting } from '@/content/ui/theme';
+import { resolvePopupSize, type PopupSize } from '@/content/ui/drag';
 
 export interface Settings {
   apiKey: string;
@@ -36,6 +37,12 @@ const thresholdItem = storage.defineItem<number>('local:fullChatThresholdTokens'
 });
 const recentCountItem = storage.defineItem<number>('local:recentMessageCount', { fallback: DEFAULT_RECENT_COUNT });
 const themeItem = storage.defineItem<ThemeSetting>('local:theme', { fallback: 'auto' });
+/**
+ * The popup size set with its corner (v12 Task 9; plan conflict 12 as changed by the user 2026-12-19):
+ * one size for every site and tab, `{ width, height }` in CSS px, or unset. Not part of Settings: the
+ * popup saves it when a resize ends, and the options page only resets it.
+ */
+const popupSizeItem = storage.defineItem<PopupSize | null>('local:popupSize', { fallback: null });
 
 export async function getSettings(): Promise<Settings> {
   const [apiKey, modelId, debugEnabled, retrievalK, promptBudgetTokens, fullChatThresholdTokens, recentMessageCount, theme] =
@@ -82,4 +89,33 @@ export async function getThemeSetting(): Promise<ThemeSetting> {
 /** Calls back with the theme setting whenever it changes (e.g. saved on the options page); returns the unwatch. */
 export function watchThemeSetting(callback: (theme: ThemeSetting) => void): () => void {
   return themeItem.watch((value) => callback(resolveThemeSetting(value)));
+}
+
+/** A stored size, or null (the default size): an unusable value is logged once per read, with no values. */
+function readPopupSize(value: unknown): PopupSize | null {
+  const size = resolvePopupSize(value);
+  if (size === null && value !== null && value !== undefined) {
+    console.info('[gloss-ai] the saved popup size is not usable; the default size is used.');
+  }
+  return size;
+}
+
+/** The remembered popup size, or null: the content script reads it once and then follows `watchPopupSize`. */
+export async function getPopupSize(): Promise<PopupSize | null> {
+  return readPopupSize(await popupSizeItem.getValue());
+}
+
+/** Calls back with the remembered size whenever it changes (a resize in any tab, a reset); returns the unwatch. */
+export function watchPopupSize(callback: (size: PopupSize | null) => void): () => void {
+  return popupSizeItem.watch((value) => callback(readPopupSize(value)));
+}
+
+/** A resize ended: its size, in whole CSS px, for every later popup. */
+export async function savePopupSize(size: PopupSize): Promise<void> {
+  await popupSizeItem.setValue({ width: Math.round(size.width), height: Math.round(size.height) });
+}
+
+/** Back to the default size: the item is removed. */
+export async function clearPopupSize(): Promise<void> {
+  await popupSizeItem.removeValue();
 }

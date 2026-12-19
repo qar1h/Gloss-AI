@@ -76,15 +76,23 @@
 // minimum height (chrome + MIN_THREAD_HEIGHT), so the footer is never clipped. A double-click on the
 // header, or Enter on the grip, snaps it back next to its highlight (the D1 rules, placed again from
 // the anchor read again), so it follows again; with reduce-motion at once.
-// The bottom-right corner resizes it (fix round 0, conflict 12): 280 × 200 up to the window minus 8 px
-// margins. The size lasts until the popup closes (through moves and snap backs), but a resize alone
-// neither moves it nor keeps it: every re-place of a popup that is not moved puts it by its highlight
-// (the D1 rules) at that size, grown to chrome + MIN_THREAD_HEIGHT where it is less, so the footer is
-// never clipped. While the corner is dragged the box is held (its top left stays).
-// A sheet (below 480 px) has no grip, no drag, no resize, and its own size; a moved popup in a window
-// narrowed under 480 px is shown as the sheet and comes back where it was when the window widens.
-// Sizes and positions are never remembered for the next popup (conflict 12). Task 10 reads isMoved()
-// and onMoved().
+// The bottom-right corner resizes it: 280 × 200 up to the window minus 8 px margins. A resize alone
+// neither moves it nor keeps it (conflict 12). The size is REMEMBERED (conflict 12 as changed by the user
+// 2026-12-19): saved once when a resize ends (pointerup), never during the drag, through `sizeMemory`
+// (index.ts keeps `local:popupSize`), and read at every open. Its width is the popup's width; its height
+// is the popup's MAXIMUM height (a short answer stays short; a longer one grows to it, then the thread
+// scrolls). While the corner is dragged the box follows the pointer exactly (its top left stays, its
+// height fixed), and keeps that box on release until the next re-place, so nothing jumps; from then on
+// the height is a maximum. Every re-place of a popup that is not moved puts it by its highlight (the D1
+// rules) at that size, clamped to this window for this open only (the saved size is never changed by a
+// clamp), its height grown to chrome + MIN_THREAD_HEIGHT where it is less, so the footer is never
+// clipped. A snap back keeps the size. A double-click on the corner puts the default size back and
+// clears the remembered one (ignored while a resize is in progress, and just after one ends, so the
+// click ending a resize plus a quick click is not a reset).
+// A sheet (below 480 px) has no grip, no drag, no resize, and its own size: it ignores the remembered
+// size and keeps it for later. A moved popup in a window narrowed under 480 px is shown as the sheet
+// and comes back where it was when the window widens. Positions are never remembered. Task 10 reads
+// isMoved() and onMoved().
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
@@ -94,12 +102,13 @@ import { FIRST_RUN } from '../errorCopy';
 import { composerView, type ComposerView, type SimplerButtonView, type ThreadState } from '../threadState';
 import type { FooterLine } from './footerLine';
 import { glossMark } from './mark';
-import { EDGE_MARGIN, canDrag, clampToViewport, isDrag, keyStep, moveBox, resizeBox } from './drag';
+import { EDGE_MARGIN, canDrag, clampToViewport, isDrag, keyStep, moveBox, resizeBox, type PopupSize } from './drag';
 import {
   MIN_THREAD_HEIGHT,
   SHEET_WIDTH,
   heightLimits,
   placePopup,
+  popupWidth,
   viewportSize,
   type Placement,
   type PlacementMode,
@@ -258,7 +267,7 @@ export interface PopupHandle {
   onMoved(listener: () => void): () => void;
   /**
    * Back next to its highlight (the D1 rules, the anchor read again), following again: the move is
-   * forgotten; a size the reader gave it is kept until the popup closes (conflict 12).
+   * forgotten; the size set with the corner is kept (it is remembered, conflict 12).
    */
   snapBack(): void;
   close(): void;
@@ -345,7 +354,23 @@ function appendCaret(root: HTMLElement): void {
 /** A layout number, or 0 where there is none (linkedom in tests). */
 const num = (n: number | undefined): number => (typeof n === 'number' && Number.isFinite(n) ? n : 0);
 
-export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandle> {
+/**
+ * Where the size the reader sets with the corner is remembered (index.ts: `local:popupSize`, read once
+ * and followed by a storage watch, so an open never waits for storage). Without it nothing is remembered.
+ */
+export interface PopupSizeMemory {
+  /** The remembered size, read at every open; null is the default size. */
+  remembered(): PopupSize | null;
+  /** A resize ended (pointerup): its size, in whole CSS px. */
+  save(size: PopupSize): void;
+  /** A double-click on the corner: back to the default size. */
+  clear(): void;
+}
+
+/** A double-click on the corner this soon after a resize ends is the resize's own click plus one: not a reset. */
+const RESET_GUARD_MS = 600;
+
+export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupSizeMemory): Promise<PopupHandle> {
   let popupEl: HTMLDivElement | null = null;
   let headerEl: HTMLDivElement | null = null;
   let bodyEl: HTMLDivElement | null = null;
@@ -417,10 +442,15 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
    */
   let moved: { left: number; top: number; width: number } | null = null;
   /**
-   * The size the reader gave it with the corner (conflict 12): it lasts until the popup closes, through
-   * moves, snap backs and re-places; null is its normal size. Never remembered for the next popup.
+   * The size set with the corner (conflict 12 as changed 2026-12-19): the remembered one, read at open,
+   * or the one set in this popup. Its width is the popup's width, its height the popup's MAXIMUM height.
+   * Kept through moves, snap backs and re-places; null is the default size. Clamps never change it.
    */
-  let userSize: { width: number; height: number } | null = null;
+  let userSize: PopupSize | null = null;
+  /** The exact height of the box a resize made (the box follows the pointer), until the next re-place; else null. */
+  let heldHeight: number | null = null;
+  /** When the last resize of this popup ended (Date.now()), for the corner's double-click guard. */
+  let resizeEndedAt = Number.NEGATIVE_INFINITY;
   const movedListeners = new Set<() => void>();
   /** A press on the header (move) or the corner (resize), until it ends; `from` is set once it is a drag. */
   let press: { kind: 'move' | 'resize'; pointerId: number; x: number; y: number; el: HTMLElement; from: Rect | null } | null = null;
@@ -555,15 +585,19 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   function place(): void {
     if (!popupEl || !lastAnchor) return;
     const measured = measureChrome();
-    // At the reader's size when they resized it (the D1 rules, conflict 12); a sheet has its own size.
+    // At the size set with the corner (its height a maximum; the D1 rules, conflict 12); a sheet has its own.
     placement = placePopup(lastAnchor, viewportSize(document, window), measured.chrome, userSize);
-    show(placement, userSize && placement.mode !== 'sheet' ? placement.maxHeight : null);
+    show(placement, null);
     capContextFull(measured);
   }
 
-  /** Writes where it is shown; `height` is set only for a popup the reader resized. */
+  /**
+   * Writes where it is shown. `height` is set only for the exact box a resize makes (held until the next
+   * re-place, so the release does not jump); otherwise the popup is content-sized up to its max height.
+   */
   function show(at: Shown, height: number | null): void {
     if (!popupEl) return;
+    heldHeight = height;
     popupEl.style.left = `${at.left}px`;
     popupEl.style.width = `${at.width}px`;
     popupEl.style.maxHeight = `${at.maxHeight}px`;
@@ -575,28 +609,27 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
 
   /**
    * A moved popup where the reader put it, pulled back whole inside the window (8 px margins). Its box
-   * is its layout height, never under the minimum height (chrome + MIN_THREAD_HEIGHT) nor over the
-   * placement's cap; its max height is what is left down to the bottom margin, so content arriving later
-   * never takes it past the window's edge and the footer is never clipped: the thread scrolls. At the
-   * reader's size (a resize) it has that size, grown to chrome + MIN_THREAD_HEIGHT if it is less (the
-   * footer is never clipped), shrunk only to fit the window; the size itself is kept as they gave it.
+   * is its layout height, never under the minimum height (chrome + MIN_THREAD_HEIGHT) nor over its cap
+   * (the placement's, or the height set with the corner); its max height is what is left down to the
+   * bottom margin, so content arriving later never takes it past the window's edge and the footer is
+   * never clipped: the thread scrolls. Its width is the one set with the corner, if any. Clamps here
+   * never change the size set with the corner.
    */
   function placeMoved(): void {
     if (!popupEl || !moved) return;
     const viewport = viewportSize(document, window);
     const measured = measureChrome();
     const limits = heightLimits(viewport, measured.chrome);
+    const room = Math.max(0, viewport.height - 2 * EDGE_MARGIN);
+    const cap = userSize ? Math.min(room, Math.max(userSize.height, limits.minHeight)) : limits.cap;
     const wide = userSize?.width ?? moved.width;
-    const height = userSize
-      ? Math.max(userSize.height, limits.minHeight)
-      : Math.min(limits.cap, Math.max(num(popupEl.offsetHeight), limits.minHeight));
+    const height = Math.min(cap, Math.max(num(popupEl.offsetHeight), limits.minHeight));
     const box = clampToViewport({ left: moved.left, top: moved.top, right: moved.left + wide, bottom: moved.top + height }, viewport);
     const width = box.right - box.left;
-    const fixed = userSize ? box.bottom - box.top : null;
-    const maxHeight = fixed ?? Math.min(limits.cap, viewport.height - EDGE_MARGIN - box.top);
+    const maxHeight = Math.min(cap, viewport.height - EDGE_MARGIN - box.top);
     moved = { left: box.left, top: box.top, width };
     placement = { mode: 'moved', left: box.left, width, top: box.top, bottom: null, maxHeight };
-    show(placement, fixed);
+    show(placement, null);
     capContextFull(measured);
   }
 
@@ -606,7 +639,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
    * (Task 9) stays where the reader put it, only pulled back inside the window, and keeps its size (its
    * thread gives way to a grown chrome); below 480 px it is shown as the sheet, and comes back where it
    * was when the window widens. A popup that was only resized is not moved: it is placed by its
-   * highlight, at the reader's size (conflict 12). Task 10's scroll following gates here too.
+   * highlight, at the size set with the corner (conflict 12). Task 10's scroll following gates here too.
    */
   function placeAgain(reason: 'viewport' | 'chrome'): void {
     if (!popupEl?.classList.contains('visible')) return;
@@ -621,10 +654,10 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
     place();
   }
 
-  /** The popup's box on screen now: its placement, its layout height (or the height the reader gave it). */
+  /** The popup's box on screen now: its placement, its layout height (or the exact height of a resize's box). */
   function currentBox(): Rect | null {
     if (!popupEl || !placement) return null;
-    const height = userSize && placement.mode !== 'sheet' ? placement.maxHeight : num(popupEl.offsetHeight);
+    const height = heldHeight ?? num(popupEl.offsetHeight);
     const top = placement.top ?? viewportSize(document, window).height - (placement.bottom ?? 0) - height;
     return { left: placement.left, top, right: placement.left + placement.width, bottom: top + height };
   }
@@ -645,26 +678,38 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
   }
 
   /**
-   * The reader resized it to `box` (conflict 12): its size lasts until the popup closes, but a resize
-   * alone neither moves it nor keeps it. A moved popup stays where it is; one placed by its highlight
-   * holds the box while the corner is dragged (its top left stays), and the next re-place puts it by its
-   * highlight again (the D1 rules) at this size.
+   * The reader is resizing it to `box`: the box follows the pointer exactly (its top left stays, its
+   * height fixed) and stays so until the next re-place. A resize alone neither moves it nor keeps it
+   * (conflict 12); a moved popup stays moved, at the box's top left. The size is saved when the resize
+   * ends (onPressEnd), never here.
    */
   function resizeTo(box: Rect): void {
     if (!popupEl || !placement) return;
     const height = box.bottom - box.top;
     userSize = { width: box.right - box.left, height };
-    if (moved) {
-      moved = { left: box.left, top: box.top, width: userSize.width };
-      placeMoved();
-      return;
-    }
+    if (moved) moved = { left: box.left, top: box.top, width: userSize.width };
     placement = { mode: placement.mode, left: box.left, width: userSize.width, top: box.top, bottom: null, maxHeight: height };
     show(placement, height);
     capContextFull(measureChrome());
   }
 
-  /** Back next to its highlight, following again: the move is forgotten; a size the reader gave it is kept (conflict 12). */
+  /**
+   * A double-click on the corner: the default size again, here and for every later popup (the remembered
+   * size is cleared). Ignored while a resize is in progress and just after one ends.
+   */
+  function resetSize(event: MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation(); // never the header's snap back
+    if (press?.from) return;
+    if (Date.now() - resizeEndedAt < RESET_GUARD_MS) return;
+    if (!canMove()) return;
+    userSize = null;
+    if (moved) moved = { ...moved, width: popupWidth(viewportSize(document, window).width) };
+    sizeMemory?.clear();
+    placeAgain('chrome');
+  }
+
+  /** Back next to its highlight, following again: the move is forgotten; the size set with the corner is kept (conflict 12). */
   function snapBack(): void {
     if (!popupEl?.classList.contains('visible')) return;
     endPress();
@@ -756,6 +801,11 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       // The click that follows is not a click (it would close an empty box, Task 6). Only that one.
       swallowClick = true;
       setTimeout(() => (swallowClick = false), 0);
+      if (press.kind === 'resize' && userSize) {
+        // Saved once, when the resize ends; never during the drag, never by a clamp or a re-place.
+        resizeEndedAt = Date.now();
+        sizeMemory?.save({ width: Math.round(userSize.width), height: Math.round(userSize.height) });
+      }
     }
     endPress();
   }
@@ -1371,6 +1421,7 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       resize.append(resizeIcon());
       resize.addEventListener('pointerdown', (event) => onResizePointerDown(event, resize));
       resize.addEventListener('click', onSwallowedClick);
+      resize.addEventListener('dblclick', resetSize);
 
       popup.append(header, quote, body, footer, resize);
       container.append(popup);
@@ -1407,10 +1458,14 @@ export async function createPopup(ctx: ContentScriptContext): Promise<PopupHandl
       anchorSource = source;
       lastAnchor = source.anchor;
       placement = null; // nothing is placed by the chrome changes below, only once it is all set
-      // Opens next to its own highlight, at its normal size: an earlier move or resize is not remembered.
+      // Opens next to its own highlight (a move is never remembered), at the remembered size if there
+      // is one (read now: a size saved in another tab applies from this open on).
       endPress();
       moved = null;
-      userSize = null;
+      const remembered = sizeMemory?.remembered() ?? null;
+      userSize = remembered ? { width: remembered.width, height: remembered.height } : null;
+      heldHeight = null;
+      resizeEndedAt = Number.NEGATIVE_INFINITY;
       swallowClick = false;
       popupEl.removeAttribute('data-moved');
       popupEl.classList.remove('dragging', 'resizing', 'snapping');

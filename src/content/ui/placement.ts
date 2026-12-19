@@ -89,8 +89,8 @@ export function viewportSize(
   };
 }
 
-/** The popup's width in a window this wide (not the sheet's). */
-function popupWidth(viewportWidth: number): number {
+/** The popup's default width in a window this wide (not the sheet's). */
+export function popupWidth(viewportWidth: number): number {
   const wanted = viewportWidth < NARROW_WIDTH ? Math.max(NARROW_MIN_WIDTH, Math.round(NARROW_WIDTH_FRACTION * viewportWidth)) : POPUP_WIDTH;
   return Math.max(0, Math.min(wanted, viewportWidth - 2 * VIEWPORT_MARGIN));
 }
@@ -116,10 +116,11 @@ export function heightLimits(
 }
 
 /**
- * Where the popup opens. With `size` (Task 9, conflict 12: the reader resized it) the same D1 rules
- * place a popup of that size: its width within the window minus the margins, its height fixed (the
- * placement's maxHeight is that height), never under the chrome + MIN_THREAD_HEIGHT (the footer is never
- * clipped) and never past the window minus the margins. A sheet ignores it.
+ * Where the popup opens. With `size` (Task 9: the size the reader set with the corner, remembered; plan
+ * conflict 12 as changed by the user 2026-12-19) the same D1 rules place it: that width, within the
+ * window minus the margins, and that height as its MAXIMUM height (a short answer stays short), never
+ * under the chrome + MIN_THREAD_HEIGHT (the footer is never clipped) and never past the window minus the
+ * margins. Clamping is for this placement only; the size given is not changed. A sheet ignores it.
  */
 export function placePopup(
   anchor: PopupAnchor,
@@ -128,11 +129,10 @@ export function placePopup(
   size: { width: number; height: number } | null = null,
 ): Placement {
   const m = VIEWPORT_MARGIN;
-  const limits = heightLimits(viewport, chrome);
-  /** The reader's height, held between the minimum and the room; it is then both the minimum and the cap. */
-  const fixed = size ? Math.min(Math.max(0, viewport.height - 2 * m), Math.max(size.height, limits.minHeight)) : null;
-  const minHeight = fixed ?? limits.minHeight;
-  const capped = (fraction: number, limit: number): number => fixed ?? heightLimits(viewport, chrome, fraction, limit).cap;
+  const { minHeight } = heightLimits(viewport, chrome);
+  /** The reader's height as the cap, held between the minimum and the room. */
+  const userCap = size ? Math.min(Math.max(0, viewport.height - 2 * m), Math.max(size.height, minHeight)) : null;
+  const capped = (fraction: number, limit: number): number => userCap ?? heightLimits(viewport, chrome, fraction, limit).cap;
 
   if (viewport.width < SHEET_WIDTH) {
     const centre = (anchor.rect.top + anchor.rect.bottom) / 2;

@@ -1,7 +1,8 @@
 // Options form: API key, model id, debug toggle, the retrieval/prompt numbers and the popup theme. Reads/writes
 // chrome.storage.local directly through src/options/storage.ts — no messaging involved.
 
-import { getSettings, setSettings } from '@/options/storage';
+import { clearPopupSize, getPopupSize, getSettings, setSettings, watchPopupSize } from '@/options/storage';
+import type { PopupSize } from '@/content/ui/drag';
 import { describeKeyEntry } from '@/options/apiKey';
 import { DEFAULT_MODEL_ID } from '@/llm/gemini';
 import {
@@ -85,5 +86,24 @@ form.addEventListener('submit', async (event) => {
 
 // A note belongs to the key that was saved: typing in the field takes it away.
 apiKeyInput.addEventListener('input', () => showKeyNotes([]));
+
+// v12 Task 9: the remembered popup size (local:popupSize). The button resets it, and is disabled while
+// nothing usable is saved; it follows a size saved or reset from a popup while this page is open.
+const resetPopupSize = document.querySelector<HTMLButtonElement>('#reset-popup-size')!;
+const showPopupSize = (size: PopupSize | null): void => {
+  resetPopupSize.disabled = size === null;
+};
+watchPopupSize(showPopupSize);
+getPopupSize()
+  .then(showPopupSize)
+  .catch(() => showPopupSize(null));
+resetPopupSize.addEventListener('click', async () => {
+  resetPopupSize.disabled = true;
+  await clearPopupSize();
+  status.textContent = 'Popup size reset.';
+  setTimeout(() => {
+    status.textContent = '';
+  }, 2000);
+});
 
 void loadSettings();
