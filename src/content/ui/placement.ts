@@ -115,10 +115,24 @@ export function heightLimits(
   return { minHeight, cap: Math.min(room, Math.max(minHeight, Math.min(limit, fraction * viewport.height))) };
 }
 
-export function placePopup(anchor: PopupAnchor, viewport: { width: number; height: number }, chrome: PopupChrome): Placement {
+/**
+ * Where the popup opens. With `size` (Task 9, conflict 12: the reader resized it) the same D1 rules
+ * place a popup of that size: its width within the window minus the margins, its height fixed (the
+ * placement's maxHeight is that height), never under the chrome + MIN_THREAD_HEIGHT (the footer is never
+ * clipped) and never past the window minus the margins. A sheet ignores it.
+ */
+export function placePopup(
+  anchor: PopupAnchor,
+  viewport: { width: number; height: number },
+  chrome: PopupChrome,
+  size: { width: number; height: number } | null = null,
+): Placement {
   const m = VIEWPORT_MARGIN;
-  const { minHeight } = heightLimits(viewport, chrome);
-  const capped = (fraction: number, limit: number): number => heightLimits(viewport, chrome, fraction, limit).cap;
+  const limits = heightLimits(viewport, chrome);
+  /** The reader's height, held between the minimum and the room; it is then both the minimum and the cap. */
+  const fixed = size ? Math.min(Math.max(0, viewport.height - 2 * m), Math.max(size.height, limits.minHeight)) : null;
+  const minHeight = fixed ?? limits.minHeight;
+  const capped = (fraction: number, limit: number): number => fixed ?? heightLimits(viewport, chrome, fraction, limit).cap;
 
   if (viewport.width < SHEET_WIDTH) {
     const centre = (anchor.rect.top + anchor.rect.bottom) / 2;
@@ -129,11 +143,11 @@ export function placePopup(anchor: PopupAnchor, viewport: { width: number; heigh
       width: Math.max(0, viewport.width - 2 * m),
       top: atTop ? m : null,
       bottom: atTop ? null : m,
-      maxHeight: capped(SHEET_HEIGHT_FRACTION, Infinity),
+      maxHeight: heightLimits(viewport, chrome, SHEET_HEIGHT_FRACTION, Infinity).cap,
     };
   }
 
-  const width = popupWidth(viewport.width);
+  const width = size ? Math.max(0, Math.min(size.width, viewport.width - 2 * m)) : popupWidth(viewport.width);
   const cap = capped(MAX_HEIGHT_FRACTION, MAX_HEIGHT);
 
   // D1 C: beside the answer, right side first, when its margin holds the popup and 8 px either side.

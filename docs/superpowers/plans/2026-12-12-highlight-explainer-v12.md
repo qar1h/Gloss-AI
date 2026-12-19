@@ -1210,6 +1210,9 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-D6: double-click the header: it goes back next to the highlight and follows again.
 - V12-D7: Tab to the grip, arrow keys move it 16 px; Enter puts it back.
 - V12-D8: resize from the bottom-right corner; it stops at 280 × 200 and at the window edge.
+  - V12-D8a (Task 9 fix round 0, conflict 12): a resize alone does not keep it: click elsewhere on the page and it closes (nothing typed, not dragged).
+  - V12-D8b: resize it, then resize the window (or zoom): it goes back next to its highlight at the size you gave it, never with its footer cut off.
+  - V12-D8c: resize it, drag it, then double-click the header: it goes back next to the highlight and keeps the size you gave it. The next popup opens at the normal size.
 - V12-D9: [S] no drag and no resize on the sheet.
 - V12-D10 (added in Task 9): with the explained words still selected, drag the popup by its header: the page's selection is unchanged (still highlighted, the same words) and no Explain button appears. Separately: open an empty follow-up box, then drag the header: the box stays open (the drag's click is not a click).
 - V12-D11 (added in Task 9): once moved, click elsewhere on the page and press Escape in the chat's composer: the popup stays open (moved counts as kept, conflict 11); × still closes it.

@@ -2634,7 +2634,7 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popup.isOpen()).toBe(true); // Enter on the grip never closes or sends anything
   });
 
-  it('resize min/max: the corner handle stops at 280 × 200 and at the window edge, and counts as moved', () => {
+  it('resize min/max: the corner handle stops at 280 × 200 and at the window edge; not moved, not kept (conflict 12)', () => {
     popupHeight(300);
     let heard = 0;
     const stop = popup.onMoved(() => void heard++);
@@ -2643,9 +2643,9 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(down.defaultPrevented).toBe(true);
     expect(popupEl().style.width).toBe('280px');
     expect(popupEl().style.height).toBe('200px');
-    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' }); // its top left stays
-    expect(popup.isMoved()).toBe(true);
-    expect(heard).toBe(1);
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' }); // its top left stays while resizing
+    expect(popup.isMoved()).toBe(false); // a resize alone does not move it
+    expect(heard).toBe(0);
 
     drag(handle(), 290, 226, 5000, 5000);
     expect(popupEl().style.width).toBe(`${1200 - 8 - 10}px`);
@@ -2656,6 +2656,10 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popupEl().style.height).toBe(`${766 - 400}px`);
     expect(popupEl().style.maxHeight).toBe(popupEl().style.height);
 
+    // Not kept: an outside click still closes it (nothing typed, not moved).
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(1);
+
     // Not remembered: the next popup opens at its normal size, next to its highlight (conflict 12).
     popup.open(AT, handlers(), view());
     expect(popupEl().style.width).toBe('420px');
@@ -2664,15 +2668,89 @@ describe('popup — moving and resizing (Task 9)', () => {
     stop();
   });
 
-  it('a snap back forgets the resize too', () => {
+  it('a resized popup is placed again next to its highlight, at its size, on a window resize (D1 rules)', () => {
+    popupHeight(300);
+    let anchor = at(100, 120);
+    popup.open({ anchor, reread: () => anchor }, handlers(), view());
+    expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
+    drag(handle(), 468, 424, -100, -50); // 320 × 250
+    expect(popupEl().style.width).toBe('320px');
+    expect(popupEl().style.height).toBe('250px');
+
+    anchor = at(300, 320);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(position()).toEqual({ left: '50px', top: '326px', bottom: '' });
+    expect(popupEl().style.width).toBe('320px');
+    expect(popupEl().style.height).toBe('250px');
+    expect(popupEl().style.maxHeight).toBe('250px');
+
+    // A shorter window: below has 166 px, less than its 250, so it goes above (the D1 rules at its size).
+    clientSize(1200, 500);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    expect(position()).toEqual({ left: '50px', top: '', bottom: `${500 - 294}px` });
+    expect(popupEl().style.height).toBe('250px');
+    expect(popup.isMoved()).toBe(false);
+
+    // Under 480 px it is the sheet, at the sheet's own size; wider again, the reader's size comes back.
+    clientSize(400, 800);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('sheet');
+    expect(popupEl().style.width).toBe('384px');
+    expect(popupEl().style.height).toBe('');
+    clientSize(1200, 800);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().style.width).toBe('320px');
+    expect(popupEl().style.height).toBe('250px');
+  });
+
+  it('the footer is never clipped: a resize stops at chrome + 80 px, and a re-place grows a size under it', () => {
+    popupHeight(300);
+    const stub = (el: Element, height: () => number) => {
+      Object.defineProperty(el, 'offsetHeight', { configurable: true, get: height });
+      undo.push(() => delete (el as unknown as Record<string, unknown>).offsetHeight);
+    };
+    const footerEl = container.querySelector('.popup-footer') as HTMLElement;
+    stub(header(), () => 44);
+    stub(footerEl, () => (composerEl().hidden ? 51 : 97));
+    explained('EXPL', false);
+    // Top chrome 44 + 2 (borders) = 46, footer 51: the minimum is 46 + 51 + 80 = 177 < 200, so 200 holds.
+    drag(handle(), 428, 324, -1000, -1000);
+    expect(popupEl().style.height).toBe('200px');
+    // The box opens: the footer is 97, the minimum 46 + 97 + 80 = 223, and the popup is placed again.
+    askButton().click();
+    expect(footerMode()).toBe('box');
+    expect(popupEl().style.height).toBe('223px');
+    // Resizing now stops at that minimum too.
+    drag(handle(), 288, 247, -1000, -1000);
+    expect(popupEl().style.height).toBe('223px');
+    expect(popupEl().style.width).toBe('280px');
+  });
+
+  it('a snap back keeps the size the reader gave it (conflict 12); a drag after a resize is moved and kept', () => {
     popupHeight(300);
     popup.open(AT, handlers(), view());
-    drag(handle(), 428, 324, -100, -50);
+    drag(handle(), 428, 324, -100, -50); // 320 × 250
+    expect(popup.isMoved()).toBe(false);
+    drag(header(), 100, 40, 200, 100);
+    expect(popup.isMoved()).toBe(true);
+    expect(position()).toEqual({ left: '210px', top: '126px', bottom: '' });
     expect(popupEl().style.width).toBe('320px');
+    expect(popupEl().style.height).toBe('250px');
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(0); // moved: kept
+
     fire(header(), 'dblclick');
-    expect(popupEl().style.width).toBe('420px');
-    expect(popupEl().style.height).toBe('');
-    expect(popupEl().style.maxHeight).toBe('480px');
+    expect(popup.isMoved()).toBe(false);
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+    expect(popupEl().style.width).toBe('320px');
+    expect(popupEl().style.height).toBe('250px');
+    expect(popupEl().style.maxHeight).toBe('250px');
   });
 
   it('a moved popup keeps its place when the chrome grows (the box opening): the thread gives way', () => {
