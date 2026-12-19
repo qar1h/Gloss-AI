@@ -147,6 +147,7 @@ import {
   type Rect,
 } from './placement';
 import { followAnchor, type FollowAction } from './follow';
+import { REANCHOR_RETRY_MS } from './anchor';
 import { POPUP_STYLE } from './popupStyle';
 import { themeCss, type ThemeName } from './theme';
 
@@ -520,6 +521,13 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   let pendingReason: 'viewport' | 'scroll' | null = null;
   /** A re-place that came during a press on the header or the corner: run once the press ends (M4). */
   let deferredReason: 'viewport' | 'scroll' | null = null;
+  /**
+   * Fix round 2 (N1): a kept popup whose highlight could not be found is placed again once,
+   * REANCHOR_RETRY_MS later, so a highlight back on screen with no scroll after it (the Gemini app
+   * re-renders on send) is followed again. Re-armed only by another failure; cancelled on close and on
+   * a success. A press in progress defers it (M4).
+   */
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** The window edge it is docked to while its highlight is off screen (a kept popup, Task 10); null when not. */
   let docked: 'top' | 'bottom' | null = null;
   /** The side it was last placed on by its highlight: kept while it follows a scroll (spec: no flip). */
@@ -788,7 +796,12 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     // Without a way to read it again (a test, an anchor that never moves), the last anchor stands.
     const now = anchorSource?.reread ? anchorSource.reread(reason === 'viewport' ? { force: true } : undefined) : lastAnchor;
     if (reason === 'scroll' && now && lastAnchor && !docked && movedUnder(now, lastAnchor, SCROLL_SLACK)) return;
-    if (now) lastAnchor = now;
+    if (now) {
+      lastAnchor = now;
+      cancelRetry();
+    } else if (!sheet && isKept()) {
+      armRetry();
+    }
     if (sheet) {
       place();
       return;
@@ -801,6 +814,20 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       userSize,
     );
     reposition(action);
+  }
+
+  /** One trailing re-place after a failed re-anchor (N1), through the normal follow path. */
+  function armRetry(): void {
+    cancelRetry();
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      placeAgain('scroll');
+    }, REANCHOR_RETRY_MS);
+  }
+
+  function cancelRetry(): void {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
   }
 
   /** A scroll, a resize or a zoom: placed again on the next frame, at most once per frame. */
@@ -1409,6 +1436,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     placeFrame = null;
     pendingReason = null;
     deferredReason = null;
+    cancelRetry();
   }
 
   function close(): void {

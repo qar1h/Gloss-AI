@@ -3220,6 +3220,96 @@ describe('popup — following the highlight on scroll (Task 10)', () => {
     expect(position()).toEqual({ left: '50px', top: '', bottom: '8px' });
   });
 
+  describe('fix round 2, N1: one trailing re-place REANCHOR_RETRY_MS after a failure', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
+      popup.close();
+      vi.useRealTimers();
+    });
+
+    function keptLost(): void {
+      popup.open(source(at(100, 120)), handlers(), view());
+      popup.appendChunk('EXPL');
+      popup.markDone();
+      popup.setComposer(THREAD.idle());
+      askButton().click();
+      typeDraft();
+      now = null; // the Gemini app re-rendered on send, and the re-anchor failed
+      scroll();
+      runFrames();
+      expect(popupEl().getAttribute('data-placement')).toBe('docked');
+    }
+
+    it('a failure, no further events, the highlight returns: after the timer the popup follows again', () => {
+      keptLost();
+      const read = reads;
+      now = at(200, 220);
+      vi.advanceTimersByTime(249);
+      runFrames();
+      expect(reads).toBe(read);
+      expect(popupEl().getAttribute('data-placement')).toBe('docked');
+      vi.advanceTimersByTime(1);
+      runFrames();
+      expect(reads).toBe(read + 1);
+      expect(position()).toEqual({ left: '50px', top: '226px', bottom: '' });
+      // Found: nothing more is scheduled.
+      vi.advanceTimersByTime(5000);
+      runFrames();
+      expect(reads).toBe(read + 1);
+    });
+
+    it('no retry loop faster than REANCHOR_RETRY_MS while the highlight stays lost; it re-arms only after another failure', () => {
+      keptLost();
+      const read = reads;
+      for (let i = 1; i <= 3; i++) {
+        vi.advanceTimersByTime(249);
+        runFrames();
+        expect(reads).toBe(read + i - 1);
+        vi.advanceTimersByTime(1);
+        runFrames();
+        expect(reads).toBe(read + i);
+      }
+      expect(closed).toBe(0);
+    });
+
+    it('close cancels the timer', () => {
+      keptLost();
+      const read = reads;
+      popup.close();
+      vi.advanceTimersByTime(1000);
+      runFrames();
+      expect(reads).toBe(read);
+    });
+
+    it('a press in progress when it fires: applied once the press ends (as M4)', () => {
+      keptLost();
+      const read = reads;
+      now = at(200, 220);
+      pointer(header(), 'pointerdown', 100, 20);
+      vi.advanceTimersByTime(250);
+      runFrames();
+      expect(reads).toBe(read);
+      pointer(header(), 'pointerup', 100, 20);
+      runFrames();
+      expect(reads).toBe(read + 1);
+      expect(position()).toEqual({ left: '50px', top: '226px', bottom: '' });
+    });
+
+    it('a fresh popup that closes on a lost highlight arms nothing', () => {
+      popup.open(source(at(100, 120)), handlers(), view());
+      now = null;
+      scroll();
+      runFrames();
+      expect(closed).toBe(1);
+      const read = reads;
+      vi.advanceTimersByTime(1000);
+      runFrames();
+      expect(reads).toBe(read);
+    });
+  });
+
   it('I1: a resize or zoom reads the highlight again with force (a failed re-anchor is retried at once); a scroll does not', () => {
     const calls: Array<{ force?: boolean } | undefined> = [];
     now = at(100, 120);
