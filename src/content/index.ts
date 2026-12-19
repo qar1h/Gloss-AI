@@ -213,6 +213,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
         },
         openSettings: () => openSettingsPage(),
         extensionAlive,
+        currentConversationId: () => requireAdapter().getConversationId(),
         now: Date.now,
       },
       {

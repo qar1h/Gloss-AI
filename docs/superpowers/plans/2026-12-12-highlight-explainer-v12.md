@@ -1255,6 +1255,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-S1: a fresh popup, switch chats in the sidebar: it closes.
 - V12-S2: a kept popup (a follow-up asked), switch: it closes.
 - V12-S3: a moved popup, switch: it closes.
+- V12-S4 (Task 11): after any of S1 to S3, the tab console shows one `[gloss-ai] the chat changed: the popup was closed.` (info level, no ids or text). A popup left open in the same chat for a minute, or through a switch that passes through no id (the Gemini app), is not closed by it. On ChatGPT, a switch from a brand-new chat (its `local-` id) to a saved one closes the popup.
 
 **Errors (section 5); the popup and the console are separate lines:**
 - V12-E1a: a wrong key: the grey banner, the warning icon, the bold sentence, Open settings.

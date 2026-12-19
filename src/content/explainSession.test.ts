@@ -48,7 +48,10 @@ class FakePort implements CallPort {
   postMessage(message: ExplainToBackground): void {
     this.posted.push(message);
   }
-  disconnect(): void {}
+  disconnected = false;
+  disconnect(): void {
+    this.disconnected = true;
+  }
   onMessage = { addListener: (listener: (message: unknown) => void) => void this.messageListeners.push(listener) };
   onDisconnect = { addListener: (listener: () => void) => void this.disconnectListeners.push(listener) };
 
@@ -209,6 +212,10 @@ interface StartOptions {
   /** The extension context at the start (default alive), and what the browser says about the network. */
   alive?: boolean;
   online?: boolean;
+  /** The chat the page shows now (Task 11); the click was in 'chat-1'. Absent: the session is given no way to ask. */
+  currentId?: () => string | null;
+  /** The chat id read at the click (default 'chat-1'). */
+  clickId?: string | null;
 }
 
 function start(options: StartOptions = {}): Harness {
@@ -257,6 +264,7 @@ function start(options: StartOptions = {}): Harness {
     },
     extensionAlive: () => alive,
     online: () => options.online ?? true,
+    currentConversationId: options.currentId,
     record: (p, label) => {
       recorded.push({ prepared: p, label });
       log.push(`record:${label ?? 'no label'}`);
@@ -267,7 +275,7 @@ function start(options: StartOptions = {}): Harness {
     raw: RAW,
     range: {} as Range,
     selectionText: 'pool_pre_ping',
-    conversationId: 'chat-1',
+    conversationId: options.clickId === undefined ? 'chat-1' : options.clickId,
     anchor: ANCHOR,
     theme: options.theme ?? 'light',
   });
@@ -1093,5 +1101,116 @@ describe('startExplainSession — Open settings is never silent (batch A fix, it
     lastBannerAction!.run();
     await flush();
     expect(warn).toHaveBeenCalledWith('[gloss-ai] could not open the settings (unknown):', 'The background did not answer the open-settings request.');
+  });
+});
+
+describe('startExplainSession — closes on an in-app chat switch (v12 Task 11, D4 A)', () => {
+  const INFO_LINE = '[gloss-ai] the chat changed: the popup was closed.';
+  let info: MockInstance;
+  beforeEach(() => {
+    info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+  });
+  afterEach(() => info.mockRestore());
+
+  it('a different chat id closes a fresh popup mid-answer, cancels its call and logs one line without ids', async () => {
+    let current: string | null = 'chat-1';
+    harness = start({ currentId: () => current });
+    await flush();
+    harness.ports[0]!.chunk('partial');
+    vi.advanceTimersByTime(500);
+    expect(log).not.toContain('close');
+    current = 'chat-2';
+    vi.advanceTimersByTime(500);
+    expect(log).toContain('close');
+    expect(harness.ports[0]!.disconnected).toBe(true);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith(INFO_LINE);
+  });
+
+  it('closes a kept popup (a follow-up asked), whatever its state', async () => {
+    let current: string | null = 'chat-1';
+    harness = start({ currentId: () => current });
+    await flush();
+    harness.ports[0]!.answer('First answer');
+    harness.popup.ask('And why?');
+    await flush();
+    expect(harness.ports).toHaveLength(2);
+    current = 'chat-2';
+    vi.advanceTimersByTime(500);
+    expect(log).toContain('close');
+    expect(harness.ports[1]!.disconnected).toBe(true);
+  });
+
+  it('closes a popup showing an error banner or the first-run card', async () => {
+    let current: string | null = 'chat-1';
+    harness = start({ settings: { apiKey: '' }, currentId: () => current });
+    await flush();
+    expect(log.some((line) => line.startsWith('firstRun:'))).toBe(true);
+    current = 'chat-2';
+    vi.advanceTimersByTime(500);
+    expect(log).toContain('close');
+  });
+
+  it('null in between does not close, and the same id after it does not either', async () => {
+    let current: string | null = 'chat-1';
+    harness = start({ currentId: () => current });
+    await flush();
+    current = null;
+    vi.advanceTimersByTime(2000);
+    expect(log).not.toContain('close');
+    current = 'chat-1';
+    vi.advanceTimersByTime(2000);
+    expect(log).not.toContain('close');
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it('a click with no chat id is never closed by the first id that appears (ruling)', async () => {
+    harness = start({ currentId: () => 'chat-9', clickId: null });
+    await flush();
+    vi.advanceTimersByTime(2000);
+    expect(log).not.toContain('close');
+  });
+
+  it('a read that throws counts as null for that tick and warns once per popup', async () => {
+    let throws = true;
+    let current: string | null = 'chat-1';
+    harness = start({
+      currentId: () => {
+        if (throws) throw new Error('adapter is gone');
+        return current;
+      },
+    });
+    await flush();
+    vi.advanceTimersByTime(3000);
+    expect(log).not.toContain('close');
+    expect(warn.mock.calls.filter((call) => String(call[0]).includes('could not read the chat id'))).toHaveLength(1);
+    throws = false;
+    current = 'chat-2';
+    vi.advanceTimersByTime(500);
+    expect(log).toContain('close');
+  });
+
+  it('checks only while the popup is open: nothing is left running after any close', async () => {
+    let reads = 0;
+    harness = start({
+      currentId: () => {
+        reads++;
+        return 'chat-1';
+      },
+    });
+    await flush();
+    vi.advanceTimersByTime(1500);
+    expect(reads).toBe(3);
+    harness.popup.popup.close(); // the reader closes it (x, Escape, an outside click)
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(reads).toBe(3);
+  });
+
+  it('a session given no way to read the chat starts no timer', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.answer('done');
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

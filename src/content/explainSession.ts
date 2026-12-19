@@ -38,6 +38,7 @@ import type { FocalInput, RawFocal } from '@/context/types';
 import type { Settings } from '@/options/storage';
 import { cleanApiKey } from '@/options/apiKey';
 import { browserOnline, describeFailure, type ExplainFailure } from '@/llm/geminiErrors';
+import { CHAT_SWITCH_POLL_MS, isChatSwitch } from './chatSwitch';
 import { ACTION_LABELS, errorCopy, FIRST_RUN } from './errorCopy';
 import { startExplainCall, type CallPort, type ExplainCall } from './explainCall';
 import {
@@ -66,6 +67,11 @@ export interface SessionDeps {
   extensionAlive?: () => boolean;
   /** The browser says it is online (navigator.onLine). Default: navigator's. */
   online?: () => boolean;
+  /**
+   * The chat the page shows right now (Task 11). While the popup is open it is read every 500 ms; a
+   * different, non-null id than at the click closes the popup (chatSwitch.ts). Absent: never checked.
+   */
+  currentConversationId?: () => string | null;
   now: () => number;
 }
 
@@ -98,9 +104,13 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   const extensionAlive = deps.extensionAlive ?? (() => true);
   const online = deps.online ?? browserOnline;
 
+  let chatPoll: ReturnType<typeof setInterval> | null = null;
   const finish = (): void => {
     state.closed = true;
     state.call?.cancel();
+    // Every close path comes through here (the reader's close, an Escape, following's close, a switch).
+    if (chatPoll !== null) clearInterval(chatPoll);
+    chatPoll = null;
   };
 
   /**
@@ -226,6 +236,29 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   );
   popup.setSimplerButton(simplerButtonView(thread));
   popup.setComposer(thread);
+
+  // Task 11 (D4 A): a switch to another chat closes the popup, whatever its state, through the normal
+  // close (the call is cancelled, listeners and timers go). The log line carries no ids or text.
+  const readChatId = deps.currentConversationId;
+  if (readChatId) {
+    let warned = false;
+    chatPoll = setInterval(() => {
+      if (state.closed) return;
+      let current: string | null = null;
+      try {
+        current = readChatId();
+      } catch (error) {
+        // No id this tick, so no switch; said once per popup.
+        if (!warned) {
+          warned = true;
+          console.warn('[gloss-ai] could not read the chat id to watch for a chat switch:', error);
+        }
+      }
+      if (!isChatSwitch(input.conversationId, current)) return;
+      console.info('[gloss-ai] the chat changed: the popup was closed.');
+      popup.close();
+    }, CHAT_SWITCH_POLL_MS);
+  }
 
   /** Reads the settings, prepares the prompt and sends the first explanation as `request`. */
   async function run(request: number): Promise<void> {
