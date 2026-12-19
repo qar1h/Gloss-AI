@@ -13,7 +13,8 @@ const hasSize = (r: { width?: number; height?: number; top: number; bottom: numb
 /**
  * The element the popup may sit beside (G2): the message's element for an assistant ANSWER, else null.
  * A user's bubble is narrow, so "beside" it would be inside the chat column. The role comes from the
- * adapter's SiteMessage, so no selector lives here; every read of the anchor goes through this.
+ * adapter's SiteMessage, so no selector lives here. The click-time anchor (index.ts) and every later read
+ * (anchor.ts `anchorReader`) pass the message rect's element through this one rule.
  */
 export function besideElement(message: { role: 'user' | 'assistant'; element: Element } | null): Element | null {
   return message && message.role === 'assistant' ? message.element : null;

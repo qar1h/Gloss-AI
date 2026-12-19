@@ -88,7 +88,7 @@ describe('placePopup: beside the answer (D1 C)', () => {
   });
 
   it('G2: the live case (1536 wide, the answer ends at 1322, 214 px to its right): below, not over the sidebar', () => {
-    const column = box(0, 3000, 400, 1322);
+    const column = box(0, 3000, 450, 1322); // 450 on its left: enough for the old left-side option (436)
     // A word at the right end of a line, and one near the left of it.
     for (const left of [1250, 450]) {
       const p = placePopup(anchor(300, 320, left, column), { width: 1536, height: 800 }, CHROME);

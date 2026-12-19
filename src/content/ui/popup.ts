@@ -1301,6 +1301,9 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     infoEl.disabled = full === '' || full === short;
     if (infoEl.disabled) setFullShown(false);
     keepPlace();
+    // G2 (review I1): the line may now wrap to two lines (or back to one); the footer is measured again,
+    // so the thread keeps its minimum. Placed again only when it no longer does (like every chrome change).
+    fitChrome();
   }
 
   function setFullShown(shown: boolean): void {

@@ -19,7 +19,7 @@
 
 import type { SiteMessage } from '@/sites/types';
 import { comparePoints, selectedText, type SelectionBoundaries } from '@/sites/formulaSelection';
-import { readAnchor } from './anchorRects';
+import { besideElement, readAnchor } from './anchorRects';
 import type { PopupAnchor } from './placement';
 
 export interface TextAnchor {
@@ -176,7 +176,7 @@ export function anchorReader(
       current = again;
       element = all.find((m) => m.id === saved.messageId)?.element ?? element;
     }
-    // Beside the message only for an answer (G2); the element above is for finding the highlight again.
-    return readAnchor(current, message?.role === 'assistant' ? element : null);
+    // Beside the message only for an answer (G2); `element` above is for finding the highlight again.
+    return readAnchor(current, message && element ? besideElement({ role: message.role, element }) : null);
   };
 }

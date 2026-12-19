@@ -2733,6 +2733,7 @@ describe('popup — moving and resizing (Task 9)', () => {
     // G2 (the user's answer 2): MAX_HEIGHT (560), not this window's 480 and not the 302 px content height.
     expect(savedSizes).toEqual([{ width: 520, height: 560 }]);
     expect(popupEl().style.width).toBe('520px');
+    expect(popupEl().style.maxHeight).toBe('560px'); // anchor top 100 here: 800 - 8 - 126 = 666 of room, so the full 560
     expect(popupEl().style.height).toBe('');
 
     popup.close();
@@ -2963,6 +2964,32 @@ describe('popup — moving and resizing (Task 9)', () => {
     pointer(handle(), 'pointerup', -712, -753);
     expect(popupEl().style.maxHeight).toBe('223px');
     expect(popupEl().style.width).toBe('280px');
+  });
+
+  it('G2 (review I1): a footer line that grows to two lines after open is measured again: the popup is placed again when the thread would fall under its minimum', () => {
+    popupHeight(300);
+    const stub = (el: Element, height: () => number) => {
+      Object.defineProperty(el, 'offsetHeight', { configurable: true, get: height });
+      undo.push(() => delete (el as unknown as Record<string, unknown>).offsetHeight);
+    };
+    const footerEl = container.querySelector('.popup-footer') as HTMLElement;
+    stub(header(), () => 44);
+    // One line (51) for a short context text, two lines (81) for a long one, as at 280 px wide.
+    stub(footerEl, () => (contextText().textContent!.length > 30 ? 81 : 51));
+    // Header 46 + footer 51 + 80 = 177: the room below (800 - 8 - 596 = 196) holds it, so it opens below.
+    popup.open({ anchor: at(570, 590) }, handlers(), view());
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(popupEl().style.maxHeight).toBe('196px');
+    // A short line that still fits on one line changes nothing.
+    popup.setFooter({ short: 'Whole chat', full: 'Whole indexed chat included' });
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    // The long line wraps: 46 + 81 + 80 = 207 > 196, so it is placed again (above, which has the room).
+    popup.setFooter({ short: 'Whole chat · 12 messages indexed · earlier messages may not be loaded', full: 'x' });
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    expect(Number.parseFloat(popupEl().style.maxHeight)).toBeGreaterThanOrEqual(207);
   });
 
   it('a snap back keeps the size (conflict 12); a drag after a resize is moved and kept', () => {
