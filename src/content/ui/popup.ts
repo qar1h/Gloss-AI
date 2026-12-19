@@ -63,7 +63,7 @@
 // footer coming back), it is placed again with the chrome as it is then, so the footer is never
 // clipped. The opened full context text is capped against the popup's height, so the thread keeps
 // MIN_THREAD_HEIGHT (Task 4 review M3). Both re-places go through placeAgain, the one place Task 9's
-// "moved" and Task 10's scroll following gate. Scrolling is not followed yet (Task 10).
+// "moved" and Task 10's scroll following gate.
 //
 // v12 Task 9 (plan section 10; drag.ts): the whole header drags the popup (a six-dot grip at its left
 // is the hint); a press on a header button (Simplify, ×) never does, and a press becomes a drag only
@@ -92,8 +92,20 @@
 // progress, and just after one ends, so the click ending a resize plus a quick click is not a reset).
 // A sheet (below 480 px) has no grip, no drag, no resize, and its own size: it ignores the remembered
 // size and keeps it for later. A moved popup in a window narrowed under 480 px is shown as the sheet
-// and comes back where it was when the window widens. Positions are never remembered. Task 10 reads
-// isMoved() and onMoved().
+// and comes back where it was when the window widens. Positions are never remembered.
+//
+// v12 Task 10 (plan section 4; D3 A; follow.ts, anchor.ts): the popup follows its highlight when the
+// page scrolls. One capture, passive `scroll` listener on `document` while it is open hears every
+// element's scroll, scrollers added later included, so no scroller is ever kept; a scroll inside our own
+// popup never reaches it (checked in Chrome, step 1) and is filtered on the host as well. Each frame with
+// a scroll reads the anchor again (the kept range, re-anchored by its text after a re-render) and does
+// what section 4's table says (followAnchor): a fresh popup follows, keeping its side (no lag: the
+// placement runs in the same frame as the scroll), and closes the normal way once its highlight is off
+// screen or can't be found again; a kept one follows, and docks to the window edge its highlight went off
+// (at its size, horizontally where it was) until the highlight comes back; a moved one stays put; the
+// sheet stays docked. Moves under 2 px are not followed (they add up). A resize or zoom goes through the
+// same table (the D1 rules afresh, no side kept), so a highlight off screen is never placed for. Once
+// moved, a popup stays kept after a snap back (ruling): a snap back or a scroll never closes it.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
@@ -120,6 +132,7 @@ import {
   MAX_HEIGHT_FRACTION,
   MIN_THREAD_HEIGHT,
   SHEET_WIDTH,
+  VIEWPORT_MARGIN,
   heightLimits,
   placePopup,
   popupWidth,
@@ -130,6 +143,7 @@ import {
   type PopupChrome,
   type Rect,
 } from './placement';
+import { followAnchor, type FollowAction } from './follow';
 import { POPUP_STYLE } from './popupStyle';
 import { themeCss, type ThemeName } from './theme';
 
@@ -284,11 +298,20 @@ export interface PopupHandle {
    * forgotten; the size set with the corner is kept (it is remembered, conflict 12).
    */
   snapBack(): void;
+  /**
+   * Carries out what following the highlight decided (follow.ts, Task 10): placed by it, closed (the
+   * normal close: onClose runs, focus goes back), docked to a window edge at its size, or left as it is.
+   * The popup calls it itself on a scroll, a resize or a zoom; nothing happens unless it is open.
+   */
+  reposition(action: FollowAction): void;
   close(): void;
 }
 
-/** How the popup is shown now: a placement (placement.ts), or where the reader moved it. */
-type Shown = Omit<Placement, 'mode'> & { mode: PlacementMode | 'moved' };
+/**
+ * How the popup is shown now: a placement (placement.ts), where the reader moved it, or docked to a
+ * window edge while its highlight is off screen (Task 10, a kept popup).
+ */
+type Shown = Omit<Placement, 'mode'> & { mode: PlacementMode | 'moved' | 'docked' };
 
 /** A small stroked icon in `currentColor`, built with DOM calls. Decorative: its button carries the name. */
 function icon(size: number, shapes: [string, Record<string, string>][]): SVGElement {
@@ -384,6 +407,16 @@ export interface PopupSizeMemory {
 /** A double-click on the corner this soon after a resize ends is the resize's own click plus one: not a reset. */
 const RESET_GUARD_MS = 600;
 
+/** Scrolls that move the highlight less than this (CSS px) since it was placed are not followed (plan section 4). */
+const SCROLL_SLACK = 2;
+
+/** The highlight moved less than `slack` px on every edge between two reads. */
+function movedUnder(a: PopupAnchor, b: PopupAnchor, slack: number): boolean {
+  const r = a.rect;
+  const s = b.rect;
+  return Math.abs(r.top - s.top) < slack && Math.abs(r.bottom - s.bottom) < slack && Math.abs(r.left - s.left) < slack && Math.abs(r.right - s.right) < slack;
+}
+
 export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupSizeMemory): Promise<PopupHandle> {
   let popupEl: HTMLDivElement | null = null;
   let headerEl: HTMLDivElement | null = null;
@@ -474,8 +507,19 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   /** A drag just ended: the click it ends with is not a click. */
   let swallowClick = false;
   let snapTimer: ReturnType<typeof setTimeout> | null = null;
-  /** A re-place waiting for the next frame (a resize or zoom), so it runs at most once per frame. */
+  /** A re-place waiting for the next frame (a scroll, a resize or a zoom), so it runs at most once per frame. */
   let placeFrame: number | null = null;
+  /** Why that frame places it again: a resize or zoom wins over a scroll (the D1 rules afresh). */
+  let pendingReason: 'viewport' | 'scroll' | null = null;
+  /** The window edge it is docked to while its highlight is off screen (a kept popup, Task 10); null when not. */
+  let docked: 'top' | 'bottom' | null = null;
+  /** The side it was last placed on by its highlight: kept while it follows a scroll (spec: no flip). */
+  let followSide: 'side' | 'below' | 'above' | null = null;
+  /**
+   * It was moved at some point since it opened (Task 10 ruling): it stays kept after a snap back, so a
+   * scroll or an outside click never closes a popup the reader has handled.
+   */
+  let everMoved = false;
   /** The visualViewport listened to, kept so the same one is let go. */
   let listenedViewport: VisualViewport | null = null;
 
@@ -604,8 +648,58 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     const measured = measureChrome();
     // At the size set with the corner (its height a maximum; the D1 rules, conflict 12); a sheet has its own.
     placement = placePopup(lastAnchor, viewportSize(document, window), measured.chrome, userSize);
+    placedByHighlight();
+  }
+
+  /** `placement` came from the highlight (placePopup): shown, its side remembered for following, not docked. */
+  function placedByHighlight(): void {
+    if (!placement) return;
+    docked = null;
+    const mode = placement.mode;
+    followSide = mode === 'side' || mode === 'below' || mode === 'above' ? mode : null;
+    show(placement, null);
+    capContextFull(measureChrome());
+  }
+
+  /**
+   * Docked to the `edge` of the window its highlight went off (a kept popup, Task 10): against that
+   * edge, 8 px in, horizontally where it was, at its size (its width; its max height, never under the
+   * chrome + MIN_THREAD_HEIGHT so the footer is never clipped, never past the window minus the margins).
+   */
+  function dock(edge: 'top' | 'bottom'): void {
+    if (!popupEl || !placement) return;
+    const m = VIEWPORT_MARGIN;
+    const viewport = viewportSize(document, window);
+    const measured = measureChrome();
+    const limits = heightLimits(viewport, measured.chrome);
+    const room = Math.max(0, viewport.height - 2 * m);
+    const width = Math.max(0, Math.min(userSize?.width ?? placement.width, viewport.width - 2 * m));
+    const left = Math.max(m, Math.min(placement.left, viewport.width - m - width));
+    const cap = userSize ? Math.min(room, Math.max(userSize.height, limits.minHeight)) : limits.cap;
+    const maxHeight = Math.min(room, cap, Math.max(placement.maxHeight, limits.minHeight));
+    docked = edge;
+    placement = { mode: 'docked', left, width, top: edge === 'top' ? m : null, bottom: edge === 'bottom' ? m : null, maxHeight };
     show(placement, null);
     capContextFull(measured);
+  }
+
+  /** What following decided (follow.ts): placed by the highlight, closed, docked, or left as it is. */
+  function reposition(action: FollowAction): void {
+    if (!popupEl?.classList.contains('visible')) return;
+    switch (action.kind) {
+      case 'place':
+        placement = action.placement;
+        placedByHighlight();
+        return;
+      case 'dock':
+        dock(action.edge);
+        return;
+      case 'close':
+        close();
+        return;
+      case 'stay':
+        return;
+    }
   }
 
   /**
@@ -650,24 +744,61 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   }
 
   /**
-   * Places an open popup again: `viewport` (a resize or zoom) reads the anchor again first; `chrome`
-   * (the chrome outgrew the placement) keeps it. The one place re-placing is gated: a moved popup
-   * (Task 9) stays where the reader put it, only pulled back inside the window, and keeps its size (its
-   * thread gives way to a grown chrome); below 480 px it is shown as the sheet, and comes back where it
-   * was when the window widens. A popup that was only resized is not moved: it is placed by its
-   * highlight, at the size set with the corner (conflict 12). Task 10's scroll following gates here too.
+   * Places an open popup again: `scroll` (Task 10) and `viewport` (a resize or zoom) read the anchor
+   * again first; `chrome` (the chrome outgrew the placement) keeps it. The one place re-placing is gated:
+   * - a moved popup (Task 9) stays where the reader put it, only pulled back inside the window on a
+   *   resize, and keeps its size (its thread gives way to a grown chrome); below 480 px it is shown as
+   *   the sheet, and comes back where it was when the window widens;
+   * - the sheet stays docked on a scroll; a resize or zoom places it again (the D1 rules, Task 8);
+   * - otherwise following decides (follow.ts, section 4's table): placed by the highlight (keeping its
+   *   side on a scroll; the D1 rules afresh on a resize or zoom), closed when it is fresh and the
+   *   highlight is off screen or can't be found again (anchor.ts), docked to the edge when it is kept.
+   *   A highlight that moved less than 2 px since it was placed is not followed (the moves add up).
+   * - the chrome growing re-docks a docked popup, else places it by the last anchor.
+   * A popup that was only resized is not moved: it follows, at the size set with the corner (conflict 12).
    */
-  function placeAgain(reason: 'viewport' | 'chrome'): void {
+  function placeAgain(reason: 'viewport' | 'scroll' | 'chrome'): void {
     if (!popupEl?.classList.contains('visible')) return;
-    if (moved && viewportSize(document, window).width >= SHEET_WIDTH) {
-      placeMoved();
+    const viewport = viewportSize(document, window);
+    if (moved && viewport.width >= SHEET_WIDTH) {
+      if (reason !== 'scroll') placeMoved();
       return;
     }
-    if (reason === 'viewport') {
-      const fresh = anchorSource?.reread?.() ?? null;
-      if (fresh) lastAnchor = fresh;
+    if (reason === 'chrome') {
+      if (docked) dock(docked);
+      else place();
+      return;
     }
-    place();
+    const sheet = viewport.width < SHEET_WIDTH;
+    if (sheet && reason === 'scroll') return; // the sheet stays docked
+    // Without a way to read it again (a test, an anchor that never moves), the last anchor stands.
+    const now = anchorSource?.reread ? anchorSource.reread() : lastAnchor;
+    if (reason === 'scroll' && now && lastAnchor && !docked && movedUnder(now, lastAnchor, SCROLL_SLACK)) return;
+    if (now) lastAnchor = now;
+    if (sheet) {
+      place();
+      return;
+    }
+    const action = followAnchor(
+      now,
+      viewport,
+      { kept: isKept(), moved: false, sheet: false, side: reason === 'scroll' ? followSide : null },
+      measureChrome().chrome,
+      userSize,
+    );
+    reposition(action);
+  }
+
+  /** A scroll, a resize or a zoom: placed again on the next frame, at most once per frame. */
+  function schedule(reason: 'viewport' | 'scroll'): void {
+    if (pendingReason !== 'viewport') pendingReason = reason;
+    if (placeFrame !== null) return;
+    placeFrame = window.requestAnimationFrame(() => {
+      placeFrame = null;
+      const why = pendingReason ?? 'viewport';
+      pendingReason = null;
+      placeAgain(why);
+    });
   }
 
   /** The popup's box on screen now: its placement and its layout height. */
@@ -688,6 +819,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     if (!popupEl) return;
     const was = moved !== null;
     moved = { left: box.left, top: box.top, width: box.right - box.left };
+    everMoved = true;
+    docked = null;
     popupEl.setAttribute('data-moved', 'true');
     placeMoved();
     if (!was) for (const listener of [...movedListeners]) listener();
@@ -789,9 +922,12 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     placeAgain('viewport'); // the anchor read again: the highlight may have moved since
   }
 
-  /** Kept: outside clicks and page Escapes do not close it (v10: something typed or sent; conflict 11: moved). */
+  /**
+   * Kept: outside clicks, page Escapes and scrolls do not close it (v10: something typed or sent;
+   * conflict 11: moved; Task 10 ruling: once moved, still kept after a snap back).
+   */
   function isKept(): boolean {
-    return sticky || moved !== null;
+    return sticky || moved !== null || everMoved;
   }
 
   /** A primary-button press on `el` starts a press of `kind`; it becomes a drag after DRAG_THRESHOLD px. */
@@ -913,11 +1049,19 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
 
   /** A window resize or a zoom: placed again on the next frame, at most once per frame. */
   function onViewportResize(): void {
-    if (placeFrame !== null) return;
-    placeFrame = window.requestAnimationFrame(() => {
-      placeFrame = null;
-      placeAgain('viewport');
-    });
+    schedule('viewport');
+  }
+
+  /**
+   * A scroll anywhere on the page (Task 10): heard by one capture, passive listener on `document`, which
+   * hears every element's scroll, including scrollers added later (the Gemini app adds a second one on
+   * send), so no scroller is ever kept. A scroll inside our own popup is not the page's (step 1 found it
+   * never reaches `document`; filtered on the host as well).
+   */
+  function onPageScroll(event: Event): void {
+    const target = event.target as Node | null;
+    if (hostEl && target && target !== document && hostEl.contains(target)) return;
+    schedule('scroll');
   }
 
   function setScrollTop(top: number): void {
@@ -1233,6 +1377,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     window.addEventListener('resize', onViewportResize);
     listenedViewport = window.visualViewport ?? null;
     listenedViewport?.addEventListener('resize', onViewportResize);
+    document.addEventListener('scroll', onPageScroll, { capture: true, passive: true });
   }
 
   function detachGlobalListeners(): void {
@@ -1241,8 +1386,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     window.removeEventListener('resize', onViewportResize);
     listenedViewport?.removeEventListener('resize', onViewportResize);
     listenedViewport = null;
+    document.removeEventListener('scroll', onPageScroll, { capture: true });
     if (placeFrame !== null) window.cancelAnimationFrame(placeFrame);
     placeFrame = null;
+    pendingReason = null;
   }
 
   function close(): void {
@@ -1522,6 +1669,9 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       // is one (read now: a size saved in another tab applies from this open on).
       endPress();
       moved = null;
+      everMoved = false;
+      docked = null;
+      followSide = null;
       savedSize = resolvePopupSize(sizeMemory?.remembered() ?? null);
       userSize = savedSize ? { ...savedSize } : null;
       resizeEndedAt = Number.NEGATIVE_INFINITY;
@@ -1793,6 +1943,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     },
 
     snapBack,
+    reposition,
 
     close,
   };

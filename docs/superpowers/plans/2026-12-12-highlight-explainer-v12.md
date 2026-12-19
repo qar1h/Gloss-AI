@@ -1080,9 +1080,12 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - `PopupHandle.reposition(action: FollowAction)`;
   - `saveTextAnchor(range: Range, message: SiteMessage): TextAnchor` and `reanchor(anchor: TextAnchor, messages: SiteMessage[]): Range | null` in `src/content/ui/anchor.ts` (section 4, "Sending a message in the chat").
 
-- [ ] **Step 1:** Browser check (Playwright, a hand-built page): does a `document` capture `scroll` listener hear an inner element's scroll, does it hear a scroller added after it was registered, and does it NOT hear a scroll inside the popup's shadow root? Record the result here. If the last part fails, filter on our host.
-- [ ] **Step 2: Failing tests:** section 4's table, and `anchor.test.ts`.
-- [ ] **Step 3:** Implement (capture, passive, at most once per frame, ignore under 2 px; a collapsed or disconnected range is re-anchored once before it counts as off screen; no reference to any scroller is kept). Suite, compile, build. Commit.
+- [x] **Step 1:** Browser check (Playwright, a hand-built page): does a `document` capture `scroll` listener hear an inner element's scroll, does it hear a scroller added after it was registered, and does it NOT hear a scroll inside the popup's shadow root? Record the result here. If the last part fails, filter on our host.
+  - **Result (2026-12-19, Playwright's Chromium 159, a synthetic page, no extension):** a capture, passive `scroll` listener on `document` heard an inner scroller present before it (`inner`), a scroller added after it was registered (`late`), and the window's own scroll (target `document`). A scroll of an element inside an open shadow root (host appended last to `<body>`, as WXT does) was **not** heard by `document` (the scroll event is not composed); a capture listener on the shadow root itself heard it (control). So all three parts hold; the host filter is kept anyway as a cheap guard.
+  - **No lag, checked too:** a `requestAnimationFrame` scheduled from the scroll event ran in the same rendering update as the scroll's dispatch (5 of 5 scrolls), so following is placed in the frame the page scrolled in.
+- [x] **Step 2: Failing tests:** section 4's table, and `anchor.test.ts`.
+- [x] **Step 3:** Implement (capture, passive, at most once per frame, ignore under 2 px; a collapsed or disconnected range is re-anchored once before it counts as off screen; no reference to any scroller is kept). Suite, compile, build. Commit.
+- **Built (2026-12-19), interface notes:** `followAnchor` takes the whole `PopupAnchor` (a placement needs the last line and the message rect), plus the chrome and the remembered size; `state.side` may be null (a resize or zoom: the D1 rules choose afresh; a scroll keeps the side via `placePopup`'s new `keep` argument). `anchorReader(range, message, messages)` in `anchor.ts` is what `index.ts` gives the popup as `reread`. Rulings (report `task-10-report.md`): a highlight that can't be found again counts as off screen, so a fresh popup closes on a resize too (Task 8's "keep the last anchor" is gone); a kept popup with no edge to dock to stays where it is; once moved, a popup stays kept after a snap back; off screen is vertical only.
 
 ### Task 11: Close on chat switch (item 3; D4 A)
 
@@ -1243,6 +1246,9 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-F7: scroll back after docking: it follows again.
 - V12-F8: claude.ai and ChatGPT, a highlight near the top of a chat, send a message in the chat: the page jumps; a fresh popup closes, a kept one docks; neither lands in a corner.
 - V12-F9: the Gemini app, a kept popup (something typed), send a message in the chat: the popup stays beside its highlight while it is on screen, or docks; it never jumps to (0, 0); after the jump it still follows when you scroll (the new scroller is heard).
+- V12-F10: drag a popup away, scroll its highlight off screen, double-click the header: it docks to that edge (it does not close); scroll back: it follows again, and neither the scrolling nor a click on the page closed it.
+- V12-F11: a kept popup, its highlight scrolled just below the window's bottom edge; make the window shorter (or zoom in): the popup docks to the bottom edge, it is never placed for the off-screen highlight. With a fresh popup the same resize closes it.
+- V12-F12: a fresh popup on a long answer: scroll slowly with the wheel and with a trackpad: it moves with the text, no lag, no flip from above to below while above still has room.
 
 **Chat switch (section 3):**
 - V12-S1: a fresh popup, switch chats in the sidebar: it closes.

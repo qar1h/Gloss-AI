@@ -15,6 +15,8 @@ import { createExplainButton } from './ui/explainButton';
 import { createButtonGate } from './ui/buttonGate';
 import { createPopup, type PopupAnchorSource } from './ui/popup';
 import { readAnchor } from './ui/anchorRects';
+import { anchorReader } from './ui/anchor';
+import type { SiteMessage } from '@/sites/types';
 import { readFocalAtClick, whyNotExplainable } from './readFocal';
 import { initPromptDebug, printPrepared, recordPrepared } from './promptDebug';
 import { getAdapter, requireAdapter } from '@/sites';
@@ -164,15 +166,18 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
    * v12 Task 8: the popup's anchor is read now, at the click, not taken from the last selection change
    * (the chat may have scrolled since). A copy of the range is kept (the selection's own range changes
    * with the next selection), with the message's element the adapter returned for the highlight, so a
-   * resize or zoom can read both again. Falls back to the last reported rect if the range has no size.
+   * scroll, resize or zoom can read both again. Falls back to the last reported rect if the range has no
+   * size. Task 10: the highlight's text anchor is saved now too (anchor.ts), so a range the site
+   * collapsed or changed by re-rendering is found again by the message's id among the adapter's messages
+   * (where the popup sits only; never what is read or sent).
    */
-  function popupAnchorAt(selection: SelectionInfo, message: HTMLElement | null): PopupAnchorSource {
+  function popupAnchorAt(selection: SelectionInfo, message: SiteMessage | null): PopupAnchorSource {
     const range = selection.range.cloneRange();
     const { top, bottom, left, right } = selection.rect;
     const last = { top, bottom, left, right };
     return {
-      anchor: readAnchor(range, message) ?? { rect: last, lastLine: last, message: null },
-      reread: () => readAnchor(range, message),
+      anchor: readAnchor(range, message?.element ?? null) ?? { rect: last, lastLine: last, message: null },
+      reread: anchorReader(range, message, () => requireAdapter().getAllMessages()),
     };
   }
 
@@ -185,7 +190,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
     const read = readFocalAtClick(selection.range, selection.text);
     const raw = read?.raw ?? null;
     const theme = themeAt(selection.range.startContainer);
-    const anchor = popupAnchorAt(selection, read?.messageElement ?? null);
+    const anchor = popupAnchorAt(selection, read?.message ?? null);
     if (!raw) {
       // Not inside a message we can read. Say why, if the site can: a click must not end in silence.
       const why = whyNotExplainable(selection.range);

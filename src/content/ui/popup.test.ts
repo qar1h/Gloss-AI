@@ -582,13 +582,13 @@ describe('popup — placement (Task 8)', () => {
     expect(reads).toBe(1);
     expect(popupEl().style.top).toBe('326px');
 
-    // The range is gone (or collapsed): the last anchor is kept, the new window size is used.
+    // Task 10: a highlight that can't be read again (gone, collapsed, not re-anchored) counts as off
+    // screen (plan section 4): a fresh popup closes, never placed by a stale anchor.
     fresh = null;
     clientSize(1200, 300);
     fire(win as unknown as EventTarget, 'resize');
     runFrames();
-    expect(popupEl().getAttribute('data-placement')).toBe('above');
-    expect(popupEl().style.bottom).toBe('8px'); // its top edge: 300 - 6 = 294 is past 300 - 8
+    expect(popup.isOpen()).toBe(false);
   });
 
   it('V12-P9: a zoom change (visualViewport resize) places it again beside or below its highlight', () => {
@@ -3021,5 +3021,304 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(rule('.popup.snapping')).toMatch(/transition:/);
     const reduced = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n  \}/.exec(popupCss)?.[1] ?? '';
     expect(reduced).toMatch(/\.popup\.snapping\s*\{\s*transition:\s*none;?\s*\}/);
+  });
+});
+
+// ---- v12 Task 10: following the highlight on scroll (plan section 4; D3 A) ------------------------
+
+describe('popup — following the highlight on scroll (Task 10)', () => {
+  let frames: Array<(time: number) => void>;
+  let undo: Array<() => void>;
+  /** The highlight as the page has it now: what reread() gives (null: it can't be found). */
+  let now: PopupAnchor | null;
+  let reads: number;
+
+  const header = () => container.querySelector('.popup-header') as HTMLElement;
+  const runFrames = (): void => {
+    for (const frame of frames.splice(0)) frame(0);
+  };
+  const pointer = (target: EventTarget, type: string, x: number, y: number): Event =>
+    fire(target, type, { clientX: x, clientY: y, button: 0, pointerId: 1 });
+  function drag(target: EventTarget, x: number, y: number, dx: number, dy: number): void {
+    pointer(target, 'pointerdown', x, y);
+    pointer(target, 'pointermove', x + dx, y + dy);
+    pointer(target, 'pointerup', x + dx, y + dy);
+  }
+  function clientSize(width: number, height: number): void {
+    const root = doc.documentElement as unknown as Record<string, unknown>;
+    Object.defineProperty(root, 'clientWidth', { configurable: true, get: () => width });
+    Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => height });
+    undo.push(() => {
+      delete root.clientWidth;
+      delete root.clientHeight;
+    });
+  }
+  const position = () => ({ left: popupEl().style.left, top: popupEl().style.top, bottom: popupEl().style.bottom });
+  /** A page scroll: heard by the popup's capture listener on `document`. */
+  const scroll = (target: EventTarget = doc): void => void fire(target, 'scroll');
+  const source = (start: PopupAnchor): PopupAnchorSource => {
+    now = start;
+    return { anchor: start, reread: () => (reads++, now) };
+  };
+  /** Something typed in the box: kept (v10's sticky). */
+  function typeDraft(): void {
+    input().value = 'draft';
+    fire(input(), 'input');
+  }
+
+  beforeEach(() => {
+    frames = [];
+    undo = [];
+    reads = 0;
+    now = null;
+    win.requestAnimationFrame = (callback: (time: number) => void) => frames.push(callback);
+    win.cancelAnimationFrame = (id: number) => {
+      frames[id - 1] = () => undefined;
+    };
+  });
+
+  afterEach(() => {
+    popup.close();
+    for (const step of undo.splice(0).reverse()) step();
+    delete win.requestAnimationFrame;
+    delete win.cancelAnimationFrame;
+  });
+
+  it('one capture, passive scroll listener on document while open; removed on close', () => {
+    const added: Array<[string, unknown]> = [];
+    const removed: Array<[string, unknown]> = [];
+    const add = doc.addEventListener.bind(doc);
+    const remove = doc.removeEventListener.bind(doc);
+    doc.addEventListener = ((type: string, listener: EventListener, options?: unknown) => {
+      added.push([type, options]);
+      add(type, listener, options as AddEventListenerOptions);
+    }) as typeof doc.addEventListener;
+    doc.removeEventListener = ((type: string, listener: EventListener, options?: unknown) => {
+      removed.push([type, options]);
+      remove(type, listener, options as EventListenerOptions);
+    }) as typeof doc.removeEventListener;
+    undo.push(() => {
+      delete (doc as unknown as Record<string, unknown>).addEventListener;
+      delete (doc as unknown as Record<string, unknown>).removeEventListener;
+    });
+    popup.open(source(at(100, 120)), handlers(), view());
+    expect(added.filter(([type]) => type === 'scroll')).toEqual([['scroll', { capture: true, passive: true }]]);
+    popup.close();
+    expect(removed.filter(([type]) => type === 'scroll')).toEqual([['scroll', { capture: true }]]);
+    // Nothing is heard after the close.
+    scroll();
+    expect(frames).toHaveLength(0);
+  });
+
+  it('V12-F1: a fresh popup follows a scroll on the next frame, at most once per frame, keeping its side', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
+    now = at(60, 80);
+    scroll();
+    scroll(doc.body); // an inner scroller: heard too
+    expect(frames).toHaveLength(1);
+    expect(reads).toBe(0);
+    runFrames();
+    expect(reads).toBe(1);
+    expect(position()).toEqual({ left: '50px', top: '86px', bottom: '' });
+    expect(closed).toBe(0);
+  });
+
+  it('scrolls under 2 px are ignored; they add up', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    now = at(99, 119);
+    scroll();
+    runFrames();
+    expect(position().top).toBe('126px');
+    now = at(98, 118); // 2 px from where it was placed
+    scroll();
+    runFrames();
+    expect(position().top).toBe('124px');
+  });
+
+  it('keeps its side: opened above its highlight, it stays above while above has room', () => {
+    popup.open(source(at(740, 760)), handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    now = at(400, 420); // the D1 rules would now put it below
+    scroll();
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    expect(position()).toEqual({ left: '50px', top: '', bottom: `${800 - 394}px` });
+  });
+
+  it('V12-F2: a fresh popup closes when its highlight scrolls off (the normal close: onClose runs)', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    now = at(-60, -40);
+    scroll();
+    runFrames();
+    expect(popup.isOpen()).toBe(false);
+    expect(closed).toBe(1);
+  });
+
+  it('a fresh popup whose highlight can\'t be found (collapsed, not re-anchored) closes: never a jump to (0, 0)', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    now = null;
+    scroll();
+    runFrames();
+    expect(closed).toBe(1);
+  });
+
+  it('V12-F3 / F7: a kept popup docks to the edge it went off, at its size, then follows again when it returns', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    popup.appendChunk('EXPL');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    askButton().click();
+    typeDraft();
+    const { width, maxHeight } = popupEl().style;
+
+    now = at(-60, -40);
+    scroll();
+    runFrames();
+    expect(popup.isOpen()).toBe(true);
+    expect(popupEl().getAttribute('data-placement')).toBe('docked');
+    expect(position()).toEqual({ left: '50px', top: '8px', bottom: '' });
+    expect(popupEl().style.width).toBe(width);
+    expect(popupEl().style.maxHeight).toBe(maxHeight);
+
+    now = at(900, 920);
+    scroll();
+    runFrames();
+    expect(position()).toEqual({ left: '50px', top: '', bottom: '8px' });
+
+    now = at(300, 320); // back on screen: follows again, on its side (below)
+    scroll();
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(position()).toEqual({ left: '50px', top: '326px', bottom: '' });
+    expect(closed).toBe(0);
+  });
+
+  it('a kept popup whose highlight can\'t be found stays where it is', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    popup.appendChunk('EXPL');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    askButton().click();
+    typeDraft();
+    now = null;
+    scroll();
+    runFrames();
+    expect(popup.isOpen()).toBe(true);
+    expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
+  });
+
+  it('a docked popup stays docked when its chrome grows (the box opening)', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    popup.appendChunk('EXPL');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    askButton().click();
+    typeDraft();
+    now = at(-60, -40);
+    scroll();
+    runFrames();
+    expect(popupEl().style.maxHeight).toBe('480px');
+    // The footer grows past what the dock left the thread: placed again, still docked, taller.
+    const footerEl = container.querySelector('.popup-footer') as HTMLElement;
+    Object.defineProperty(footerEl, 'offsetHeight', { configurable: true, get: () => 500 });
+    undo.push(() => delete (footerEl as unknown as Record<string, unknown>).offsetHeight);
+    popup.setFooter({ short: 'a', full: 'a · b' });
+    infoButton().click();
+    expect(popupEl().getAttribute('data-placement')).toBe('docked');
+    expect(position()).toEqual({ left: '50px', top: '8px', bottom: '' });
+    // The chrome now (borders 2; the footer with the full text open counted as 500 - 8 + 8 + one 19 px
+    // line = 519) + MIN_THREAD_HEIGHT 80: the footer is never clipped.
+    expect(popupEl().style.maxHeight).toBe('601px');
+  });
+
+  it('a moved popup stays put on a scroll, on or off screen, and is never re-read for it', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    drag(header(), 100, 140, 200, 100);
+    expect(popup.isMoved()).toBe(true);
+    const put = position();
+    for (const next of [at(50, 70), at(-60, -40), null, at(900, 920)]) {
+      now = next;
+      scroll();
+      runFrames();
+      expect(position()).toEqual(put);
+    }
+    expect(reads).toBe(0);
+    expect(closed).toBe(0);
+  });
+
+  it('a snap back with the highlight off screen docks (never closes), and the popup stays kept', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    drag(header(), 100, 140, 200, 100);
+    now = at(-60, -40);
+    scroll();
+    runFrames();
+    fire(header(), 'dblclick');
+    expect(popup.isMoved()).toBe(false);
+    expect(popup.isOpen()).toBe(true);
+    expect(popupEl().getAttribute('data-placement')).toBe('docked');
+    // Scrolling back towards it never closes it, nor does an outside click (kept once moved).
+    now = at(-30, -10);
+    scroll();
+    runFrames();
+    fire(doc.body, 'pointerdown');
+    expect(closed).toBe(0);
+    now = at(200, 220);
+    scroll();
+    runFrames();
+    expect(position()).toEqual({ left: '50px', top: '226px', bottom: '' });
+  });
+
+  it('the sheet stays docked on a scroll, even off screen', () => {
+    clientSize(400, 700);
+    popup.open(source(at(100, 120)), handlers(), view());
+    expect(popupEl().getAttribute('data-placement')).toBe('sheet');
+    const before = position();
+    for (const next of [at(300, 320), at(-60, -40), null]) {
+      now = next;
+      scroll();
+      runFrames();
+      expect(position()).toEqual(before);
+    }
+    expect(closed).toBe(0);
+  });
+
+  it('V12-F6: a scroll inside our own popup (the thread) is ignored', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    now = at(-60, -40);
+    scroll(thread());
+    expect(frames).toHaveLength(0);
+    expect(closed).toBe(0);
+  });
+
+  it('Task 8 open item: a window resize with the highlight off screen docks a kept popup, never places it by the off-screen highlight', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    popup.appendChunk('EXPL');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    askButton().click();
+    typeDraft();
+    now = at(700, 720);
+    clientSize(1200, 600);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('docked');
+    expect(position()).toEqual({ left: '50px', top: '', bottom: '8px' });
+    // A resize with it on screen: the D1 rules choose afresh (no side kept).
+    now = at(200, 220);
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+  });
+
+  it('a resize and a scroll in one frame: one placement, the resize\'s (the D1 rules afresh)', () => {
+    popup.open(source(at(740, 760)), handlers(), view());
+    now = at(400, 420);
+    scroll();
+    fire(win as unknown as EventTarget, 'resize');
+    expect(frames).toHaveLength(1);
+    runFrames();
+    expect(popupEl().getAttribute('data-placement')).toBe('below');
+    expect(reads).toBe(1);
   });
 });

@@ -1,7 +1,8 @@
 // Reads the popup's anchor (placement.ts) from the page: the selection's rect, its last line, and the
-// rect of the message it is in. Used at click time and again on a resize or zoom (the highlight's
-// screen rect changes with the zoom). The message element is the one the site adapter returned for
-// the highlight, so no selector lives here. Generic Web Platform calls only.
+// rect of the message it is in. Used at click time and again on a scroll, a resize or a zoom (the
+// highlight's screen rect changes with each; Task 10 reads it through anchor.ts's re-anchoring). The
+// message element is the one the site adapter returned for the highlight, so no selector lives here.
+// Generic Web Platform calls only.
 
 import type { PopupAnchor, Rect } from './placement';
 

@@ -121,12 +121,18 @@ export function heightLimits(
  * window minus the margins, and that height as its MAXIMUM height (a short answer stays short), never
  * under the chrome + MIN_THREAD_HEIGHT (the footer is never clipped) and never past the window minus the
  * margins. Clamping is for this placement only; the size given is not changed. A sheet ignores it.
+ *
+ * With `keep` (Task 10: a popup following its highlight on a scroll keeps its side, spec "no lag"), a
+ * popup below or above its highlight stays on that side while that side has the popup's minimum height,
+ * so a scroll never flips it; when it doesn't, the D1 rules choose as usual. Beside the answer needs no
+ * help: a vertical scroll doesn't change the margin beside the message.
  */
 export function placePopup(
   anchor: PopupAnchor,
   viewport: { width: number; height: number },
   chrome: PopupChrome,
   size: { width: number; height: number } | null = null,
+  keep: PlacementMode | null = null,
 ): Placement {
   const m = VIEWPORT_MARGIN;
   const { minHeight } = heightLimits(viewport, chrome);
@@ -149,34 +155,43 @@ export function placePopup(
 
   const width = size ? Math.max(0, Math.min(size.width, viewport.width - 2 * m)) : popupWidth(viewport.width);
   const cap = capped(MAX_HEIGHT_FRACTION, MAX_HEIGHT);
+  const left = clamp(anchor.rect.left, m, viewport.width - width - m);
+
+  // Below the highlight's last line, or above it (anchored by its bottom edge), when that side has the minimum.
+  const below = (): Placement | null => {
+    // Clamped to the viewport, so a highlight that runs off screen still gets an on-screen popup.
+    const belowTop = Math.max(m, anchor.lastLine.bottom + ANCHOR_GAP);
+    const roomBelow = viewport.height - m - belowTop;
+    return roomBelow >= minHeight ? { mode: 'below', left, width, top: belowTop, bottom: null, maxHeight: Math.min(cap, roomBelow) } : null;
+  };
+  const above = (): Placement | null => {
+    const aboveEdge = Math.min(viewport.height - m, anchor.rect.top - ANCHOR_GAP);
+    const roomAbove = aboveEdge - m;
+    return roomAbove >= minHeight
+      ? { mode: 'above', left, width, top: null, bottom: viewport.height - aboveEdge, maxHeight: Math.min(cap, roomAbove) }
+      : null;
+  };
+
+  const kept = keep === 'below' ? below() : keep === 'above' ? above() : null;
+  if (kept) return kept;
 
   // D1 C: beside the answer, right side first, when its margin holds the popup and 8 px either side.
   const message = anchor.message;
   if (message) {
     const needed = width + 2 * m;
-    const left =
+    const sideLeft =
       viewport.width - message.right >= needed ? message.right + m : message.left >= needed ? message.left - m - width : null;
-    if (left !== null) {
+    if (sideLeft !== null) {
       const top = Math.max(m, anchor.rect.top);
-      if (viewport.height - m - top >= cap) return { mode: 'side', left, width, top, bottom: null, maxHeight: cap };
+      if (viewport.height - m - top >= cap) return { mode: 'side', left: sideLeft, width, top, bottom: null, maxHeight: cap };
       // Near the bottom: its bottom edge level with the highlight's, growing upward, kept on screen.
       const edge = Math.min(viewport.height - m, Math.max(anchor.rect.bottom, m + cap));
-      return { mode: 'side', left, width, top: null, bottom: viewport.height - edge, maxHeight: cap };
+      return { mode: 'side', left: sideLeft, width, top: null, bottom: viewport.height - edge, maxHeight: cap };
     }
   }
 
-  const left = clamp(anchor.rect.left, m, viewport.width - width - m);
-  // Clamped to the viewport, so a highlight that runs off screen still gets an on-screen popup.
-  const belowTop = Math.max(m, anchor.lastLine.bottom + ANCHOR_GAP);
-  const roomBelow = viewport.height - m - belowTop;
-  if (roomBelow >= minHeight) {
-    return { mode: 'below', left, width, top: belowTop, bottom: null, maxHeight: Math.min(cap, roomBelow) };
-  }
-  const aboveEdge = Math.min(viewport.height - m, anchor.rect.top - ANCHOR_GAP);
-  const roomAbove = aboveEdge - m;
-  if (roomAbove >= minHeight) {
-    return { mode: 'above', left, width, top: null, bottom: viewport.height - aboveEdge, maxHeight: Math.min(cap, roomAbove) };
-  }
+  const next = below() ?? above();
+  if (next) return next;
   // Neither side has the minimum (a selection taller than the screen, or a very short window).
   return { mode: 'overlay', left, width, top: m, bottom: null, maxHeight: cap };
 }

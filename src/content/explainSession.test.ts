@@ -131,6 +131,11 @@ function fakePopup() {
     isMoved: () => false,
     onMoved: () => () => undefined,
     snapBack: () => undefined,
+    // Like the real popup: following's close is the normal close (Task 10).
+    reposition: (action) => {
+      log.push(`reposition:${action.kind}`);
+      if (action.kind === 'close') popup.close();
+    },
     isOpen: () => handlers !== null,
     // Like the real popup: closing runs the open session's onClose once.
     close: () => {
@@ -511,6 +516,19 @@ describe('startExplainSession', () => {
     expect(log.filter((line) => line === 'close')).toHaveLength(1);
     harness.ports[0]!.answer('late');
     expect(log).not.toContain('appendChunk:late');
+  });
+
+  it('Task 10: a scroll that takes a fresh popup\'s highlight off screen closes it the normal way, and cancels its call', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.chunk('partial');
+    harness.popup.popup.reposition({ kind: 'close' });
+    expect(log.filter((line) => line === 'close')).toHaveLength(1);
+    harness.ports[0]!.answer(' late');
+    expect(log).not.toContain('appendChunk: late');
+    expect(log).not.toContain('markDone');
+    harness.session.close(); // already closed: nothing more
+    expect(log.filter((line) => line === 'close')).toHaveLength(1);
   });
 
   it('the prompt is recorded only after the call connected', async () => {

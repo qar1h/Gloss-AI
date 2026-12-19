@@ -62,7 +62,7 @@ export function keyStep(key: string): { dx: number; dy: number } | null {
 }
 
 /** Whether a popup shown this way can be dragged, moved by keys or resized: anything but the sheet. */
-export function canDrag(mode: PlacementMode | 'moved'): boolean {
+export function canDrag(mode: PlacementMode | 'moved' | 'docked'): boolean {
   return mode !== 'sheet';
 }
 

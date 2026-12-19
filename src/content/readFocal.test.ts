@@ -86,6 +86,7 @@ describe('readFocalAtClick: the message element for placement', () => {
     state.message = { id: '3', role: 'assistant', element };
     const read = readFocalAtClick(range, 'words');
     expect(read?.messageElement).toBe(element);
+    expect(read?.message).toBe(state.message); // Task 10: its id, to find the highlight again
     expect(read?.raw).toEqual(readRawFocal(range, 'words'));
     expect(state.seen).toHaveLength(2); // one lookup per call
   });
