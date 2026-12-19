@@ -38,7 +38,7 @@ import type { FocalInput, RawFocal } from '@/context/types';
 import type { Settings } from '@/options/storage';
 import { cleanApiKey } from '@/options/apiKey';
 import { browserOnline, describeFailure, type ExplainFailure } from '@/llm/geminiErrors';
-import { CHAT_SWITCH_POLL_MS, isChatSwitch } from './chatSwitch';
+import { watchChatSwitch } from './chatSwitch';
 import { ACTION_LABELS, errorCopy, FIRST_RUN } from './errorCopy';
 import { startExplainCall, type CallPort, type ExplainCall } from './explainCall';
 import {
@@ -104,13 +104,12 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   const extensionAlive = deps.extensionAlive ?? (() => true);
   const online = deps.online ?? browserOnline;
 
-  let chatPoll: ReturnType<typeof setInterval> | null = null;
+  let stopChatWatch: () => void = () => undefined;
   const finish = (): void => {
     state.closed = true;
     state.call?.cancel();
     // Every close path comes through here (the reader's close, an Escape, following's close, a switch).
-    if (chatPoll !== null) clearInterval(chatPoll);
-    chatPoll = null;
+    stopChatWatch();
   };
 
   /**
@@ -241,23 +240,16 @@ export function startExplainSession(deps: SessionDeps, input: SessionInput): Exp
   // close (the call is cancelled, listeners and timers go). The log line carries no ids or text.
   const readChatId = deps.currentConversationId;
   if (readChatId) {
-    let warned = false;
-    chatPoll = setInterval(() => {
-      if (state.closed) return;
-      let current: string | null = null;
-      try {
-        current = readChatId();
-      } catch (error) {
-        // No id this tick, so no switch; said once per popup.
-        if (!warned) {
-          warned = true;
-          console.warn('[gloss-ai] could not read the chat id to watch for a chat switch:', error);
-        }
-      }
-      if (!isChatSwitch(input.conversationId, current)) return;
-      console.info('[gloss-ai] the chat changed: the popup was closed.');
-      popup.close();
-    }, CHAT_SWITCH_POLL_MS);
+    stopChatWatch = watchChatSwitch({
+      clickId: input.conversationId,
+      readId: readChatId,
+      // The session's own finish first, so the call and the poll are released even if the popup's
+      // close turns out to be a no-op (review M2); then the normal close.
+      onSwitch: () => {
+        finish();
+        popup.close();
+      },
+    });
   }
 
   /** Reads the settings, prepares the prompt and sends the first explanation as `request`. */

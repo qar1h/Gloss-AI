@@ -36,6 +36,7 @@ import { EXPLAIN_PORT_NAME } from '@/messaging/types';
 import { openSettingsPage } from './openSettings';
 import type { CallPort } from './explainCall';
 import { startExplainSession } from './explainSession';
+import { openReasonPopup } from './reasonPopup';
 import { pickTheme, type ThemeName, type ThemeSetting } from './ui/theme';
 import { readBackgroundLayers } from './ui/cssColor';
 
@@ -195,8 +196,15 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
       // Not inside a message we can read. Say why, if the site can: a click must not end in silence.
       const why = whyNotExplainable(selection.range);
       if (why) {
-        popup.open(anchor, { onClose: () => undefined }, { theme, quote: selection.text });
-        popup.showInfo(why); // information, not a failure (batch A fix, item 7)
+        // Task 11 (fix round 1, M1): it closes on a chat switch too (reasonPopup.ts).
+        openReasonPopup(popup, {
+          anchor,
+          theme,
+          quote: selection.text,
+          reason: why,
+          clickId: requireAdapter().getConversationId(),
+          readId: () => requireAdapter().getConversationId(),
+        });
       }
       return;
     }

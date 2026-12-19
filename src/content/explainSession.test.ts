@@ -85,6 +85,8 @@ function fakePopup() {
   let sentAny = false;
   const popup: PopupHandle = {
     open: (anchor, next, view) => {
+      // Like the real popup: opening over an open one closes it properly first (its onClose runs).
+      if (handlers) popup.close();
       openedAnchors.push(anchor);
       handlers = next;
       sentAny = false;
@@ -1205,6 +1207,51 @@ describe('startExplainSession — closes on an in-app chat switch (v12 Task 11, 
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(5000);
     expect(reads).toBe(3);
+  });
+
+  it('a popup whose close does nothing is still released: the poll stops and the line is logged once (review M2)', async () => {
+    let current: string | null = 'chat-1';
+    harness = start({ currentId: () => current });
+    await flush();
+    harness.popup.popup.close = () => void log.push('close-noop');
+    current = 'chat-2';
+    vi.advanceTimersByTime(5000);
+    expect(log.filter((line) => line === 'close-noop')).toHaveLength(1);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(harness.ports[0]!.disconnected).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a second session opened over the first clears the first one\'s poll', async () => {
+    const popup = fakePopup();
+    const reads = { first: 0, second: 0 };
+    const make = (which: 'first' | 'second') =>
+      startExplainSession(
+        {
+          popup: popup.popup,
+          connect: () => new FakePort(),
+          getSettings: async () => SETTINGS,
+          prepare: async (_id, focal) => prepared(focal),
+          record: () => undefined,
+          openSettings: async () => undefined,
+          currentConversationId: () => {
+            reads[which]++;
+            return 'chat-1';
+          },
+          now: () => 0,
+        },
+        { raw: RAW, range: {} as Range, selectionText: 'x', conversationId: 'chat-1', anchor: ANCHOR, theme: 'light' },
+      );
+    const first = make('first');
+    vi.advanceTimersByTime(1000);
+    expect(reads.first).toBe(2);
+    const second = make('second');
+    vi.advanceTimersByTime(1000);
+    expect(reads.first).toBe(2); // stopped when the second popup opened over it
+    expect(reads.second).toBe(2);
+    first.close();
+    second.close();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('a session given no way to read the chat starts no timer', async () => {
