@@ -12,8 +12,9 @@ const hasSize = (r: { width?: number; height?: number; top: number; bottom: numb
 
 /**
  * The anchor as it is now, or null when the range can no longer place anything (collapsed, its text
- * gone from the page, or no size): the caller then keeps the anchor it had. A message element that
- * left the page gives no message rect (the popup then goes below or above, never beside a stale box).
+ * gone from the page, or no size): since Task 10 that counts as off screen (follow.ts; anchor.ts tries
+ * to find the highlight again first). A message element that left the page gives no message rect (the
+ * popup then goes below or above, never beside a stale box).
  */
 export function readAnchor(range: Range, message: Element | null): PopupAnchor | null {
   if (range.collapsed || !range.startContainer.isConnected) return null;

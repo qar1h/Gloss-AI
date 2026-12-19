@@ -74,9 +74,24 @@ describe('followAnchor: edges and the cases the table implies', () => {
     zero.lastLine.right = 0;
     expect(follow(zero, FRESH)).toEqual({ kind: 'close' });
     expect(follow(null, FRESH)).toEqual({ kind: 'close' });
-    // Kept, with no edge to dock to: it stays where it is.
-    expect(follow(zero, KEPT)).toEqual({ kind: 'stay' });
-    expect(follow(null, KEPT)).toEqual({ kind: 'stay' });
+  });
+
+  it('M2 (controller ruling): a kept popup whose highlight can\'t be found docks: to the edge it was last seen going off, else the nearer edge', () => {
+    const zero = { rect: box(0, 0, 0), lastLine: box(0, 0, 0), message: null };
+    zero.rect.right = 0;
+    zero.lastLine.right = 0;
+    const kept = (lastKnown: Rect | null): FollowState => ({ ...KEPT, lastKnown });
+    expect(follow(null, kept(box(-60, -40)))).toEqual({ kind: 'dock', edge: 'top' });
+    expect(follow(null, kept(box(820, 840)))).toEqual({ kind: 'dock', edge: 'bottom' });
+    // Last seen on screen: the edge nearer to where it was.
+    expect(follow(zero, kept(box(100, 120)))).toEqual({ kind: 'dock', edge: 'top' });
+    expect(follow(null, kept(box(600, 620)))).toEqual({ kind: 'dock', edge: 'bottom' });
+    // Nothing ever seen (not reachable from the popup, which always has the click's anchor): the top.
+    expect(follow(null, kept(null))).toEqual({ kind: 'dock', edge: 'top' });
+    expect(follow(null, KEPT)).toEqual({ kind: 'dock', edge: 'top' });
+    // Moved still stays put; fresh still closes.
+    expect(follow(null, { ...MOVED_KEPT, lastKnown: box(820, 840) })).toEqual({ kind: 'stay' });
+    expect(follow(null, { ...FRESH, lastKnown: box(100, 120) })).toEqual({ kind: 'close' });
   });
 
   it('a kept or moved popup is never closed by a scroll (Review Focus 1)', () => {

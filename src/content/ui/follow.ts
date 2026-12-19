@@ -13,8 +13,9 @@
 //   cut by an edge is on screen. Only the vertical counts: the chats scroll vertically, and a placement
 //   keeps the popup inside the window sideways anyway.
 // - A null anchor (the range collapsed or left the page and could not be found again, anchor.ts) or one
-//   with no size counts as off screen, never as a jump to (0, 0). A kept popup with no edge to dock to
-//   stays where it is.
+//   with no size counts as off screen, never as a jump to (0, 0). A kept popup then docks (controller
+//   ruling, Task 10 fix round 1, M2): to the edge the highlight was last seen going off, else the edge
+//   nearer where it was last seen (`lastKnown`), else the top.
 // - A kept or moved popup is never closed by a scroll (Review Focus 1).
 
 import { placePopup, type Placement, type PopupAnchor, type PopupChrome, type Rect } from './placement';
@@ -29,6 +30,8 @@ export interface FollowState {
   sheet: boolean;
   /** The side it is on, kept while following; null (a resize or zoom, or none yet): the D1 rules choose. */
   side: 'side' | 'below' | 'above' | null;
+  /** Where the highlight was last read with a size (the popup's last anchor): where a lost one is docked by. */
+  lastKnown?: Rect | null;
 }
 
 export type FollowAction =
@@ -58,5 +61,14 @@ export function followAnchor(
   const where = whereIs(anchor?.rect ?? null, viewport);
   if (where === 'on' && anchor) return { kind: 'place', placement: placePopup(anchor, viewport, chrome, size, state.side) };
   if (!state.kept) return { kind: 'close' };
-  return where === 'top' || where === 'bottom' ? { kind: 'dock', edge: where } : { kind: 'stay' };
+  if (where === 'top' || where === 'bottom') return { kind: 'dock', edge: where };
+  return { kind: 'dock', edge: lostEdge(state.lastKnown ?? null, viewport) };
+}
+
+/** The edge a highlight that can't be found is docked to: the one it went off, else the nearer one. */
+function lostEdge(last: Rect | null, viewport: { height: number }): 'top' | 'bottom' {
+  const seen = whereIs(last, viewport);
+  if (seen === 'top' || seen === 'bottom') return seen;
+  if (!last || seen === 'unknown') return 'top';
+  return (last.top + last.bottom) / 2 > viewport.height / 2 ? 'bottom' : 'top';
 }

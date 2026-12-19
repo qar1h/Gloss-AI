@@ -10,12 +10,15 @@
 // messages (no selector here) and a new range is built: at the saved offset if the text is there,
 // else at the text's ONE occurrence in the message. No match, or more than one, means "off screen":
 // never a guess at which one. The new range is kept, so this runs once per re-render, not per frame.
+// A failed re-anchor is not retried for REANCHOR_RETRY_MS (Task 10 fix round 1, I1), unless the read is
+// forced (a resize or zoom); a success clears that. The per-read check walks the source message's text
+// only, never a wider common ancestor (M3).
 //
 // This drives only WHERE THE POPUP SITS, never what is read or sent (CLAUDE.md: a site signal that
 // might misfire may only drive a note or the look). A misfire costs a popup in the wrong place.
 
 import type { SiteMessage } from '@/sites/types';
-import { selectedText, type SelectionBoundaries } from '@/sites/formulaSelection';
+import { comparePoints, selectedText, type SelectionBoundaries } from '@/sites/formulaSelection';
 import { readAnchor } from './anchorRects';
 import type { PopupAnchor } from './placement';
 
@@ -27,6 +30,9 @@ export interface TextAnchor {
   /** Where that text starts in the concatenation of the message element's text nodes. */
   offset: number;
 }
+
+/** After a failed re-anchor, scroll frames within this many ms don't ask again (I1). */
+export const REANCHOR_RETRY_MS = 250;
 
 /** The parts of a Range read here (a browser Range has them all). */
 export type RangeBoundaries = SelectionBoundaries & { collapsed: boolean };
@@ -40,8 +46,26 @@ function textNodesOf(root: Node): Text[] {
   return out;
 }
 
+/**
+ * The range's boundaries clipped to `element` (M3): a boundary outside it moves to the element's start or
+ * end, and the common ancestor is never wider than the element, so only its text nodes are walked. A
+ * range wholly before or after the element is empty (both boundaries at the same place).
+ */
+function clipTo(range: SelectionBoundaries, element: Node): SelectionBoundaries {
+  const end = element.childNodes.length;
+  const clip = (node: Node, offset: number): [Node, number] => {
+    if (element.contains(node)) return [node, offset];
+    return comparePoints(node, offset, element, 0) < 0 ? [element, 0] : [element, end];
+  };
+  const [startContainer, startOffset] = clip(range.startContainer, range.startOffset);
+  const [endContainer, endOffset] = clip(range.endContainer, range.endOffset);
+  const inside = element.contains(range.commonAncestorContainer) && startContainer === range.startContainer && endContainer === range.endContainer;
+  return { startContainer, startOffset, endContainer, endOffset, commonAncestorContainer: inside ? range.commonAncestorContainer : element };
+}
+
 /** The range's selected text nodes that lie inside `element`, with the part of each that is selected. */
-function selectedInside(range: SelectionBoundaries, element: Node): { node: Text; text: string; from: number }[] {
+function selectedInside(whole: SelectionBoundaries, element: Node): { node: Text; text: string; from: number }[] {
+  const range = clipTo(whole, element);
   return selectedText(range)
     .filter(({ node }) => element.contains(node))
     .map(({ node, text }) => ({ node, text, from: node === range.startContainer ? range.startOffset : 0 }));
@@ -117,21 +141,38 @@ function stillHolds(range: RangeBoundaries, element: Node, text: string): boolea
  * highlight can't be placed (off screen). Without a message (a selection no message holds), the range
  * alone, as before.
  */
-export function anchorReader(range: Range, message: SiteMessage | null, messages: () => SiteMessage[]): () => PopupAnchor | null {
+export function anchorReader(
+  range: Range,
+  message: SiteMessage | null,
+  messages: () => SiteMessage[],
+  now: () => number = Date.now,
+): (options?: { force?: boolean }) => PopupAnchor | null {
   const saved = message ? saveTextAnchor(range, message) : null;
   let current = range;
   let element: HTMLElement | null = message?.element ?? null;
-  return () => {
+  /** When the last re-anchor failed; null after a success (or none yet). */
+  let failedAt: number | null = null;
+  let warned = false;
+  return (options) => {
     if (saved?.text && element && !stillHolds(current, element, saved.text)) {
+      // Not found a moment ago and nothing forces a look: still off screen, the messages not asked (I1).
+      if (failedAt !== null && !options?.force && now() - failedAt < REANCHOR_RETRY_MS) return null;
       let all: SiteMessage[];
       try {
         all = messages();
       } catch (error) {
-        console.warn('[gloss-ai] could not read the messages to find the highlight again:', error);
+        failedAt = now();
+        // Once per popup, not per frame (M7). The error only: never the highlight's text.
+        if (!warned) console.warn('[gloss-ai] could not read the messages to find the highlight again:', error);
+        warned = true;
         return null;
       }
       const again = reanchor(saved, all);
-      if (!again) return null;
+      if (!again) {
+        failedAt = now();
+        return null;
+      }
+      failedAt = null;
       current = again;
       element = all.find((m) => m.id === saved.messageId)?.element ?? element;
     }

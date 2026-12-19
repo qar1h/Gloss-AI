@@ -3194,7 +3194,7 @@ describe('popup — following the highlight on scroll (Task 10)', () => {
     expect(closed).toBe(0);
   });
 
-  it('a kept popup whose highlight can\'t be found stays where it is', () => {
+  it('M2: a kept popup whose highlight can\'t be found docks to the edge nearer where it was last seen', () => {
     popup.open(source(at(100, 120)), handlers(), view());
     popup.appendChunk('EXPL');
     popup.markDone();
@@ -3205,7 +3205,64 @@ describe('popup — following the highlight on scroll (Task 10)', () => {
     scroll();
     runFrames();
     expect(popup.isOpen()).toBe(true);
+    expect(popupEl().getAttribute('data-placement')).toBe('docked');
+    expect(position()).toEqual({ left: '50px', top: '8px', bottom: '' });
+    // Seen going off the bottom, then lost: the bottom edge.
+    now = at(600, 620);
+    scroll();
+    runFrames();
+    now = at(900, 920);
+    scroll();
+    runFrames();
+    now = null;
+    scroll();
+    runFrames();
+    expect(position()).toEqual({ left: '50px', top: '', bottom: '8px' });
+  });
+
+  it('I1: a resize or zoom reads the highlight again with force (a failed re-anchor is retried at once); a scroll does not', () => {
+    const calls: Array<{ force?: boolean } | undefined> = [];
+    now = at(100, 120);
+    popup.open({ anchor: at(100, 120), reread: (options) => (calls.push(options), now) }, handlers(), view());
+    scroll();
+    runFrames();
+    fire(win as unknown as EventTarget, 'resize');
+    runFrames();
+    expect(calls).toEqual([undefined, { force: true }]);
+  });
+
+  it('M4: no re-place while the corner is being dragged; the latest follow is applied once the gesture ends', () => {
+    const handle = () => container.querySelector('.popup-resize') as HTMLElement;
+    popup.open(source(at(100, 120)), handlers(), view());
+    pointer(handle(), 'pointerdown', 428, 300);
+    pointer(handle(), 'pointermove', 400, 280); // a resize in progress
+    const during = popupEl().getAttribute('style');
+    now = at(60, 80);
+    scroll();
+    runFrames();
+    expect(popupEl().getAttribute('style')).toBe(during);
+    expect(reads).toBe(0);
+    now = at(40, 60);
+    scroll();
+    runFrames();
+    expect(reads).toBe(0);
+    pointer(handle(), 'pointerup', 400, 280);
+    runFrames();
+    expect(reads).toBe(1);
+    expect(position()).toEqual({ left: '50px', top: '66px', bottom: '' });
+    expect(closed).toBe(0);
+  });
+
+  it('M4: the same for a press on the header (a drag or a click about to be one)', () => {
+    popup.open(source(at(100, 120)), handlers(), view());
+    pointer(header(), 'pointerdown', 100, 140);
+    now = at(60, 80);
+    scroll();
+    runFrames();
     expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
+    pointer(header(), 'pointerup', 100, 140);
+    runFrames();
+    expect(position()).toEqual({ left: '50px', top: '86px', bottom: '' });
   });
 
   it('a docked popup stays docked when its chrome grows (the box opening)', () => {

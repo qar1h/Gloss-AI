@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseHTML } from 'linkedom';
 import type { SiteMessage } from '@/sites/types';
-import { anchorReader, rangeText, reanchor, saveTextAnchor, type TextAnchor } from './anchor';
+import { REANCHOR_RETRY_MS, anchorReader, rangeText, reanchor, saveTextAnchor, type TextAnchor } from './anchor';
 
 let doc: Document;
 
@@ -216,33 +216,101 @@ describe('anchorReader: the range the popup follows', () => {
     expect(asked).toBe(1);
   });
 
-  it('the highlight can\'t be found again: null (off screen), and it is tried again on the next read', () => {
+  it('I1: the highlight can\'t be found again: null (off screen), retried at most once per REANCHOR_RETRY_MS, or when forced (a resize or zoom)', () => {
+    expect(REANCHOR_RETRY_MS).toBe(250);
     const m = message('1', '<p>refraction</p>');
     const t = textNodes(m.element)[0]!;
     let asked = 0;
-    const read = anchorReader(asRange(fakeRange([t, 0], [t, 10])), m, () => (asked++, []));
+    let found: SiteMessage[] = [];
+    let clock = 1000;
+    const read = anchorReader(asRange(fakeRange([t, 0], [t, 10])), m, () => (asked++, found), () => clock);
     m.element.innerHTML = '<p>refraction</p>';
     expect(read()).toBeNull();
+    expect(asked).toBe(1);
+    // A burst of scroll frames: not asked again.
+    for (const at of [1016, 1033, 1100, 1249]) {
+      clock = at;
+      expect(read()).toBeNull();
+    }
+    expect(asked).toBe(1);
+    // A resize or zoom asks at once.
+    expect(read({ force: true })).toBeNull();
+    expect(asked).toBe(2);
+    clock = 1249 + 249;
     expect(read()).toBeNull();
     expect(asked).toBe(2);
+    clock = 1249 + 250;
+    found = [m]; // back on the page
+    expect(read()?.rect.top).toBe(100);
+    expect(asked).toBe(3);
+    // A success clears the throttle: the next re-render is re-anchored at once.
+    m.element.innerHTML = '<p>refraction</p>';
+    clock += 1;
+    expect(read()?.rect.top).toBe(100);
+    expect(asked).toBe(4);
   });
 
-  it('reading the messages throws: null (off screen), logged', () => {
+  it('M7: reading the messages throws: null (off screen), logged once per popup', () => {
     const m = message('1', '<p>refraction</p>');
     const t = textNodes(m.element)[0]!;
-    const read = anchorReader(asRange(fakeRange([t, 0], [t, 10])), m, () => {
-      throw new Error('no adapter');
-    });
+    let clock = 0;
+    const read = anchorReader(
+      asRange(fakeRange([t, 0], [t, 10])),
+      m,
+      () => {
+        throw new Error('no adapter');
+      },
+      () => clock,
+    );
     m.element.innerHTML = '<p>refraction</p>';
     const warn = console.warn;
     const warnings: unknown[] = [];
     console.warn = (...args: unknown[]) => void warnings.push(args[0]);
     try {
       expect(read()).toBeNull();
+      clock = 1000;
+      expect(read()).toBeNull();
+      expect(read({ force: true })).toBeNull();
     } finally {
       console.warn = warn;
     }
+    expect(warnings).toHaveLength(1);
     expect(String(warnings[0])).toMatch(/^\[gloss-ai\]/);
+  });
+
+  it('M3: the per-read check walks only the source message, never a wider common ancestor', () => {
+    const before = doc.createElement('p');
+    before.textContent = 'before';
+    doc.body.append(before);
+    const m = message('1', '<p>inside text</p>');
+    for (let i = 0; i < 5; i++) {
+      const other = doc.createElement('p');
+      other.textContent = `other message ${i}`;
+      doc.body.append(other);
+    }
+    // A range that starts outside the message: its common ancestor is the whole page.
+    const range = fakeRange([before.firstChild!, 2], [textNodes(m.element)[0]!, 6]);
+    expect(range.commonAncestorContainer).toBe(doc.body);
+    const read = anchorReader(asRange(range), m, () => [m]);
+    const roots: Node[] = [];
+    const walk = doc.createTreeWalker.bind(doc);
+    (doc as unknown as Record<string, unknown>).createTreeWalker = (root: Node, what?: number) => (roots.push(root), walk(root, what));
+    try {
+      expect(read()?.rect.top).toBe(102); // still holds: read as it is
+    } finally {
+      delete (doc as unknown as Record<string, unknown>).createTreeWalker;
+    }
+    expect(roots.length).toBeGreaterThan(0);
+    for (const root of roots) expect(m.element.contains(root)).toBe(true);
+  });
+
+  it('M3: clipped to the message, a range that ends after it or starts after it reads only what is inside', () => {
+    const m = message('1', '<p>inside text</p>');
+    const after = doc.createElement('p');
+    after.textContent = 'after';
+    doc.body.append(after);
+    expect(rangeText(fakeRange([textNodes(m.element)[0]!, 7], [after.firstChild!, 3]), m.element)).toBe('text');
+    expect(rangeText(fakeRange([after.firstChild!, 1], [after.firstChild!, 3]), m.element)).toBe('');
   });
 
   it('without a message (a selection no message holds) the range alone is read', () => {

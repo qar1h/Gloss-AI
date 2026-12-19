@@ -58,9 +58,9 @@
 // it is then (loading, the follow-up box hidden), with the quote line's room kept although it only
 // shows from the first words, so those never move the popup. It is placed again on a window resize and
 // a visualViewport resize (zoom, pinch), at most once per frame, from the anchor read again (the
-// highlight's screen rect changes with the zoom); a range that is gone keeps the last anchor. When the
-// chrome grows past what the placement left the thread (the box opening, the full context opening, the
-// footer coming back), it is placed again with the chrome as it is then, so the footer is never
+// highlight's screen rect changes with the zoom); since Task 10 a range that can't be read again is off
+// screen (following decides, below). When the chrome grows past what the placement left the thread
+// (the box opening, the full context opening, the footer coming back), it is placed again with the chrome as it is then, so the footer is never
 // clipped. The opened full context text is capped against the popup's height, so the thread keeps
 // MIN_THREAD_HEIGHT (Task 4 review M3). Both re-places go through placeAgain, the one place Task 9's
 // "moved" and Task 10's scroll following gate.
@@ -106,6 +106,9 @@
 // sheet stays docked. Moves under 2 px are not followed (they add up). A resize or zoom goes through the
 // same table (the D1 rules afresh, no side kept), so a highlight off screen is never placed for. Once
 // moved, a popup stays kept after a snap back (ruling): a snap back or a scroll never closes it.
+// Fix round 1: a kept popup whose highlight can't be found docks by where it was last seen (M2); nothing
+// is re-placed while a press on the header or the corner is in progress, and what came meanwhile is
+// applied once it ends (M4); a resize or zoom asks the anchor to look again at once (I1).
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { marked } from 'marked';
@@ -222,7 +225,11 @@ export type BannerPlace = 'top' | 'above-answer' | 'thread-end';
 export interface PopupAnchorSource {
   anchor: PopupAnchor;
   /** Reads it again (a resize or zoom moves the highlight on screen); null keeps the last one. */
-  reread?: () => PopupAnchor | null;
+  /**
+   * Reads it again (a scroll, a resize or a zoom moves the highlight on screen); null: it can't be placed
+   * (off screen, Task 10). `force` (a resize or zoom): look again now, even if a re-anchor just failed.
+   */
+  reread?: (options?: { force?: boolean }) => PopupAnchor | null;
 }
 
 export interface PopupView {
@@ -511,6 +518,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   let placeFrame: number | null = null;
   /** Why that frame places it again: a resize or zoom wins over a scroll (the D1 rules afresh). */
   let pendingReason: 'viewport' | 'scroll' | null = null;
+  /** A re-place that came during a press on the header or the corner: run once the press ends (M4). */
+  let deferredReason: 'viewport' | 'scroll' | null = null;
   /** The window edge it is docked to while its highlight is off screen (a kept popup, Task 10); null when not. */
   let docked: 'top' | 'bottom' | null = null;
   /** The side it was last placed on by its highlight: kept while it follows a scroll (spec: no flip). */
@@ -759,6 +768,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
    */
   function placeAgain(reason: 'viewport' | 'scroll' | 'chrome'): void {
     if (!popupEl?.classList.contains('visible')) return;
+    if (press && reason !== 'chrome') {
+      // Never mid-gesture (a corner resize, a drag, a press about to be one): once it ends (M4).
+      if (deferredReason !== 'viewport') deferredReason = reason;
+      return;
+    }
     const viewport = viewportSize(document, window);
     if (moved && viewport.width >= SHEET_WIDTH) {
       if (reason !== 'scroll') placeMoved();
@@ -772,7 +786,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     const sheet = viewport.width < SHEET_WIDTH;
     if (sheet && reason === 'scroll') return; // the sheet stays docked
     // Without a way to read it again (a test, an anchor that never moves), the last anchor stands.
-    const now = anchorSource?.reread ? anchorSource.reread() : lastAnchor;
+    const now = anchorSource?.reread ? anchorSource.reread(reason === 'viewport' ? { force: true } : undefined) : lastAnchor;
     if (reason === 'scroll' && now && lastAnchor && !docked && movedUnder(now, lastAnchor, SCROLL_SLACK)) return;
     if (now) lastAnchor = now;
     if (sheet) {
@@ -782,7 +796,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     const action = followAnchor(
       now,
       viewport,
-      { kept: isKept(), moved: false, sheet: false, side: reason === 'scroll' ? followSide : null },
+      { kept: isKept(), moved: false, sheet: false, side: reason === 'scroll' ? followSide : null, lastKnown: lastAnchor?.rect ?? null },
       measureChrome().chrome,
       userSize,
     );
@@ -953,6 +967,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     } catch {
       // Nothing to release.
     }
+    // What a scroll, resize or zoom asked for during the press, on the next frame (after the resize's end).
+    const deferred = deferredReason;
+    deferredReason = null;
+    if (deferred) schedule(deferred);
   }
 
   /** The header: a press anywhere but on its buttons moves the popup. */
@@ -1390,6 +1408,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     if (placeFrame !== null) window.cancelAnimationFrame(placeFrame);
     placeFrame = null;
     pendingReason = null;
+    deferredReason = null;
   }
 
   function close(): void {
