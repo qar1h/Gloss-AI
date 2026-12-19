@@ -70,7 +70,8 @@ Where the spec disagrees with itself, with the earlier plan or with CLAUDE.md, a
 11. **Is a moved popup kept for outside clicks?** The spec says a moved popup "never closes on its own when the page scrolls", but doesn't mention clicks elsewhere on the page. **The plan treats moving as keeping** (like typing in v10): outside clicks and page Escapes don't close it. D4 still closes it on a chat switch, as you said.
 12. **Resizing (spec pick b; changed by the user 2026-12-19).** The spec doesn't say whether a resized popup still follows its highlight. **The plan:** resizing alone doesn't stop following, and it doesn't make the popup kept. ~~The size lasts until the popup closes (not remembered).~~ **Changed by the user 2026-12-19: the size set with the corner handle is REMEMBERED and used for every later popup:**
     - **Storage:** one size for all sites and tabs, in a new item `local:popupSize` (`{ width, height }` in CSS px, or unset). Saved once, when a resize ends (pointerup), never during the drag. Nothing else is stored. A bad or missing value is the default size.
-    - **Width:** a remembered width is the popup's width. **Height:** a remembered height is the popup's MAXIMUM height (a short answer stays short; a longer one grows to it, then the thread scrolls). While the corner is dragged, the box follows the pointer exactly, and keeps that box on release until its next re-place (no jump); from then on, and in every later popup, the height is a maximum.
+    - **Width:** a remembered width is the popup's width. **Height:** a remembered height is the popup's MAXIMUM height (a short answer stays short; a longer one grows to it, then the thread scrolls). While the corner is dragged, the box follows the pointer exactly; on release the dragged height becomes this popup's maximum at once (a short answer shrinks to its content, a long one fills to it and scrolls; the width stays exact), and in every later popup the height is a maximum. ~~Keeps that box on release until its next re-place (no jump).~~ (Controller ruling reversed in Task 9 fix round 1, review M1, from the user's words "while the reader is actively resizing".)
+    - **Only an axis the reader dragged is remembered (controller ruling, Task 9 fix round 1, review I1).** On pointerup, a height is saved only if the vertical drag moved at least 4 px (`DRAG_THRESHOLD`); otherwise the previously saved height is kept, or, when none is saved, the default maximum for the current window (min(60 % of the window, 560)). The same for the width (else the saved width, or the default width). Neither axis 4 px or more: nothing is saved. The stored shape stays `{ width, height }`. A size that is not usable (under 280 × 200, possible only in a window under 216 px tall) is never saved, nor kept in the tab's copy (review M2). A resize ended by `pointercancel` (not pointerup) is not saved (review M8, kept as is).
     - **Clamped to the current window:** minimum 280 × 200 px, maximum the window minus 8 px margins. A clamp is for that open only and never overwrites the saved size. The footer is never clipped: under chrome + 80 px the max height grows to it, within the window. The sheet (under 480 px) ignores the remembered size and keeps it for later. No resize handle on the sheet.
     - **Placement:** the D1 rules apply with the remembered size. Resizing still doesn't stop following and doesn't make the popup kept. A snap back keeps the size.
     - **Reset:** a double-click on the resize handle puts the default size back and clears `local:popupSize` (ignored while a resize is in progress, and right after one ends). The options page has a "Reset popup size" button, disabled when nothing is saved, which follows changes made from a popup while it is open.
@@ -390,7 +391,7 @@ Live: V12-T1 to V12-T5.
   - the grip is focusable ("Move" as its accessible name);
   - arrow keys move the popup 16 px when the grip has focus;
   - Enter or a double-click puts it back.
-- **Resize (spec b):** a bottom-right corner handle, min 280 × 200 px, max the window minus margins. Remembered for every later popup in `local:popupSize` (its width the width, its height a maximum), reset by a double-click on the handle or the options page's "Reset popup size" (conflict 12, changed by the user 2026-12-19).
+- **Resize (spec b):** a bottom-right corner handle, min 280 × 200 px, max the window minus margins. Remembered for every later popup in `local:popupSize` (its width the width, its height a maximum; only an axis dragged 4 px or more is saved), reset by a double-click on the handle or the options page's "Reset popup size" (conflict 12, changed by the user 2026-12-19).
 - **Sheet (below 480 px):** no grip, no drag, no resize (spec a).
 - **Next popup:** opens next to its own highlight as normal (spec a).
 
@@ -398,7 +399,7 @@ Tests:
 - `drag.test.ts` (pure): "under 4 px is a click"; "clamped 8 px inside"; "a window resize pulls it back"; "arrow keys move 16 px"; "a sheet never drags".
 - `popup.test.ts`: "a drag marks it moved"; "double-click restores following"; "resize min/max".
 - `follow.test.ts`: the moved rows.
-- Live: V12-D1 to V12-D9.
+- Live: V12-D1 to V12-D15.
 
 ---
 
@@ -1224,6 +1225,9 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-D9: [S] no drag and no resize on the sheet.
 - V12-D10 (added in Task 9): with the explained words still selected, drag the popup by its header: the page's selection is unchanged (still highlighted, the same words) and no Explain button appears. Separately: open an empty follow-up box, then drag the header: the box stays open (the drag's click is not a click).
 - V12-D11 (the user, 2026-12-19): resize the popup, close it, explain again: the new popup has the same size (also in another tab, and on another site).
+  - V12-D11a (Task 9 fix round 1, I1): on a short answer, drag the corner only sideways (wider): the next popup is that wide, and a long answer in it still grows to the earlier height (or the default), not to the short one.
+  - V12-D11b (fix round 1, M1): make the popup taller than its answer and let go: it shrinks back to its content at once; a longer answer (a follow-up) then grows up to the height you dragged, and scrolls.
+  - V12-D11c (fix round 1, M5): Tab to the grip after moving the popup, press Space: it goes back next to its highlight and the page does not scroll.
 - V12-D12 (the user, 2026-12-19): with a saved size, shrink the window: the popup fits it; grow the window back: the saved size returns.
 - V12-D13 (the user, 2026-12-19): double-click the resize corner: the default size comes back, and it stays the default next time. The options page's "Reset popup size" does the same, and is greyed out when nothing is saved (also when the reset was done from a popup while the options page was open).
 - V12-D14 (added in Task 9, was D11): once moved, click elsewhere on the page and press Escape in the chat's composer: the popup stays open (moved counts as kept, conflict 11); × still closes it.

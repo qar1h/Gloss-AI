@@ -14,6 +14,8 @@ const HTML = readFileSync(fileURLToPath(new URL('../entrypoints/options/index.ht
 let stored: Map<string, unknown>;
 /** Its watchers, by key: a write from anywhere (the page, a popup in a tab) reaches them. */
 let watchers: Map<string, Set<(value: unknown) => void>>;
+/** When set, removing a key fails (storage unavailable), as chrome.storage can. */
+let failRemove = false;
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -22,6 +24,7 @@ async function flush(): Promise<void> {
 /** Loads the page fresh over `initial` storage, as opening the options tab would. */
 async function openPage(initial: Record<string, unknown> = {}): Promise<Document> {
   stored = new Map(Object.entries(initial));
+  failRemove = false;
   const { window, document } = parseHTML(HTML);
   const selectProto = Object.getPrototypeOf(document.createElement('select')) as object;
   Object.defineProperty(selectProto, 'value', {
@@ -50,6 +53,7 @@ async function openPage(initial: Record<string, unknown> = {}): Promise<Document
           notify();
         },
         removeValue: async () => {
+          if (failRemove) throw new Error('storage is unavailable');
           stored.delete(key);
           notify();
         },
@@ -172,6 +176,31 @@ describe('options page — Reset popup size', () => {
     expect(stored.has('local:popupSize')).toBe(false);
     expect(stored.get('local:theme')).toBe('dark');
     expect(button(doc).disabled).toBe(true);
+  });
+
+  it('a failed reset says so and re-enables the button from what is still stored (M3)', async () => {
+    const doc = await openPage({ 'local:popupSize': { width: 320, height: 250 } });
+    failRemove = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    button(doc).click();
+    await flush();
+    warn.mockRestore();
+    expect(stored.get('local:popupSize')).toEqual({ width: 320, height: 250 });
+    expect(doc.querySelector('#status')!.textContent).toBe('Could not reset the popup size.');
+    expect(button(doc).disabled).toBe(false);
+  });
+
+  it('"Popup size" is not a label for the button: its name stays "Reset popup size", the hint describes it (M4)', async () => {
+    const doc = await openPage({ 'local:popupSize': { width: 320, height: 250 } });
+    expect(doc.querySelector('label[for="reset-popup-size"]')).toBeNull();
+    expect(button(doc).closest('label')).toBeNull();
+    expect(button(doc).textContent!.trim()).toBe('Reset popup size');
+    expect(button(doc).hasAttribute('aria-label')).toBe(false);
+    expect(button(doc).hasAttribute('aria-labelledby')).toBe(false);
+    const hint = doc.getElementById(button(doc).getAttribute('aria-describedby') ?? '');
+    expect(hint?.textContent).toContain('bottom-right corner');
+    // The "Popup size" title is still shown, as plain text.
+    expect([...doc.querySelectorAll('.field-title')].map((el) => el.textContent)).toContain('Popup size');
   });
 
   it('follows a size saved or reset from a popup while the page is open (storage watch)', async () => {

@@ -28,7 +28,7 @@ import {
   watchPopupSize,
   watchThemeSetting,
 } from '@/options/storage';
-import type { PopupSize } from './ui/drag';
+import { resolvePopupSize, type PopupSize } from './ui/drag';
 import { prepareExplainPrompt } from '@/context/gather';
 import { EXPLAIN_PORT_NAME } from '@/messaging/types';
 import { openSettingsPage } from './openSettings';
@@ -103,9 +103,12 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   const popup = await createPopup(ctx, {
     remembered: () => popupSize,
     save: (size) => {
-      popupSize = size;
+      // Never a size that is not usable, in this tab's copy or in storage (Task 9 review M2).
+      const usable = resolvePopupSize(size);
+      if (!usable) return;
+      popupSize = usable;
       popupSizeChanged = true;
-      savePopupSize(size).catch((error: unknown) => console.warn('[gloss-ai] could not save the popup size:', error));
+      savePopupSize(usable).catch((error: unknown) => console.warn('[gloss-ai] could not save the popup size:', error));
     },
     clear: () => {
       popupSize = null;

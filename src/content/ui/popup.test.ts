@@ -2653,27 +2653,51 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popup.isOpen()).toBe(true); // Enter on the grip never closes or sends anything
   });
 
+  it('Space on the grip acts like Enter: it snaps back, and never scrolls the page (M5)', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    fire(grip(), 'keydown', { key: 'ArrowRight' });
+    expect(popup.isMoved()).toBe(true);
+    const seen: string[] = [];
+    const listen = (event: Event) => seen.push((event as KeyboardEvent).key);
+    doc.addEventListener('keydown', listen);
+    const space = fire(grip(), 'keydown', { key: ' ' });
+    doc.removeEventListener('keydown', listen);
+    expect(space.defaultPrevented).toBe(true);
+    expect(seen).toEqual([]);
+    expect(popup.isMoved()).toBe(false);
+    expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' });
+    expect(popup.isOpen()).toBe(true);
+  });
+
   it('resize min/max: the corner handle stops at 280 × 200 and at the window edge; not moved, not kept (conflict 12)', () => {
     popupHeight(300);
     let heard = 0;
     const stop = popup.onMoved(() => void heard++);
     popup.open(AT, handlers(), view()); // left 10, top 26, 420 wide
-    const down = drag(handle(), 428, 324, -1000, -1000);
+    const down = pointer(handle(), 'pointerdown', 428, 324);
+    pointer(handle(), 'pointermove', -572, -676);
     expect(down.defaultPrevented).toBe(true);
     expect(popupEl().style.width).toBe('280px');
     expect(popupEl().style.height).toBe('200px'); // the box follows the pointer exactly while resizing
+    pointer(handle(), 'pointerup', -572, -676);
+    // On release the dragged height is this popup's MAXIMUM at once (fix round 1, M1): no fixed height.
+    expect(popupEl().style.height).toBe('');
+    expect(popupEl().style.maxHeight).toBe('200px');
+    expect(popupEl().style.width).toBe('280px'); // the width stays exact
     expect(position()).toEqual({ left: '10px', top: '26px', bottom: '' }); // its top left stays
     expect(popup.isMoved()).toBe(false); // a resize alone does not move it
     expect(heard).toBe(0);
 
     drag(handle(), 290, 226, 5000, 5000);
     expect(popupEl().style.width).toBe(`${1200 - 8 - 10}px`);
-    expect(popupEl().style.height).toBe(`${800 - 8 - 26}px`);
+    expect(popupEl().style.maxHeight).toBe(`${800 - 8 - 26}px`);
 
+    popupHeight(766);
     drag(handle(), 1190, 790, -700, -400);
     expect(popupEl().style.width).toBe(`${1182 - 700}px`);
-    expect(popupEl().style.height).toBe(`${766 - 400}px`); // kept on release: no jump
-    expect(popupEl().style.maxHeight).toBe(popupEl().style.height);
+    expect(popupEl().style.height).toBe('');
+    expect(popupEl().style.maxHeight).toBe(`${766 - 400}px`);
 
     // Not kept: an outside click still closes it (nothing typed, not moved).
     fire(doc.body, 'pointerdown');
@@ -2696,6 +2720,65 @@ describe('popup — moving and resizing (Task 9)', () => {
     pointer(handle(), 'pointermove', 360, 260);
     pointer(handle(), 'pointercancel', 360, 260);
     expect(savedSizes).toHaveLength(1);
+  });
+
+  // Fix round 1, I1 (controller ruling): only an axis the reader actually dragged (4 px or more) is
+  // remembered; the other keeps the saved value, or the default for this window when none is saved.
+  it('widen only: the saved height is unchanged, or the default maximum when none was saved', () => {
+    popupHeight(300);
+    popup.open(AT, handlers(), view()); // nothing saved: 420 wide, max 480 (60 % of 800)
+    drag(handle(), 428, 324, 100, 2);
+    expect(savedSizes).toEqual([{ width: 520, height: 480 }]); // not the 302 px content height
+    expect(popupEl().style.width).toBe('520px');
+    expect(popupEl().style.maxHeight).toBe('480px');
+    expect(popupEl().style.height).toBe('');
+
+    popup.close();
+    remembered = { width: 320, height: 250 };
+    savedSizes = [];
+    popupHeight(250);
+    popup.open(AT, handlers(), view());
+    drag(handle(), 328, 274, 80, -3);
+    expect(savedSizes).toEqual([{ width: 400, height: 250 }]);
+  });
+
+  it('heighten only: the saved width is unchanged, or the default width when none was saved', () => {
+    popupHeight(300);
+    remembered = { width: 500, height: 300 };
+    popup.open(AT, handlers(), view());
+    drag(handle(), 508, 324, 2, 60);
+    expect(savedSizes).toEqual([{ width: 500, height: 360 }]);
+    expect(popupEl().style.width).toBe('500px');
+    expect(popupEl().style.maxHeight).toBe('360px');
+
+    popup.close();
+    remembered = null;
+    savedSizes = [];
+    popup.open(AT, handlers(), view());
+    drag(handle(), 428, 324, -1, -60);
+    expect(savedSizes).toEqual([{ width: 420, height: 240 }]);
+    expect(popupEl().style.width).toBe('420px');
+  });
+
+  it('a tiny wiggle (a drag, but under 4 px on each axis) saves nothing and keeps the size', () => {
+    popupHeight(300);
+    remembered = { width: 320, height: 250 };
+    popup.open(AT, handlers(), view());
+    drag(handle(), 328, 324, 3, 3); // 4.2 px: a drag, yet neither axis moved 4 px
+    drag(handle(), 331, 327, -3, 3);
+    expect(savedSizes).toEqual([]);
+    expect(popupEl().style.width).toBe('320px');
+    expect(popupEl().style.maxHeight).toBe('250px');
+    expect(popupEl().style.height).toBe('');
+  });
+
+  it('a size that is not usable (a window under 216 px tall) is never saved (M2)', () => {
+    clientSize(1200, 200);
+    popupHeight(150);
+    popup.open(AT, handlers(), view());
+    drag(handle(), 428, 150, 40, 100); // the box is clamped to the window: under 200 px tall
+    expect(savedSizes).toEqual([]);
+    expect(remembered).toBeNull();
   });
 
   it('the next open uses the remembered size: its width, and its height as a MAXIMUM (a short answer stays short)', () => {
@@ -2799,7 +2882,8 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
     drag(handle(), 468, 424, -100, -50); // 320 × 250
     expect(popupEl().style.width).toBe('320px');
-    expect(popupEl().style.height).toBe('250px');
+    expect(popupEl().style.height).toBe(''); // on release, a maximum (M1)
+    expect(popupEl().style.maxHeight).toBe('250px');
 
     anchor = at(300, 320);
     fire(win as unknown as EventTarget, 'resize');
@@ -2831,15 +2915,19 @@ describe('popup — moving and resizing (Task 9)', () => {
     explained('EXPL', false);
     // Top chrome 44 + 2 (borders) = 46, footer 51: the minimum is 46 + 51 + 80 = 177 < 200, so 200 holds.
     drag(handle(), 428, 324, -1000, -1000);
-    expect(popupEl().style.height).toBe('200px');
+    expect(popupEl().style.maxHeight).toBe('200px');
+    expect(popupEl().style.height).toBe('');
     // The box opens: the footer is 97, the minimum 46 + 97 + 80 = 223, and the popup is placed again.
     askButton().click();
     expect(footerMode()).toBe('box');
     expect(popupEl().style.maxHeight).toBe('223px');
     expect(remembered).toEqual({ width: 280, height: 200 }); // the saved size is not overwritten by the growth
     // Resizing now stops at that minimum too.
-    drag(handle(), 288, 247, -1000, -1000);
+    pointer(handle(), 'pointerdown', 288, 247);
+    pointer(handle(), 'pointermove', -712, -753);
     expect(popupEl().style.height).toBe('223px');
+    pointer(handle(), 'pointerup', -712, -753);
+    expect(popupEl().style.maxHeight).toBe('223px');
     expect(popupEl().style.width).toBe('280px');
   });
 

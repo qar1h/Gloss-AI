@@ -81,14 +81,15 @@
 // 2026-12-19): saved once when a resize ends (pointerup), never during the drag, through `sizeMemory`
 // (index.ts keeps `local:popupSize`), and read at every open. Its width is the popup's width; its height
 // is the popup's MAXIMUM height (a short answer stays short; a longer one grows to it, then the thread
-// scrolls). While the corner is dragged the box follows the pointer exactly (its top left stays, its
-// height fixed), and keeps that box on release until the next re-place, so nothing jumps; from then on
-// the height is a maximum. Every re-place of a popup that is not moved puts it by its highlight (the D1
-// rules) at that size, clamped to this window for this open only (the saved size is never changed by a
-// clamp), its height grown to chrome + MIN_THREAD_HEIGHT where it is less, so the footer is never
-// clipped. A snap back keeps the size. A double-click on the corner puts the default size back and
-// clears the remembered one (ignored while a resize is in progress, and just after one ends, so the
-// click ending a resize plus a quick click is not a reset).
+// scrolls). Only an axis the reader dragged 4 px or more is saved; the other keeps its saved value (or
+// the default), and a size that is not usable is never saved (fix round 1, I1 and M2). While the corner
+// is dragged the box follows the pointer exactly (its top left stays, its height fixed); on release the
+// dragged height becomes this popup's maximum at once (fix round 1, M1). Every re-place of a popup that
+// is not moved puts it by its highlight (the D1 rules) at that size, clamped to this window for this
+// open only (the saved size is never changed by a clamp), its height grown to chrome + MIN_THREAD_HEIGHT
+// where it is less, so the footer is never clipped. A snap back keeps the size. A double-click on the
+// corner puts the default size back and clears the remembered one (ignored while a resize is in
+// progress, and just after one ends, so the click ending a resize plus a quick click is not a reset).
 // A sheet (below 480 px) has no grip, no drag, no resize, and its own size: it ignores the remembered
 // size and keeps it for later. A moved popup in a window narrowed under 480 px is shown as the sheet
 // and comes back where it was when the window widens. Positions are never remembered. Task 10 reads
@@ -102,8 +103,21 @@ import { FIRST_RUN } from '../errorCopy';
 import { composerView, type ComposerView, type SimplerButtonView, type ThreadState } from '../threadState';
 import type { FooterLine } from './footerLine';
 import { glossMark } from './mark';
-import { EDGE_MARGIN, canDrag, clampToViewport, isDrag, keyStep, moveBox, resizeBox, type PopupSize } from './drag';
 import {
+  DRAG_THRESHOLD,
+  EDGE_MARGIN,
+  canDrag,
+  clampToViewport,
+  isDrag,
+  keyStep,
+  moveBox,
+  resizeBox,
+  resolvePopupSize,
+  type PopupSize,
+} from './drag';
+import {
+  MAX_HEIGHT,
+  MAX_HEIGHT_FRACTION,
   MIN_THREAD_HEIGHT,
   SHEET_WIDTH,
   heightLimits,
@@ -447,8 +461,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
    * Kept through moves, snap backs and re-places; null is the default size. Clamps never change it.
    */
   let userSize: PopupSize | null = null;
-  /** The exact height of the box a resize made (the box follows the pointer), until the next re-place; else null. */
-  let heldHeight: number | null = null;
+  /**
+   * The size last saved (read at open, or saved when a resize of this popup ended); null when none is.
+   * An axis a resize did not drag keeps its value from here (fix round 1, I1).
+   */
+  let savedSize: PopupSize | null = null;
   /** When the last resize of this popup ended (Date.now()), for the corner's double-click guard. */
   let resizeEndedAt = Number.NEGATIVE_INFINITY;
   const movedListeners = new Set<() => void>();
@@ -592,12 +609,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   }
 
   /**
-   * Writes where it is shown. `height` is set only for the exact box a resize makes (held until the next
-   * re-place, so the release does not jump); otherwise the popup is content-sized up to its max height.
+   * Writes where it is shown. `height` is set only while the corner is being dragged (the box follows
+   * the pointer exactly); otherwise the popup is content-sized up to its max height.
    */
   function show(at: Shown, height: number | null): void {
     if (!popupEl) return;
-    heldHeight = height;
     popupEl.style.left = `${at.left}px`;
     popupEl.style.width = `${at.width}px`;
     popupEl.style.maxHeight = `${at.maxHeight}px`;
@@ -654,10 +670,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     place();
   }
 
-  /** The popup's box on screen now: its placement, its layout height (or the exact height of a resize's box). */
+  /** The popup's box on screen now: its placement and its layout height. */
   function currentBox(): Rect | null {
     if (!popupEl || !placement) return null;
-    const height = heldHeight ?? num(popupEl.offsetHeight);
+    const height = num(popupEl.offsetHeight);
     const top = placement.top ?? viewportSize(document, window).height - (placement.bottom ?? 0) - height;
     return { left: placement.left, top, right: placement.left + placement.width, bottom: top + height };
   }
@@ -678,10 +694,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   }
 
   /**
-   * The reader is resizing it to `box`: the box follows the pointer exactly (its top left stays, its
-   * height fixed) and stays so until the next re-place. A resize alone neither moves it nor keeps it
-   * (conflict 12); a moved popup stays moved, at the box's top left. The size is saved when the resize
-   * ends (onPressEnd), never here.
+   * The reader is resizing it to `box`: while the corner is dragged the box follows the pointer exactly
+   * (its top left stays, its height fixed). A resize alone neither moves it nor keeps it (conflict 12);
+   * a moved popup stays moved, at the box's top left. The size is settled and saved when the resize
+   * ends (endResize), never here.
    */
   function resizeTo(box: Rect): void {
     if (!popupEl || !placement) return;
@@ -694,6 +710,49 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   }
 
   /**
+   * A resize ended. On a pointerup (`delta`: how far the pointer went from the press) the size is
+   * settled and saved once (fix round 1, I1): only an axis dragged DRAG_THRESHOLD px or more takes the
+   * dragged value; the other keeps the saved one, or the default for this window (the default width;
+   * min(60 % of the window, 560) for the height) when none is saved. Neither axis dragged: nothing is
+   * saved and the size stays what it was. A size that is not usable (resolvePopupSize: under 280 × 200,
+   * possible in a window under 216 px tall) is never saved either (M2). A resize ended any other way
+   * (pointercancel, a lost capture: `delta` null) keeps the size shown and saves nothing (M8).
+   * Either way the fixed height goes at once (M1): the box stays where it is, its width exact, and its
+   * height becomes this popup's MAXIMUM, so a short answer shrinks to its content and a long one fills
+   * to it and scrolls.
+   */
+  function endResize(delta: { dx: number; dy: number } | null): void {
+    if (!popupEl || !placement) return;
+    resizeEndedAt = Date.now();
+    const viewport = viewportSize(document, window);
+    if (delta && userSize) {
+      const wide = Math.abs(delta.dx) >= DRAG_THRESHOLD;
+      const tall = Math.abs(delta.dy) >= DRAG_THRESHOLD;
+      const base = savedSize ?? {
+        width: popupWidth(viewport.width),
+        height: Math.min(MAX_HEIGHT_FRACTION * viewport.height, MAX_HEIGHT),
+      };
+      const next = wide || tall ? resolvePopupSize({ width: wide ? userSize.width : base.width, height: tall ? userSize.height : base.height }) : null;
+      if (next) {
+        savedSize = next;
+        sizeMemory?.save({ ...next });
+      }
+      userSize = savedSize ? { ...savedSize } : null;
+    }
+    const measured = measureChrome();
+    const limits = heightLimits(viewport, measured.chrome);
+    const top = placement.top ?? currentBox()?.top ?? 0;
+    const left = placement.left;
+    const width = Math.max(0, Math.min(userSize?.width ?? popupWidth(viewport.width), viewport.width - EDGE_MARGIN - left));
+    const cap = userSize ? Math.max(userSize.height, limits.minHeight) : limits.cap;
+    const maxHeight = Math.max(0, Math.min(cap, viewport.height - EDGE_MARGIN - top));
+    if (moved) moved = { left, top, width };
+    placement = { mode: placement.mode, left, width, top, bottom: null, maxHeight };
+    show(placement, null);
+    capContextFull(measured);
+  }
+
+  /**
    * A double-click on the corner: the default size again, here and for every later popup (the remembered
    * size is cleared). Ignored while a resize is in progress and just after one ends.
    */
@@ -702,8 +761,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     event.stopPropagation(); // never the header's snap back
     if (press?.from) return;
     if (Date.now() - resizeEndedAt < RESET_GUARD_MS) return;
-    if (!canMove()) return;
+    if (!canMove() || !popupEl) return;
+    popupEl.style.height = ''; // nothing explicit is measured below (M7)
     userSize = null;
+    savedSize = null;
     if (moved) moved = { ...moved, width: popupWidth(viewportSize(document, window).width) };
     sizeMemory?.clear();
     placeAgain('chrome');
@@ -797,17 +858,16 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
 
   function onPressEnd(event: PointerEvent): void {
     if (!press || event.pointerId !== press.pointerId) return;
-    if (press.from && event.type === 'pointerup') {
+    const ended = press;
+    const up = event.type === 'pointerup';
+    if (ended.from && up) {
       // The click that follows is not a click (it would close an empty box, Task 6). Only that one.
       swallowClick = true;
       setTimeout(() => (swallowClick = false), 0);
-      if (press.kind === 'resize' && userSize) {
-        // Saved once, when the resize ends; never during the drag, never by a clamp or a re-place.
-        resizeEndedAt = Date.now();
-        sizeMemory?.save({ width: Math.round(userSize.width), height: Math.round(userSize.height) });
-      }
     }
     endPress();
+    // Saved once, on pointerup only; never during the drag, never by a clamp or a re-place.
+    if (ended.from && ended.kind === 'resize') endResize(up ? { dx: num(event.clientX) - ended.x, dy: num(event.clientY) - ended.y } : null);
   }
 
   /** On the header and the corner, where a captured press's click lands. */
@@ -826,10 +886,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     snapBack();
   }
 
-  /** The grip: arrow keys move it 16 px, Enter puts it back. Neither reaches the page. */
+  /** The grip: arrow keys move it 16 px, Enter or Space puts it back (a role=button). None reaches the page. */
   function onGripKeyDown(event: KeyboardEvent): void {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       event.stopPropagation();
       if (canMove()) snapBack();
@@ -1462,9 +1522,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       // is one (read now: a size saved in another tab applies from this open on).
       endPress();
       moved = null;
-      const remembered = sizeMemory?.remembered() ?? null;
-      userSize = remembered ? { width: remembered.width, height: remembered.height } : null;
-      heldHeight = null;
+      savedSize = resolvePopupSize(sizeMemory?.remembered() ?? null);
+      userSize = savedSize ? { ...savedSize } : null;
       resizeEndedAt = Number.NEGATIVE_INFINITY;
       swallowClick = false;
       popupEl.removeAttribute('data-moved');

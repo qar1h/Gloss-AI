@@ -99,7 +99,17 @@ getPopupSize()
   .catch(() => showPopupSize(null));
 resetPopupSize.addEventListener('click', async () => {
   resetPopupSize.disabled = true;
-  await clearPopupSize();
+  try {
+    await clearPopupSize();
+  } catch (error: unknown) {
+    console.warn('[gloss-ai] could not reset the popup size:', error);
+    // Still stored: the button comes back from what storage holds now.
+    await getPopupSize()
+      .then(showPopupSize)
+      .catch(() => showPopupSize(null));
+    status.textContent = 'Could not reset the popup size.';
+    return;
+  }
   status.textContent = 'Popup size reset.';
   setTimeout(() => {
     status.textContent = '';

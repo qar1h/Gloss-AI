@@ -17,7 +17,8 @@
       h1 {
         font-size: 1.25rem;
       }
-      label {
+      label,
+      .field-title {
         display: block;
         font-weight: 600;
         margin-top: 1.25rem;
@@ -125,9 +126,9 @@
         the highlight, each time one opens.
       </p>
 
-      <label for="reset-popup-size">Popup size</label>
-      <button type="button" id="reset-popup-size" disabled>Reset popup size</button>
-      <p class="hint">
+      <div class="field-title">Popup size</div>
+      <button type="button" id="reset-popup-size" aria-describedby="popup-size-hint" disabled>Reset popup size</button>
+      <p class="hint" id="popup-size-hint">
         The size you set by dragging the popup's bottom-right corner is used for every popup. This
         puts the default size back. Double-clicking the corner does the same.
       </p>
