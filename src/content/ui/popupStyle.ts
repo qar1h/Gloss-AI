@@ -399,8 +399,14 @@ export const POPUP_STYLE = `
     color: var(--gl-muted);
     font-size: 13px;
     line-height: 1.4;
-    white-space: nowrap;
+    /* G2 (nit A): at the 280 px minimum width one line cut it to "Whole ch…"; up to two lines now, then
+       the ellipsis. The footer is measured (offsetHeight) at open and on every re-place, so two lines
+       never clip the thread below its minimum. */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     overflow: hidden;
+    overflow-wrap: anywhere;
     text-overflow: ellipsis;
   }
   .popup-context-more {

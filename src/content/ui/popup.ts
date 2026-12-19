@@ -132,8 +132,8 @@ import {
 } from './drag';
 import {
   MAX_HEIGHT,
-  MAX_HEIGHT_FRACTION,
   MIN_THREAD_HEIGHT,
+  POPUP_WIDTH,
   SHEET_WIDTH,
   VIEWPORT_MARGIN,
   heightLimits,
@@ -886,8 +886,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   /**
    * A resize ended. On a pointerup (`delta`: how far the pointer went from the press) the size is
    * settled and saved once (fix round 1, I1): only an axis dragged DRAG_THRESHOLD px or more takes the
-   * dragged value; the other keeps the saved one, or the default for this window (the default width;
-   * min(60 % of the window, 560) for the height) when none is saved. Neither axis dragged: nothing is
+   * dragged value; the other keeps the saved one, or the wide default (POPUP_WIDTH, MAX_HEIGHT: 420 × 560,
+   * fitted to the window on every open) when none is saved. Neither axis dragged: nothing is
    * saved and the size stays what it was. A size that is not usable (resolvePopupSize: under 280 × 200,
    * possible in a window under 216 px tall) is never saved either (M2). A resize ended any other way
    * (pointercancel, a lost capture: `delta` null) keeps the size shown and saves nothing (M8).
@@ -902,10 +902,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     if (delta && userSize) {
       const wide = Math.abs(delta.dx) >= DRAG_THRESHOLD;
       const tall = Math.abs(delta.dy) >= DRAG_THRESHOLD;
-      const base = savedSize ?? {
-        width: popupWidth(viewport.width),
-        height: Math.min(MAX_HEIGHT_FRACTION * viewport.height, MAX_HEIGHT),
-      };
+      // G2 (the user's answer 2, 2026-12-19): the axis the reader did not drag takes the wide default, not
+      // this window's: POPUP_WIDTH and MAX_HEIGHT. Placement fits both to the window on every open, so a
+      // short or narrow window does not cap every later popup low.
+      const base = savedSize ?? { width: POPUP_WIDTH, height: MAX_HEIGHT };
       const next = wide || tall ? resolvePopupSize({ width: wide ? userSize.width : base.width, height: tall ? userSize.height : base.height }) : null;
       if (next) {
         savedSize = next;

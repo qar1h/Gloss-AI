@@ -176,6 +176,7 @@ export function anchorReader(
       current = again;
       element = all.find((m) => m.id === saved.messageId)?.element ?? element;
     }
-    return readAnchor(current, element);
+    // Beside the message only for an answer (G2); the element above is for finding the highlight again.
+    return readAnchor(current, message?.role === 'assistant' ? element : null);
   };
 }

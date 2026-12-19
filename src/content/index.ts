@@ -14,7 +14,7 @@ import { isInsideHosts, onSelectionChange, onSelectionReshow, type SelectionInfo
 import { createExplainButton } from './ui/explainButton';
 import { createButtonGate } from './ui/buttonGate';
 import { createPopup, type PopupAnchorSource } from './ui/popup';
-import { readAnchor } from './ui/anchorRects';
+import { besideElement, readAnchor } from './ui/anchorRects';
 import { anchorReader } from './ui/anchor';
 import type { SiteMessage } from '@/sites/types';
 import { readFocalAtClick, whyNotExplainable } from './readFocal';
@@ -177,7 +177,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
     const { top, bottom, left, right } = selection.rect;
     const last = { top, bottom, left, right };
     return {
-      anchor: readAnchor(range, message?.element ?? null) ?? { rect: last, lastLine: last, message: null },
+      anchor: readAnchor(range, besideElement(message)) ?? { rect: last, lastLine: last, message: null },
       reread: anchorReader(range, message, () => requireAdapter().getAllMessages()),
     };
   }

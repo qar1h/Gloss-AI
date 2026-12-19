@@ -191,6 +191,19 @@ describe('anchorReader: the range the popup follows', () => {
     expect(asked).toBe(0);
   });
 
+  it('G2: the message rect is given for an answer only, on every read; a question never has one', () => {
+    for (const role of ['assistant', 'user'] as const) {
+      const m = { ...message('1', '<p>Light bends in a process called refraction.</p>'), role };
+      (m.element as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+        ({ top: 0, bottom: 500, left: 300, right: 900, width: 600, height: 500 }) as DOMRect;
+      const t = textNodes(m.element)[0]!;
+      const read = anchorReader(asRange(fakeRange([t, 17], [t, 24])), m, () => [m]);
+      const expected = role === 'assistant' ? { top: 0, bottom: 500, left: 300, right: 900 } : null;
+      expect(read()?.message, role).toEqual(expected);
+      expect(read({ force: true })?.message, role).toEqual(expected);
+    }
+  });
+
   it('a collapsed range is re-anchored once, and the new range is kept (once per re-render, not per frame)', () => {
     const m = message('1', '<p>Light bends in a process called refraction.</p>');
     const t = textNodes(m.element)[0]!;

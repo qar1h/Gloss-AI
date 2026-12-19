@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readAnchor } from './anchorRects';
+import { besideElement, readAnchor } from './anchorRects';
 
 const r = (top: number, bottom: number, left: number, right: number) => ({ top, bottom, left, right, width: right - left, height: bottom - top });
 
@@ -40,5 +40,14 @@ describe('readAnchor', () => {
     expect(readAnchor(fakeRange({ rect: r(100, 120, 40, 90), collapsed: true }), null)).toBeNull();
     expect(readAnchor(fakeRange({ rect: r(100, 120, 40, 90), connected: false }), null)).toBeNull();
     expect(readAnchor(fakeRange({ rect: r(0, 0, 0, 0) }), null)).toBeNull();
+  });
+});
+
+describe('besideElement (G2)', () => {
+  const el = element(r(0, 10, 0, 10));
+  it('an answer\'s element only: a question or no message gives null', () => {
+    expect(besideElement({ role: 'assistant', element: el })).toBe(el);
+    expect(besideElement({ role: 'user', element: el })).toBeNull();
+    expect(besideElement(null)).toBeNull();
   });
 });

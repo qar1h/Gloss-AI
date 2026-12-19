@@ -1201,7 +1201,10 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-U8: no button on an error banner or the first-run card.
 
 **Placement (section 1):**
-- V12-P1: a wide window: the popup opens beside the answer, level with the highlight.
+- V12-P1 (G2, from the user's live run 2026-12-19): in a wide window on ChatGPT and claude.ai, highlight in an answer. The popup goes on the answer's right only when that margin fits it; otherwise below or above. It never opens on the left or over the sidebar.
+  - V12-P1a (G2): highlight in your own question. The popup opens below or above, never beside.
+- V12-P12 (G2, nit B): with a saved tall size, highlight low on the screen. The popup opens above when below can't hold your height and above has more room.
+- V12-P13 (G2, nit A): at 280 px wide, the footer's context line shows in full, on two lines (not cut to "Whole ch…"), and the thread keeps its minimum height.
 - V12-P2: [N] the popup is 70 % of the width, below the highlight, fully on screen.
 - V12-P3: [S] a sheet at the bottom; with the highlight in the bottom half, at the top; no grip.
 - V12-P4: a highlight near the bottom and near the top edge: fully on screen, footer visible.
@@ -1229,6 +1232,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-D10 (added in Task 9): with the explained words still selected, drag the popup by its header: the page's selection is unchanged (still highlighted, the same words) and no Explain button appears. Separately: open an empty follow-up box, then drag the header: the box stays open (the drag's click is not a click).
 - V12-D11 (the user, 2026-12-19): resize the popup, close it, explain again: the new popup has the same size (also in another tab, and on another site).
   - V12-D11a (Task 9 fix round 1, I1): on a short answer, drag the corner only sideways (wider): the next popup is that wide, and a long answer in it still grows to the earlier height (or the default), not to the short one.
+  - V12-D11d (G2, the user's answer 2): clear the size in the settings page. In a short window, drag the corner sideways only. In a tall window, a long answer grows up to 560 px or 60 % of the window, not the short window's height.
   - V12-D11b (fix round 1, M1): make the popup taller than its answer and let go: it shrinks back to its content at once; a longer answer (a follow-up) then grows up to the height you dragged, and scrolls.
   - V12-D11c (fix round 1, M5): Tab to the grip after moving the popup, press Space: it goes back next to its highlight and the page does not scroll.
 - V12-D12 (the user, 2026-12-19): with a saved size, shrink the window: the popup fits it; grow the window back: the saved size returns.

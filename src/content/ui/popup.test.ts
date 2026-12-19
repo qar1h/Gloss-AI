@@ -825,9 +825,11 @@ describe('popup — each state (v12)', () => {
     infoButton().click();
     expect(contextFull().hidden).toBe(true);
 
-    // Grey text, not a banner; one line, cut with ….
+    // Grey text, not a banner; up to two lines (G2: at 280 px one line cut it to "Whole ch…"), cut with ….
     expect(rule('.popup-context-text')).toMatch(/color:\s*var\(--gl-muted\)/);
     expect(rule('.popup-context-text')).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule('.popup-context-text')).toMatch(/-webkit-line-clamp:\s*2/);
+    expect(rule('.popup-context-text')).not.toMatch(/white-space:\s*nowrap/);
     expect(rule('.popup-context-text')).not.toMatch(/background/);
 
     // Set as text, never HTML; with nothing more to show ⓘ does nothing; empty hides the line.
@@ -2728,9 +2730,9 @@ describe('popup — moving and resizing (Task 9)', () => {
     popupHeight(300);
     popup.open(AT, handlers(), view()); // nothing saved: 420 wide, max 480 (60 % of 800)
     drag(handle(), 428, 324, 100, 2);
-    expect(savedSizes).toEqual([{ width: 520, height: 480 }]); // not the 302 px content height
+    // G2 (the user's answer 2): MAX_HEIGHT (560), not this window's 480 and not the 302 px content height.
+    expect(savedSizes).toEqual([{ width: 520, height: 560 }]);
     expect(popupEl().style.width).toBe('520px');
-    expect(popupEl().style.maxHeight).toBe('480px');
     expect(popupEl().style.height).toBe('');
 
     popup.close();
@@ -2758,6 +2760,37 @@ describe('popup — moving and resizing (Task 9)', () => {
     drag(handle(), 428, 324, -1, -60);
     expect(savedSizes).toEqual([{ width: 420, height: 240 }]);
     expect(popupEl().style.width).toBe('420px');
+  });
+
+  it('G2: with nothing saved, a width-only drag saves 560 in a short window too, and a height-only drag saves 420 in a narrow one', () => {
+    clientSize(1200, 500); // 60 % is 300, the old default height
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    drag(handle(), 428, 324, 100, 2);
+    expect(savedSizes).toEqual([{ width: 520, height: 560 }]);
+
+    popup.close();
+    remembered = null;
+    savedSizes = [];
+    clientSize(560, 800); // 70 % of the width is 392, the old default width
+    popupHeight(300);
+    popup.open(AT, handlers(), view());
+    drag(handle(), 380, 324, 1, 60);
+    expect(savedSizes).toHaveLength(1);
+    expect(savedSizes[0]!.width).toBe(420);
+  });
+
+  it('G2: an axis already saved is kept (width-only keeps the saved height; height-only keeps the saved width)', () => {
+    popupHeight(300);
+    remembered = { width: 500, height: 300 };
+    popup.open(AT, handlers(), view());
+    drag(handle(), 508, 324, 60, 2);
+    expect(savedSizes).toEqual([{ width: 560, height: 300 }]);
+    popup.close();
+    savedSizes = [];
+    popup.open(AT, handlers(), view());
+    drag(handle(), 568, 324, 2, 60);
+    expect(savedSizes).toEqual([{ width: 560, height: 360 }]);
   });
 
   it('a tiny wiggle (a drag, but under 4 px on each axis) saves nothing and keeps the size', () => {
@@ -2894,12 +2927,13 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popupEl().style.height).toBe(''); // from the first re-place on, a maximum
     expect(popupEl().style.maxHeight).toBe('250px');
 
-    // A shorter window: below has 166 px, over the minimum (80 here), so it stays below, capped at 166.
+    // A shorter window: below has 166 px, over the minimum (80 here) but under the saved 250; above has
+    // 286. G2 (nit B): with a saved height, the side with more room, so it opens above, at the full 250.
     clientSize(1200, 500);
     fire(win as unknown as EventTarget, 'resize');
     runFrames();
-    expect(popupEl().getAttribute('data-placement')).toBe('below');
-    expect(popupEl().style.maxHeight).toBe('166px');
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    expect(popupEl().style.maxHeight).toBe('250px');
     expect(popup.isMoved()).toBe(false);
   });
 

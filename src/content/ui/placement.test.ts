@@ -80,11 +80,25 @@ describe('placePopup: beside the answer (D1 C)', () => {
     expect(p).toEqual({ mode: 'side', left: 908, width: 420, top: 200, bottom: null, maxHeight: 540 });
   });
 
-  it('on the left when only the left margin fits', () => {
+  it('G2: never on the left: a margin wide enough only on the left gives below', () => {
     const left = box(50, 2000, 700, 1300); // 700 px on the left, 300 on the right
     const p = placePopup(anchor(200, 220, 800, left), { width: 1600, height: 900 }, CHROME);
-    expect(p.mode).toBe('side');
-    expect(p.left).toBe(700 - 8 - 420);
+    expect(p.mode).toBe('below');
+    expect(p.top).toBe(226);
+  });
+
+  it('G2: the live case (1536 wide, the answer ends at 1322, 214 px to its right): below, not over the sidebar', () => {
+    const column = box(0, 3000, 400, 1322);
+    // A word at the right end of a line, and one near the left of it.
+    for (const left of [1250, 450]) {
+      const p = placePopup(anchor(300, 320, left, column), { width: 1536, height: 800 }, CHROME);
+      expect(p.mode).toBe('below');
+    }
+  });
+
+  it('G2: above, not on the left, when the highlight is low and the left margin fits', () => {
+    const left = box(0, 3000, 700, 1300);
+    expect(placePopup(anchor(740, 760, 800, left), { width: 1600, height: 800 }, CHROME).mode).toBe('above');
   });
 
   it('below when it does not fit (the margin needs 420 + 2 × 8 px)', () => {
@@ -311,12 +325,39 @@ describe('placePopup at the reader\'s size (Task 9: remembered, the height a max
     expect(placePopup(anchor(200, 220, 400, message), V, CHROME).mode).toBe('below'); // 420 + 16 does not fit
   });
 
-  it('the height is a maximum: below when below holds the minimum, capped by the room there', () => {
-    // Below has 800 - 8 - 566 = 226: under the reader's 250, over the minimum (44 + 51 + 80 = 175).
-    const below = placePopup(anchor(540, 560), V, CHROME, SIZE);
+  it('the height is a maximum: below when below holds the minimum and has more room than above, capped by the room there', () => {
+    // Near the top: below has 800 - 8 - 66 = 726, under the reader's 750; above has 26, under the minimum (175).
+    const below = placePopup(anchor(40, 60), V, CHROME, { width: 320, height: 750 });
     expect(below.mode).toBe('below');
-    expect(below.maxHeight).toBe(226);
+    expect(below.maxHeight).toBe(726);
     expectOnScreen(below, V, 'below, shorter than the reader\'s height');
+  });
+
+  it('G2 (nit B): with a saved height, below only when it holds all of it; else the side with more room', () => {
+    // Below has 800 - 8 - 566 = 226, under the reader's 250 but over the minimum; above has 526.
+    const high = placePopup(anchor(540, 560), V, CHROME, SIZE);
+    expect(high.mode).toBe('above');
+    expect(high.maxHeight).toBe(250);
+    expectOnScreen(high, V, 'above, more room than below');
+    // Without a saved size the same highlight still opens below (it has the minimum).
+    const plain = placePopup(anchor(540, 560), V, CHROME);
+    expect(plain.mode).toBe('below');
+    expect(plain.maxHeight).toBe(226);
+    // Below holds the whole saved height: below, as before.
+    expect(placePopup(anchor(300, 320), V, CHROME, SIZE).mode).toBe('below');
+    // Below short of the height but with MORE room than above: stays below.
+    const mid = placePopup(anchor(300, 320), V, CHROME, { width: 320, height: 520 });
+    expect(mid.mode).toBe('below'); // 800 - 8 - 326 = 466 below, 286 above
+    expect(mid.maxHeight).toBe(466);
+    // The live case: a very wide saved popup low on the screen, 90 px of thread below, ~400 above.
+    const wide = placePopup(anchor(560, 580), { width: 1600, height: 800 }, CHROME, { width: 1200, height: 560 });
+    expect(wide.mode).toBe('above');
+  });
+
+  it('G2: keep still wins over the more-room rule', () => {
+    const kept = placePopup(anchor(540, 560), V, CHROME, SIZE, 'below');
+    expect(kept.mode).toBe('below');
+    expect(kept.maxHeight).toBe(226);
   });
 
   it('above when below has less than the minimum; the overlay holds it too', () => {

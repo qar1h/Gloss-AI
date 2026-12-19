@@ -11,6 +11,15 @@ const hasSize = (r: { width?: number; height?: number; top: number; bottom: numb
   (r.width ?? r.right - r.left) > 0 || (r.height ?? r.bottom - r.top) > 0;
 
 /**
+ * The element the popup may sit beside (G2): the message's element for an assistant ANSWER, else null.
+ * A user's bubble is narrow, so "beside" it would be inside the chat column. The role comes from the
+ * adapter's SiteMessage, so no selector lives here; every read of the anchor goes through this.
+ */
+export function besideElement(message: { role: 'user' | 'assistant'; element: Element } | null): Element | null {
+  return message && message.role === 'assistant' ? message.element : null;
+}
+
+/**
  * The anchor as it is now, or null when the range can no longer place anything (collapsed, its text
  * gone from the page, or no size): since Task 10 that counts as off screen (follow.ts; anchor.ts tries
  * to find the highlight again first). A message element that left the page gives no message rect (the

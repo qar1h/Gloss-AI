@@ -9,9 +9,13 @@
 //
 // v12 Task 8 (plan section 1; D1 C, D2 A/B; spec "Size, shape and text"):
 // - 420 px wide; at most 60 % of the window's height, never more than 560 px.
-// - D1 C: beside the answer (its right side first, then its left) when the margin next to the
-//   message's element is at least the popup's width + 2 × 8 px, level with the highlight. Otherwise
-//   below the highlight's LAST line, or above it when below has less than the popup's minimum height.
+// - D1 C (G2, 2026-12-19: the RIGHT side of an ANSWER only): beside the answer when the margin to the
+//   right of the message's element is at least the popup's width + 2 × 8 px, level with the highlight.
+//   There is no left option (it landed over ChatGPT's sidebar), and the anchor has a message rect only
+//   for an assistant answer (a user bubble is narrow, so beside it would be inside the chat column).
+//   Otherwise below the highlight's LAST line, or above it when below has less than the popup's minimum
+//   height. With the reader's saved height (nit B): below only when below holds all of it, else the side
+//   with more room.
 // - D2: below 720 px the popup is 70 % of the window's width (never under 280), same rules; below
 //   480 px it is a sheet the full width minus 8 px margins, at most 40 % of the window's height,
 //   docked to the bottom, or to the top when the highlight is in the bottom half.
@@ -52,7 +56,7 @@ export interface PopupAnchor {
   rect: Rect;
   /** Its last line: a popup below opens under it. */
   lastLine: Rect;
-  /** The message the highlight is in (the adapter's element), or null: the popup can't go beside it. */
+  /** The ANSWER the highlight is in (the adapter's element), or null (a question, or none): the popup can't go beside it. */
   message: Rect | null;
 }
 
@@ -175,12 +179,12 @@ export function placePopup(
   const kept = keep === 'below' ? below() : keep === 'above' ? above() : null;
   if (kept) return kept;
 
-  // D1 C: beside the answer, right side first, when its margin holds the popup and 8 px either side.
+  // D1 C (G2: the right side only): beside the answer, when the margin to its right holds the popup and
+  // 8 px either side. The anchor carries a message rect for an answer only (anchorRects.ts).
   const message = anchor.message;
   if (message) {
     const needed = width + 2 * m;
-    const sideLeft =
-      viewport.width - message.right >= needed ? message.right + m : message.left >= needed ? message.left - m - width : null;
+    const sideLeft = viewport.width - message.right >= needed ? message.right + m : null;
     if (sideLeft !== null) {
       const top = Math.max(m, anchor.rect.top);
       if (viewport.height - m - top >= cap) return { mode: 'side', left: sideLeft, width, top, bottom: null, maxHeight: cap };
@@ -190,8 +194,19 @@ export function placePopup(
     }
   }
 
-  const next = below() ?? above();
-  if (next) return next;
+  if (userCap !== null) {
+    // G2 (nit B): with the reader's height in force, below only when it holds all of it; else the side
+    // with more room (of those with the minimum). Ties go below.
+    const b = below();
+    const a = above();
+    if (b && b.maxHeight >= userCap) return b;
+    if (a && b) return a.maxHeight > b.maxHeight ? a : b;
+    const only = b ?? a;
+    if (only) return only;
+  } else {
+    const next = below() ?? above();
+    if (next) return next;
+  }
   // Neither side has the minimum (a selection taller than the screen, or a very short window).
   return { mode: 'overlay', left, width, top: m, bottom: null, maxHeight: cap };
 }
