@@ -1098,7 +1098,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 
 ### Task G: the Gemini app's new layout (2026-12)
 
-From about 2026-12-16 the Gemini app renders chats with a new structure, and every Explain there was refused ("I can't tell which chat this page is showing yet"). Captures: `fixtures/gemini-app-2026-12-content.html`, `-streaming`, `-stopped`, `-sources` and `gemini-app-chip-2026-12.html` (untracked until the user's decision after the scan), with the probe results in `gemini-capture-results.md`. Brief `task-g-brief.md`, report `task-g-report.md`.
+From about 2026-12-16 the Gemini app renders chats with a new structure, and every Explain there was refused ("I can't tell which chat this page is showing yet"). Captures: `fixtures/gemini-app-2026-12-content.html`, `-streaming`, `-stopped`, `-sources` and `gemini-app-chip-2026-12.html` (tracked 2026-12-20 after the scan, as captured), with the probe results in `docs/superpowers/v12-gemini-capture-results.md` and the capture request in `docs/superpowers/v12-gemini-layout-capture.md`. Brief `task-g-brief.md`, report `task-g-report.md`.
 
 **Facts used (all from the captures):**
 - The scroll area is `div[data-chat-scrollport]`; the conversation is the `article` inside it. The old custom elements (`infinite-scroller`, `user-query`, `model-response`, `message-content`) are gone. Classes are generated, and the article's `aria-label` is English: neither is selected by.

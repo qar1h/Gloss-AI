@@ -1,7 +1,7 @@
 // The Gemini app adapter on the 2026-12 layout (v12 Task G): the four captures of that layout
 // (fixtures/gemini-app-2026-12-*.html) and hand-built pages copying their structure, which send,
 // stream, stop, redo, edit and switch chats as the capture timelines saw them
-// (gemini-capture-results.md, 02-06). Each test gets a fresh copy of the module: the numbering lives
+// (docs/superpowers/v12-gemini-capture-results.md, 02-06). Each test gets a fresh copy of the module: the numbering lives
 // in module state for a page load.
 
 import { readFileSync, readdirSync } from 'node:fs';
