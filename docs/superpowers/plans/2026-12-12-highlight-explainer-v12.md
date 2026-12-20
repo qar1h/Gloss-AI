@@ -1277,7 +1277,7 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-F7: scroll back after docking: it follows again.
 - V12-F8: claude.ai and ChatGPT, a highlight near the top of a chat, send a message in the chat: the page jumps; a fresh popup closes, a kept one docks; neither lands in a corner.
 - V12-F9: the Gemini app, a kept popup (something typed), send a message in the chat: the popup stays beside its highlight while it is on screen, or docks; it never jumps to (0, 0); after the jump it still follows when you scroll (the new scroller is heard).
-  - V12-F9a: the Gemini app, a kept popup, send a message and then do NOT scroll or resize: if the popup docked for a moment, within about a quarter of a second it goes back beside its highlight (while the highlight is on screen) by itself.
+  - V12-F9a: the Gemini app, a kept popup, send a message and then do NOT scroll or resize: if the popup docked for a moment, within about a quarter of a second it goes back beside its highlight (while the highlight is on screen) by itself. **NOT APPLICABLE (2026-12-20):** the Gemini app no longer redraws its old answers when a message is sent, so the popup never docks for that reason.
 - V12-F10: drag a popup away, scroll its highlight off screen, double-click the header: it docks to that edge (it does not close); scroll back: it follows again, and neither the scrolling nor a click on the page closed it.
 - V12-F11: a kept popup, its highlight scrolled just below the window's bottom edge; make the window shorter (or zoom in): the popup docks to the bottom edge, it is never placed for the off-screen highlight. With a fresh popup the same resize closes it.
 - V12-F12: a fresh popup on a long answer: scroll slowly with the wheel and with a trackpad: it moves with the text, no lag, no flip from above to below while above still has room.
@@ -1386,15 +1386,21 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-G5: with a popup open, switch chats in the sidebar: the popup closes.
   - V12-G5a: then highlight in the new chat and Explain, without a reload: it works.
   - V12-G5b: the console shows at most a `waiting for the page to show chat … per conversation` line during the switch, and no warning.
-- V12-G6: in an answer with source chips (site names after sentences): `__glossPrompt()` on a highlight there: no site name glued into a sentence.
-  - V12-G6a: highlight a chip itself: a one-sentence reason, not an explanation.
+- V12-G6 (failed 2026-12-20, fixed in Task G3; reload the tab after the update): in a chat with source chips (site names after sentences) that you have just RELOADED: `__glossPrompt()` on a highlight in that answer: the `<message_being_explained>` section has no chip's site name after a sentence.
+  - V12-G6a: highlight a chip itself: a one-sentence reason, not an explanation. **NOT APPLICABLE (2026-12-20):** a chip can't be selected on its own with a mouse (a drag on it clicks it and opens the source).
+  - V12-G6b: the same report: the `<highlight>` section has no chip's site name, with a highlight that runs from the sentence before a chip into the next paragraph or list item.
+  - V12-G6c: the same report: the `<paragraph>` section has no chip's site name.
+  - V12-G6d: ask for something with sources, and when the answer has finished do NOT reload: `__glossPrompt()` on a highlight across a chip: no chip's site name in any section.
+  - V12-G6e: click Explain on a highlight across a chip: an explanation, and the quote at the top of the popup has no chip's site name.
+  - V12-G6f: with that popup open, scroll the chat a little: the popup follows its highlight.
+  - V12-G6g: the text of an ordinary link in such an answer is still in `<message_being_explained>`.
 - V12-G7: `__glossPrompt()` on an answer with math: each formula appears once, as `$…$` or `$$…$$`.
   - V12-G7a: on an answer with code: the code keeps its indentation, with no "Python" label or button names.
 - V12-G8: F9 and F9a on the Gemini app (as written above).
   - V12-G8a: D11 on the Gemini app (as written above).
 - V12-G9: scroll a long answer far off screen and back, then highlight in it and Explain: a correct explanation (its text was read although it was off screen).
 - V12-G10: with the debug toggle on, reload a chat: the console shows no `rows or parts not fully read` line (a line there names a part to capture).
-  - V12-G10a: with the debug toggle OFF, reload a chat: the console shows no `parts no captured layout shows` warning (a warning there is said once per chat, with the kinds of part; turn the toggle on to see where they sit, then capture that chat).
+  - V12-G10a: with the debug toggle OFF, reload a chat: the console shows no `parts no captured layout shows` line (since Task G3 it is an ordinary info line, not a yellow warning; it is said once per chat, with the kinds of part; turn the toggle on to see where they sit, then capture that chat).
 - V12-G11: ask a question with several lines, including pasted indented code; when the answer is finished, `__glossPrompt()` on a highlight in that answer: the `<user_question>` section keeps the question's line breaks and indentation.
   - V12-G11a: if it is on one line, capture that question section as a fixture (unformatted). Do not change the reader before the capture shows how the question is drawn.
 

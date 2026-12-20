@@ -378,11 +378,9 @@ describe('claude.ai: a zero-width overlap with a tool row', () => {
   });
 });
 
-describe('the other sites do not have the hook', () => {
-  it('ChatGPT and the Gemini app adapters leave the range alone (they define no adjustSelection)', async () => {
+describe('the other sites', () => {
+  it('the ChatGPT adapter leaves the range alone (it defines no adjustSelection); the Gemini app has its own (geminiAppChips.test.ts)', async () => {
     const { chatgptAdapter } = await import('./chatgpt');
-    const { geminiAppAdapter } = await import('./geminiApp');
     expect(chatgptAdapter.adjustSelection).toBeUndefined();
-    expect(geminiAppAdapter.adjustSelection).toBeUndefined();
   });
 });

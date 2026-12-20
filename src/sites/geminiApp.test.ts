@@ -621,31 +621,31 @@ describe('debug: unrecognised rows and unfamiliar parts (structure only)', () =>
   });
 
   it('an unfamiliar component is also said once per chat with the debug toggle off: its tag and a count, never its text (review M4a)', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       const chat = nextChat();
       show(chat, [turn('aa01', chat, { answer: 'Kept.</p><flight-card><p>Secret flight text</p></flight-card><p>more' })]);
       adapter.getAllMessages();
       adapter.getAllMessages();
-      const lines = warn.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes('no captured layout shows'));
+      const lines = info.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes('no captured layout shows'));
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain('unfamiliar flight-card (1 piece of text)');
       expect(lines[0]).not.toContain('Secret');
     } finally {
-      warn.mockRestore();
+      info.mockRestore();
     }
   });
 
   it('none of the real fixtures is said (old layout: the aria-hidden and role tripwire is 2026-12 only)', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       for (const name of Object.keys(FIXTURE_CHAT)) {
         showFixture(name);
         adapter.getAllMessages();
       }
-      expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('no captured layout shows'))).toEqual([]);
+      expect(info.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('no captured layout shows'))).toEqual([]);
     } finally {
-      warn.mockRestore();
+      info.mockRestore();
     }
   });
 

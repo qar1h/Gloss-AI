@@ -157,6 +157,14 @@ export interface SiteAdapter {
   getFormulaHighlight?(range: Range): string | null;
 
   /**
+   * Optional. The selection's text as the popup quotes it (and as `__glossHybrid()` searches for it),
+   * without the parts the site's reader leaves out, or null when it covers none. The same cleaning as
+   * getFormulaHighlight's, but a selected formula stays as the page draws it. Omit it and the
+   * browser's selection text is quoted as it is.
+   */
+  getSelectionText?(range: Range): string | null;
+
+  /**
    * Optional. Called once on the selection's range before anything else reads it (the message, the
    * reason, the paragraph, the highlight). For a site with named parts that are not the answer
    * (claude.ai: source chips, tool rows): a boundary that sits at the very edge of such a part, so
@@ -164,8 +172,13 @@ export interface SiteAdapter {
    * blank space after a source chip lands its start inside the chip, at its end, and would be
    * refused as "a source link" although only answer text is selected.
    *
-   * It must never change which characters are selected: it only moves a boundary across a part
-   * that holds none of the selection. Never mutates the range it is given (that may be the page's
+   * On the Gemini app a boundary INSIDE a source chip is moved too, over the chip's own characters: a
+   * chip sits in a sentence and its name is never read, so the highlight is the words around it. And a
+   * selection that covers nothing but such parts is moved inside the first one, so that it gets that
+   * part's reason.
+   *
+   * It must never change which characters of the MESSAGE are selected: it only moves a boundary across
+   * a part that is not read. Never mutates the range it is given (that may be the page's
    * live selection): it returns that same range when nothing moves, else an adjusted clone. Omit it
    * and the range is used as it is.
    */

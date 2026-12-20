@@ -501,7 +501,7 @@ async function dumpHybrid(conversationId: string, text?: string, k?: number, dep
       return;
     }
     const range = selection.getRangeAt(0);
-    highlight = selection.toString().trim();
+    highlight = requireAdapter().getSelectionText?.(range) ?? selection.toString().trim();
     paragraph = requireAdapter().getParagraphAround(range);
     const message = requireAdapter().getMessageForNode(range.commonAncestorContainer);
     ownMessageIds = new Set(message ? [message.id] : []);

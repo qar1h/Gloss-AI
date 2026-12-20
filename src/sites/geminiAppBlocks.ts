@@ -36,6 +36,7 @@
 
 import type { Block } from '../rag/types';
 import { withListMarker } from './listMarkers';
+import { comparePoints, selectedText } from './formulaSelection';
 import { NON_TEXT_SELECTOR, isNonText, readableText } from './nonText';
 import { firstClass } from './structure';
 
@@ -60,6 +61,11 @@ export interface Exclusion {
    * transient hints) can change the message's text or hash.
    */
   placeholder?: string;
+  /**
+   * Set when it sits inside a sentence (a source's name), so a highlight that starts or ends in it is
+   * a highlight of the sentence around it (adjustSelectionAroundChips).
+   */
+  inSentence?: true;
 }
 
 /** What a generated image reads as. "Gemini app" (not a bare "Gemini"): the site made it, not our LLM. */
@@ -87,6 +93,7 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     why: 'the title of a cited source, placed inside a paragraph; read, it would be glued into the sentence',
     seenIn: f('attachment', 'sources', 'three-turns'),
     holdsText: true,
+    inSentence: true,
   },
   {
     name: 'suggested follow-ups',
@@ -217,7 +224,7 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     name: 'response action bar',
     matches: sel('[data-testid="chat-response-action-bar"]'),
     why: 'the buttons under an answer (good, bad, redo, copy, more); their icon names are text ("thumb_up")',
-    seenIn: f('2026-12-content', '2026-12-stopped', '2026-12-sources'),
+    seenIn: f('2026-12-content', '2026-12-stopped', '2026-12-sources', '2026-12-sources-reloaded'),
     holdsText: true,
   },
   {
@@ -247,12 +254,17 @@ export const EXCLUSIONS: readonly Exclusion[] = [
   },
   {
     name: 'citation chip',
-    // `span[data-hide-from-message-actions] > button`, the only child of an `inline_citations` stream
-    // block, inside a paragraph. Narrow on purpose: the site's marker alone is an inference.
-    matches: (el) => el.matches('[data-hide-from-message-actions]') && !!el.parentElement?.matches('[data-stream-block="inline_citations"]'),
+    // `span[data-hide-from-message-actions] > button`, inside a paragraph, whatever its parent: right
+    // after streaming that is a `[data-stream-block="inline_citations"]`, but a reload drops every
+    // `data-stream-*` attribute and the wrapper with it (live check G6: the rule was keyed on the
+    // wrapper, so every chip of a reloaded chat was read). Narrow on purpose: the site's marker alone,
+    // without a button in it, is an inference. Before 'list marker', so a chip directly in a list item
+    // is a chip.
+    matches: (el) => el.matches('span[data-hide-from-message-actions]') && Array.from(el.children).some((c) => c.tagName.toLowerCase() === 'button'),
     why: 'a cited source\'s short name (a site name) placed inside a paragraph; read, it would be glued into the sentence',
-    seenIn: f('2026-12-sources'),
+    seenIn: f('2026-12-sources', '2026-12-sources-reloaded'),
     holdsText: true,
+    inSentence: true,
   },
   {
     name: 'list marker',
@@ -260,7 +272,7 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     // marker from the list (listMarkers.ts), as on every site, so this one is left out.
     matches: (el) => el.matches('[data-hide-from-message-actions]') && el.parentElement?.tagName.toLowerCase() === 'li',
     why: "a list item's bullet or number, drawn by the site; the reader writes the marker itself",
-    seenIn: f('2026-12-content', '2026-12-sources'),
+    seenIn: f('2026-12-content', '2026-12-sources', '2026-12-sources-reloaded'),
     holdsText: true,
   },
   {
@@ -525,6 +537,10 @@ function readBlock(el: Element, out: Block[], trace?: Trace): void {
  * (nothing beside a block is dropped); every other element is read as a block.
  */
 function readContainer(el: Element, out: Block[], trace?: Trace): void {
+  // The 2026-12 layout splits a sentence into spans whose edges can fall inside a word
+  // (`[data-stream-chunk]`), and a reload drops that attribute, so there an inline element is joined as
+  // it is drawn: it never adds a word boundary. The old layout's inline parts are separate pieces.
+  const joinsInline = el.closest(`${ANSWER_SECTION}, ${QUESTION_SECTION}`) !== null;
   let run = '';
   const flush = () => {
     push(out, 'paragraph', collapse(resolveSeams(run)));
@@ -548,10 +564,8 @@ function readContainer(el: Element, out: Block[], trace?: Trace): void {
         run += SEAM;
       }
     } else if (isInline(child)) {
-      // A stream chunk is a piece of a sentence, and its boundary can fall inside a word (2026-12
-      // layout), so it never adds a word boundary.
       if (isFormula(child)) run += formulaText(child, trace);
-      else if (child.hasAttribute('data-stream-chunk')) run += lineText(child, trace, true);
+      else if (joinsInline) run += lineText(child, trace, true);
       else run += `${SEAM}${lineText(child, trace)}${SEAM}`;
     } else {
       flush();
@@ -650,6 +664,150 @@ export function paragraphText(el: Element): string {
   return lineText(el);
 }
 
+interface ExcludedPart {
+  element: Element;
+  exclusion: Exclusion;
+}
+
+const MESSAGE_ELEMENT = `user-query, model-response, ${QUESTION_SECTION}, ${ANSWER_SECTION}`;
+
+/**
+ * The nearest excluded part around an element, up to its message. `known` remembers the answer for every
+ * element on the way: a selection of a long answer has thousands of text nodes under the same few parents.
+ */
+function excludedPartAt(node: Node, known: Map<Element, ExcludedPart | null> = new Map()): ExcludedPart | null {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  if (!el) return null;
+  let found = known.get(el);
+  if (found === undefined) {
+    const exclusion = exclusionOf(el);
+    found = exclusion ? { element: el, exclusion } : el.matches(MESSAGE_ELEMENT) || !el.parentElement ? null : excludedPartAt(el.parentElement, known);
+    known.set(el, found);
+  }
+  return found;
+}
+
+/** What a selection covers, for the functions below. */
+interface SelectionReading {
+  /** Its text without any excluded part, written as the reader writes it. */
+  text: string;
+  /** The text nodes of excluded parts it covers (at least one non-space character of each). */
+  excluded: Text[];
+}
+
+/** The glyphs of a formula: the part of it that is drawn (beside its MathML and TeX copies). */
+const FORMULA_GLYPHS = '[aria-hidden="true"]';
+
+/**
+ * A selection's text as the reader would write it. A browser's selection text holds everything drawn in
+ * it, so a source chip's name, a code label or an action bar's icon names come with the words (live
+ * check G6: "ahead of 2027:CarDekho"), and nothing the reader leaves out of a message can keep them out
+ * of a highlight. Here each is dropped, leaving a word boundary; each block (paragraphElementFor) is a
+ * line, table cells are separated as in a row's block, code keeps its whitespace. A formula whose glyphs
+ * are all selected is its source; a part of one is only the glyphs that were selected (claude.ts does the
+ * same). A list item's own drawn number is kept, since the reader writes one there too.
+ */
+function readSelection(range: Range): SelectionReading {
+  const pieces = selectedText(range);
+  const excluded: Text[] = [];
+  const parts = new Map<Element, ExcludedPart | null>();
+  const whole = new Set<Node>(pieces.filter((p) => p.text === p.node.data).map((p) => p.node));
+  const fullyCovered = (formula: Element): boolean => {
+    const walker = formula.ownerDocument.createTreeWalker(formula.querySelector(FORMULA_GLYPHS) ?? formula, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? '').trim() && !whole.has(n)) return false;
+    return true;
+  };
+  const written = new Set<Element>();
+  const lines: string[] = [];
+  let line = '';
+  let block: Element | null = null;
+  let part: Element | null = null; // the line element or the cell inside the block
+  const endLine = () => {
+    const text = block?.tagName.toLowerCase() === 'pre' ? line.replace(/\s+$/, '') : collapse(resolveSeams(line));
+    if (text.trim()) lines.push(text);
+    line = '';
+  };
+
+  for (const { node, text } of pieces) {
+    const found = excludedPartAt(node, parts);
+    let piece = text;
+    if (found) {
+      const marker = found.exclusion.name === 'list marker';
+      if (!marker && found.exclusion !== NON_TEXT_EXCLUSION && text.trim()) excluded.push(node);
+      piece = marker ? `${text}${SEAM}` : SEAM;
+    }
+    const at = paragraphElementFor(node);
+    const inCode = at?.tagName.toLowerCase() === 'pre';
+    if (at !== block) {
+      if (!inCode && !piece.replace(SEAM, '').trim()) continue; // the space (or an excluded part) between two blocks
+      endLine();
+      block = at;
+      part = null;
+    }
+    const formula = found ? null : formulaRootAt(node);
+    if (formula) {
+      if (fullyCovered(formula)) {
+        if (written.has(formula)) continue;
+        written.add(formula);
+        piece = formulaSource(formula);
+      } else if (!node.parentElement?.closest(FORMULA_GLYPHS)) {
+        continue; // the MathML or TeX copy of a formula that is only partly selected
+      }
+    }
+    if (!inCode && !found) {
+      const cell = node.parentElement?.closest('td, th') ?? null;
+      const here = (block?.tagName.toLowerCase() === 'tr' ? cell : null) ?? node.parentElement?.closest('p, div, h1, h2, h3, h4, h5, h6, li, td, th') ?? null;
+      if (here !== part && part !== null && text.trim()) line += cell && cell !== part ? ' | ' : SEAM;
+      if (text.trim() || part === null) part = here;
+    }
+    line += piece;
+  }
+  endLine();
+  return { text: lines.join('\n').trim(), excluded };
+}
+
+/**
+ * The selection's text without the excluded parts it covers (readSelection), or null when it covers none
+ * (the browser's own selection text is then right) or nothing else.
+ */
+export function selectionWithoutExcluded(range: Range): string | null {
+  const reading = readSelection(range);
+  return reading.excluded.length > 0 && reading.text ? reading.text : null;
+}
+
+/**
+ * A selection with an end inside a source chip, moved just outside it: the chip sits in a sentence, its
+ * name is never read, so what was highlighted is the words around it. A selection that covers nothing but
+ * excluded text is put inside the first such part instead, wherever its ends were, so it is answered with
+ * that part's reason (an end just outside a chip would otherwise send the chip's name as the highlight).
+ * `range` itself is never changed: the result is it, or a changed copy.
+ */
+export function adjustSelectionAroundChips(range: Range): Range {
+  const chipAt = (node: Node): Element | null => {
+    const found = node ? excludedPartAt(node) : null;
+    return found?.exclusion.inSentence ? found.element : null;
+  };
+  const startChip = chipAt(range.startContainer);
+  const endChip = chipAt(range.endContainer);
+  const reading = readSelection(range);
+  if (reading.excluded.length > 0 && !reading.text) {
+    const first = reading.excluded[0]!;
+    if (excludedPartAt(range.startContainer)) return range;
+    const inside = range.cloneRange();
+    inside.setStart(first, 0);
+    return inside;
+  }
+  if (!startChip && !endChip) return range;
+  const indexOf = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode);
+  const start = startChip ? { node: startChip.parentNode!, offset: indexOf(startChip) + 1 } : { node: range.startContainer, offset: range.startOffset };
+  const end = endChip ? { node: endChip.parentNode!, offset: indexOf(endChip) } : { node: range.endContainer, offset: range.endOffset };
+  if (comparePoints(start.node, start.offset, end.node, end.offset) >= 0) return range; // nothing left outside
+  const adjusted = range.cloneRange();
+  if (startChip) adjusted.setStartAfter(startChip);
+  if (endChip) adjusted.setEndBefore(endChip);
+  return adjusted;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Accounting
 
@@ -683,7 +841,11 @@ function pathOf(node: Node, root: Element): string {
 
 /**
  * `data-stream-block` values seen in the 2026-12 fixtures. The site tags each non-prose component of an
- * answer with one; a value nobody has looked at is the 2026-12 layout's "unfamiliar component".
+ * answer with one; a value nobody has looked at is the 2026-12 layout's "unfamiliar component". Only a
+ * page that streamed the answer has them: a reload drops every `data-stream-*` attribute, so on a
+ * reloaded page this check sees nothing, and an unknown component is noticed only if it holds a button, a
+ * part the site marks, text under `aria-hidden` or an unknown role (below). Nothing that is READ may
+ * depend on these attributes. OPEN: no reloaded capture shows what else would tell a new component apart.
  */
 export const KNOWN_STREAM_BLOCKS: ReadonlySet<string> = new Set([
   'assistant_boq_bard_application_ast_Code', // a code block (gemini-app-2026-12-content.html)

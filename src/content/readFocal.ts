@@ -60,12 +60,13 @@ export function readRawFocal(selected: Range, highlight: string): RawFocal | nul
 /**
  * readRawFocal, plus the message it was read from (v12 Task 8: the popup opens beside that answer when
  * its margin has room; Task 10: the popup re-finds its highlight in it by id after a re-render). The
- * same single adapter lookup, so no new selector.
+ * same single adapter lookup, so no new selector. `quote` is the highlight as the popup shows it: the
+ * selection's text, without what the site's reader leaves out (getSelectionText).
  */
 export function readFocalAtClick(
   selected: Range,
   highlight: string,
-): { raw: RawFocal; messageElement: HTMLElement; message: SiteMessage } | null {
+): { raw: RawFocal; messageElement: HTMLElement; message: SiteMessage; quote: string } | null {
   const adapter = requireAdapter();
   // A boundary at the very edge of a part that is not the answer (a source chip) moves just outside
   // it, so a zero-width overlap is not read as a selection inside that part. Never mutates `selected`.
@@ -80,5 +81,5 @@ export function readFocalAtClick(
   // When no boundary moved, range === selected and this is exactly as before.
   const formula = adapter.getFormulaHighlight?.(selected) ?? null;
   const raw = rawFocalForMessage(message, formula ?? highlight, adapter.getParagraphAround(range));
-  return raw ? { raw, messageElement: message.element, message } : null;
+  return raw ? { raw, messageElement: message.element, message, quote: adapter.getSelectionText?.(selected) ?? highlight } : null;
 }

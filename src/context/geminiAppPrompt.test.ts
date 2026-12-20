@@ -59,12 +59,13 @@ vi.mock('@/rag/store', () => {
     },
   };
 });
-const embedState = vi.hoisted(() => ({ fail: null as null | Error }));
+const embedState = vi.hoisted(() => ({ fail: null as null | Error, queries: [] as string[] }));
 vi.mock('@/rag/embedder', () => ({
   EMBEDDING_VERSION: 1,
   EMBEDDING_MODEL_ID: 'test-model',
-  embedTexts: async (texts: string[]) => {
+  embedTexts: async (texts: string[], kind?: string) => {
     if (embedState.fail) throw embedState.fail;
+    if (kind === 'query') embedState.queries.push(...texts);
     return texts.map(() => [1, 0]);
   },
 }));
@@ -82,6 +83,7 @@ import { readRawFocal } from '@/content/readFocal';
 import { finalizeFocal } from './focal';
 import { prepareExplainPrompt } from './gather';
 import { requireAdapter } from '@/sites';
+import { testRange, textsUnder } from '../sites/testRange';
 
 function loadPage(bodyHtml: string, pathname: string): Document {
   const { document } = parseHTML(`<!doctype html><html><body>${bodyHtml}</body></html>`);
@@ -449,6 +451,85 @@ describe('the 2026-12 layout: a longer chat, retrieval reaches past the nearby m
     expect(numbered(prepared.assembled.prompt).find((x) => x.tag === 'message_being_explained')?.number).toBe('10007');
     expect(prepared.assembled.prompt).not.toContain('STOPNOTICE');
     expect(prepared.assembled.report.orderNote).toBe('this answer was stopped before it finished');
+  });
+});
+
+// Live check G6 (2026-12-20): a citation chip's site name reached the prompt. Right after streaming the
+// message was clean and the highlight was not; after a reload (no data-stream-* attributes) the message,
+// the paragraph and the excerpts leaked too. So: both captures, and both shapes in a longer chat.
+describe('the 2026-12 layout: no citation chip name anywhere in the prompt', () => {
+  const collapse = (t: string) => t.replace(/\s+/g, ' ').trim();
+  const count = (text: string, needle: string) => text.split(needle).length - 1;
+  const section = (prompt: string, tag: string) => prompt.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '';
+
+  it.each(['sources', 'sources-reloaded'])('the real %s capture, a highlight across every chip of the answer', async (name) => {
+    const html = readFileSync(resolve(__dirname, `../../fixtures/gemini-app-2026-12-${name}.html`), 'utf8');
+    const doc = loadPage(html, '/app/c39cfc4f2ee3e372');
+    await runIndexPass();
+    const answer = doc.querySelector('section[data-test-id="model-response"]')!;
+    const chips = Array.from(answer.querySelectorAll('span[data-hide-from-message-actions]')).filter((c) => c.firstElementChild?.tagName === 'BUTTON');
+    expect(chips).toHaveLength(9);
+    const texts = textsUnder(answer);
+    // What the answer says without its chips: some of their names are also links or words in it.
+    const own = collapse(texts.filter((t) => !t.parentElement!.closest('button')).map((t) => t.data).join(''));
+    const firstBefore = texts[texts.indexOf(textsUnder(chips[0]!)[0]!) - 1]!;
+    const last = textsUnder(chips[8]!);
+    const range = testRange(firstBefore, 0, last[last.length - 1]!, 3);
+    const raw = range.toString().trim();
+    expect(raw).toContain('2027:CarDekho'); // the browser's selection text, as seen live
+
+    embedState.queries.length = 0;
+    const prepared = await explain(range, raw);
+    const prompt = prepared.assembled.prompt;
+    const message = section(prompt, 'message_being_explained');
+    expect(message).toContain('ahead of 2027:');
+    for (const chip of chips) {
+      const site = collapse(chip.textContent!);
+      const cited = collapse(chip.closest('p')!.textContent!).slice(0, -site.length).trim();
+      for (const glue of ['', ' ', '\n', '\n\n']) expect(prompt, site).not.toContain(`${cited}${glue}${site}`);
+      expect(count(message, site), site).toBe(count(own, site));
+      expect(count(section(prompt, 'highlight'), site), site).toBeLessThanOrEqual(count(own, site));
+    }
+    expect(prompt).not.toContain('EVINDIA+'); // "EVINDIA+ 1", a chip for two sources
+    // The links are the answer's own words, and stay.
+    for (const link of Array.from(answer.querySelectorAll('a[data-test-id="inline-prose-link"]'))) expect(message).toContain(collapse(link.textContent!));
+  });
+
+  const chat = 'aa00000000000006';
+  const wraps: [string, (c: string) => string][] = [
+    ['right after streaming', (c) => `<span data-stream-block="inline_citations">${c}</span>`],
+    ['after a reload', (c) => c],
+  ];
+  it.each(wraps)('%s: the message, the highlight, the paragraph, the nearby messages, the excerpts and the search query', async (_name, wrap) => {
+    const chip = (site: string) =>
+      wrap(`<span data-hide-from-message-actions=""><button aria-label="ARIA${site}" type="button"><span><span dir="ltr"><span>${site}</span></span></span></button></span>`);
+    const answer = (i: number) =>
+      `<p><span>Lighthouse fact ${i} ahead of 2027:</span>${chip(`CHIPSITE${i}`)}<span>The lamp is brighter.</span> <a data-test-id="inline-prose-link" href="#"><span>Linked words ${i}</span></a></p>`;
+    SETTINGS.fullChatThresholdTokens = 50;
+    embedState.queries.length = 0;
+    try {
+      const doc = loadPage(
+        NEW_PAGE([0, 1, 2, 3, 4, 5].map((i) => newTurn(`ba${String(i).padStart(14, '0')}`, chat, `question ${i}`, { answerHtml: `<div>${answer(i)}</div>` })).join('')),
+        `/app/${chat}`,
+      );
+      await runIndexPass();
+      const source = doc.getElementById('ba00000000000005')!.querySelector(`${NEW_ANSWER} p`)!;
+      const before = textNodeContaining(source, 'ahead of') as Text;
+      const after = textNodeContaining(source, 'The lamp') as Text;
+      const range = testRange(before, before.data.indexOf('ahead'), after, 'The lamp'.length);
+      const prepared = await explain(range, range.toString());
+      const prompt = prepared.assembled.prompt;
+      expect(prepared.assembled.report.mode).toBe('retrieval');
+      expect(numbered(prompt).some((x) => x.tag === 'excerpt')).toBe(true);
+      expect(prompt).not.toContain('CHIPSITE');
+      expect(section(prompt, 'highlight')).toContain('ahead of 2027: The lamp');
+      expect(section(prompt, 'message_being_explained')).toContain('ahead of 2027: The lamp is brighter. Linked words 5');
+      expect(embedState.queries).toHaveLength(1);
+      expect(embedState.queries[0]).not.toContain('CHIPSITE');
+      expect(prepared.assembled.report.search!.keywordTerms.join(' ')).not.toMatch(/chipsite/i);
+    } finally {
+      SETTINGS.fullChatThresholdTokens = 6000;
+    }
   });
 });
 

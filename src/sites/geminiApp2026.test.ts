@@ -1,4 +1,4 @@
-// The Gemini app adapter on the 2026-12 layout (v12 Task G): the four captures of that layout
+// The Gemini app adapter on the 2026-12 layout (v12 Task G): the captures of that layout
 // (fixtures/gemini-app-2026-12-*.html) and hand-built pages copying their structure, which send,
 // stream, stop, redo, edit and switch chats as the capture timelines saw them
 // (docs/superpowers/v12-gemini-capture-results.md, 02-06). Each test gets a fresh copy of the module: the numbering lives
@@ -34,6 +34,7 @@ const CHAT = {
   streaming: '64e40a74ca7d6a41',
   stopped: '5afe03bfef990a5e',
   sources: 'c39cfc4f2ee3e372',
+  'sources-reloaded': 'c39cfc4f2ee3e372', // the same chat after a reload: no data-stream-* attributes
 } as const;
 type Name = keyof typeof CHAT;
 const fixtureHtml = (name: Name) => readFileSync(resolve(__dirname, '../../fixtures', `gemini-app-2026-12-${name}.html`), 'utf8');
@@ -444,13 +445,17 @@ describe('the stopped answer (decision 11): read like any other, with a note; th
   });
 });
 
-describe('the sources fixture: chips are not read, links are', () => {
+// The chip's every path (highlight, paragraph, boundaries, both pages): geminiAppChips.test.ts.
+describe.each(['sources', 'sources-reloaded'] as const)('the %s fixture: chips are not read, links are', (name) => {
+  const CHIP = 'p span[data-hide-from-message-actions] > button';
+
   it('no site name of a chip is read into the answer; the text of every link is', () => {
-    const doc = showFixture('sources');
+    const doc = showFixture(name);
     const [, answer] = adapter.getAllMessages();
     const content = adapter.getMessageContent(answer!.element);
-    const firstChip = doc.querySelector('[data-stream-block="inline_citations"] button')!;
-    const cited = firstChip.closest('[data-stream-block]')!.previousElementSibling!.textContent!.replace(/\s+/g, ' ').trim();
+    const firstChip = doc.querySelector(CHIP)!;
+    const cited = firstChip.closest('p')!.firstElementChild!.textContent!.replace(/\s+/g, ' ').trim();
+    expect(cited.length).toBeGreaterThan(20);
     expect(content).toContain(cited);
     expect(content).not.toContain(`${cited}${firstChip.textContent!.trim()}`);
     expect(content).not.toContain(`${cited} ${firstChip.textContent!.trim()}`);
@@ -460,8 +465,8 @@ describe('the sources fixture: chips are not read, links are', () => {
   });
 
   it('a highlight on a chip gets a reason, not an explanation', () => {
-    const doc = showFixture('sources');
-    const chip = doc.querySelector('[data-stream-block="inline_citations"] button span span')!;
+    const doc = showFixture(name);
+    const chip = doc.querySelector(`${CHIP} span span`)!;
     expect(adapter.getMessageForNode(chip)).toBeNull();
     expect(adapter.explainBlockedReason!(chip)).toMatch(/around the answer/);
   });
@@ -603,57 +608,58 @@ describe('F9 / F9a: a highlight in an older answer survives a send', () => {
 // said once per chat per page load, toggle or not, by kind and count only.
 describe('parts no capture shows: said once per chat, debug toggle or not (structure only)', () => {
   const THINKING = '<div><button>Show thinking</button><div><p>SECRETTHOUGHT</p></div></div>';
-  const warnLines = (warn: { mock: { calls: unknown[][] } }): string[] =>
-    warn.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes('no captured layout shows'));
+  // At info level (a heads-up, not an error: asked for 2026-12-20), and never as a warning.
+  const infoLines = (info: { mock: { calls: unknown[][] } }): string[] =>
+    info.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes('no captured layout shows'));
 
-  it('text beside the answer body: one warning for the chat however often it is read, by kind and count, never text', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('text beside the answer body: one line for the chat however often it is read, by kind and count, never text', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       const chat = nextChat();
       show(chat, [turn('aa01', chat, { beside: THINKING }), turn('aa02', chat)]);
       for (let i = 0; i < 3; i++) adapter.getAllMessages();
       adapter.getUnrecognizedRowIds();
-      const lines = warnLines(warn);
+      const lines = infoLines(info);
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain('1 turn of chat c0ffee00…');
       expect(lines[0]).toContain('excluded outside the answer body (2 pieces of text)');
       expect(lines[0]).not.toMatch(/SECRETTHOUGHT|Show thinking|aa01/);
     } finally {
-      warn.mockRestore();
+      info.mockRestore();
     }
   });
 
   it('a turn added later is looked at too; once said, the chat is not said again; another chat is said on its own', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       const chat = nextChat();
       show(chat, [turn('aa01', chat)]);
-      expect(warnLines(warn)).toHaveLength(0);
+      expect(infoLines(info)).toHaveLength(0);
       show(chat, [turn('aa01', chat), turn('aa02', chat, { beside: THINKING })]); // a new answer arrives
-      expect(warnLines(warn)).toHaveLength(1);
+      expect(infoLines(info)).toHaveLength(1);
       show(chat, [turn('aa01', chat), turn('aa02', chat, { beside: THINKING }), turn('aa03', chat, { beside: THINKING })]);
-      expect(warnLines(warn)).toHaveLength(1);
+      expect(infoLines(info)).toHaveLength(1);
       const other = nextChat();
       show(other, [turn('bb01', other, { answer: 'Kept.</p><div role="tablist"><p>SECRETTAB</p></div><p>more' })]);
-      const lines = warnLines(warn);
+      const lines = infoLines(info);
       expect(lines).toHaveLength(2);
       expect(lines[1]).toContain('unfamiliar [role="tablist"] (1 piece of text)');
       expect(lines[1]).not.toContain('SECRETTAB');
     } finally {
-      warn.mockRestore();
+      info.mockRestore();
     }
   });
 
   it('none of the 2026-12 captures is said', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
-      for (const name of ['content', 'sources', 'stopped', 'streaming'] as const) {
+      for (const name of Object.keys(CHAT) as Name[]) {
         showFixture(name);
         adapter.getAllMessages();
       }
-      expect(warnLines(warn)).toEqual([]);
+      expect(infoLines(info)).toEqual([]);
     } finally {
-      warn.mockRestore();
+      info.mockRestore();
     }
   });
 });

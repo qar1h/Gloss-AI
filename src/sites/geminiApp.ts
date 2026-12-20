@@ -53,12 +53,14 @@ import {
   QUESTION_SECTION,
   accountAnswer,
   accountUser,
+  adjustSelectionAroundChips,
   answerBlocks,
   exclusionAt,
   formulaRootAt,
   formulaSource,
   paragraphElementFor,
   paragraphText,
+  selectionWithoutExcluded,
   stepOf,
   userBlocks,
   type ExclusionReason,
@@ -407,7 +409,8 @@ function reportOddParts(chat: string, turns: TurnView[]): void {
   if (odd === 0) return;
   oddReported.add(chat);
   const summary = [...kinds].map(([kind, count]) => `${kind} (${count} piece${count === 1 ? '' : 's'} of text)`).join(', ');
-  console.warn(
+  // Info, not a warning: nothing failed, it is a heads-up to capture a layout (asked for 2026-12-20).
+  console.info(
     `[gloss-ai] Gemini app: ${odd} turn${odd === 1 ? '' : 's'} of chat ${short(chat)} hold${odd === 1 ? 's' : ''} parts no captured layout shows: ${summary}. ` +
       'Unfamiliar parts are still read; unread text and text beside the answer body are left out. ' +
       'Turn on debug logging in the options to see where they sit, and capture this chat. (Said once per chat.)',
@@ -617,7 +620,8 @@ export const geminiAppAdapter: SiteAdapter = {
       const hit = userBlocks(query).find((b) => collapse(b.text).includes(selected));
       if (hit) return hit.text;
     }
-    return collapse(range.toString());
+    // A selection over several blocks: its own text, without the parts the reader leaves out.
+    return collapse(selectionWithoutExcluded(range) ?? range.toString());
   },
 
   getUserQuestionFor(assistantMessageId: string): QuestionLookup {
@@ -800,7 +804,18 @@ export const geminiAppAdapter: SiteAdapter = {
 
   getFormulaHighlight(range: Range): string | null {
     const formula = formulaSelected(range, formulaRootAt);
-    return formula ? formulaSource(formula) : null;
+    if (formula) return formulaSource(formula);
+    // Not one formula: the selection's own text, unless it covers a part the reader leaves out (a
+    // source chip, a code label), whose text is then dropped (null when it covers none).
+    return selectionWithoutExcluded(range);
+  },
+
+  getSelectionText(range: Range): string | null {
+    return selectionWithoutExcluded(range);
+  },
+
+  adjustSelection(range: Range): Range {
+    return adjustSelectionAroundChips(range);
   },
 
   getUnrecognizedRowIds(): string[] {

@@ -227,7 +227,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
       {
         raw,
         range: selection.range,
-        selectionText: selection.text,
+        selectionText: read?.quote ?? selection.text,
         conversationId: requireAdapter().getConversationId(),
         anchor,
         theme,

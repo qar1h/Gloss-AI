@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   reason: undefined as undefined | (() => string | null),
   formula: undefined as undefined | ((r?: unknown) => string | null),
   adjust: undefined as undefined | ((r: unknown) => unknown),
+  selectionText: undefined as undefined | ((r: unknown) => string | null),
   seen: [] as unknown[],
 }));
 
@@ -21,6 +22,7 @@ vi.mock('@/sites', () => ({
     ...(state.adjust ? { adjustSelection: state.adjust } : {}),
     ...(state.reason ? { explainBlockedReason: state.reason } : {}),
     ...(state.formula ? { getFormulaHighlight: state.formula } : {}),
+    ...(state.selectionText ? { getSelectionText: state.selectionText } : {}),
     getUserQuestionFor: () => ({ message: null, status: 'none' }),
     getRecentMessages: () => ({ messages: [], endsAtGap: false }),
     getMessageContent: () => 'message text',
@@ -37,6 +39,7 @@ beforeEach(() => {
   state.reason = undefined;
   state.formula = undefined;
   state.adjust = undefined;
+  state.selectionText = undefined;
   state.seen = [];
 });
 
@@ -133,5 +136,31 @@ describe('the site\'s adjustSelection hook', () => {
     state.message = { id: '3', role: 'assistant', element: {} };
     readRawFocal(original, 'words');
     expect(state.seen).toEqual([original.startContainer]);
+  });
+});
+
+// v12 Task G3 (live check G6): the popup quotes the highlight, so a source's name must not be in the quote
+// either. Only a site with the hook changes it; a formula is quoted as the page draws it.
+describe('readFocalAtClick: what the popup quotes', () => {
+  beforeEach(() => {
+    state.message = { id: '3', role: 'assistant', element: {} };
+  });
+
+  it('a site without the hook: the selection text, whatever the highlight sent is', () => {
+    state.formula = () => '$x$';
+    expect(readFocalAtClick(range, 'x x')).toMatchObject({ quote: 'x x', raw: { highlight: '$x$' } });
+  });
+
+  it('a site with it: its text, read from the range the user made; null keeps the selection text', () => {
+    const asked: unknown[] = [];
+    state.adjust = () => ({ startContainer: {} });
+    state.selectionText = (r) => {
+      asked.push(r);
+      return 'words only';
+    };
+    expect(readFocalAtClick(range, 'wordsSITE only')!.quote).toBe('words only');
+    expect(asked).toEqual([range]);
+    state.selectionText = () => null;
+    expect(readFocalAtClick(range, 'words')!.quote).toBe('words');
   });
 });

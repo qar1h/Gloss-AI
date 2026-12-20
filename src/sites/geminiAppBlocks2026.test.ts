@@ -1,4 +1,4 @@
-// The Gemini app reader on the 2026-12 layout (v12 Task G), checked against the four captures of that
+// The Gemini app reader on the 2026-12 layout (v12 Task G), checked against the captures of that
 // layout (fixtures/gemini-app-2026-12-*.html, from throwaway chats) and small hand-built DOMs that copy
 // their structure. Selectors are only ever written from the fixtures.
 //
@@ -29,7 +29,7 @@ import {
 import type { Block } from '../rag/types';
 
 const FIXTURES = resolve(__dirname, '../../fixtures');
-const NEW_FIXTURES = ['content', 'sources', 'stopped', 'streaming'].map((n) => `gemini-app-2026-12-${n}.html`);
+const NEW_FIXTURES = ['content', 'sources', 'sources-reloaded', 'stopped', 'streaming'].map((n) => `gemini-app-2026-12-${n}.html`);
 
 function parse(html: string): Document {
   return parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
@@ -180,9 +180,11 @@ describe('the 2026-12 exclusions on the real fixtures', () => {
     expect(accountAnswer(answer).some((a) => a.mark === 'excluded status notice')).toBe(true);
   });
 
-  it('citation chips are not read (no site names in the sentence); inline links are', () => {
-    const answer = answersOf(fixtureDoc('gemini-app-2026-12-sources.html'))[0]!;
-    const chips = Array.from(answer.querySelectorAll('[data-stream-block="inline_citations"] > [data-hide-from-message-actions]'));
+  // Both captures of one answer: right after streaming, and after a reload (live check G6). Chips are
+  // found here by what is drawn (the marked span holding a button), never by a data-stream-* attribute.
+  it.each(['sources', 'sources-reloaded'])('citation chips are not read (no site names in the sentence); inline links are (%s)', (name) => {
+    const answer = answersOf(fixtureDoc(`gemini-app-2026-12-${name}.html`))[0]!;
+    const chips = Array.from(answer.querySelectorAll('span[data-hide-from-message-actions]')).filter((c) => c.firstElementChild?.tagName === 'BUTTON');
     expect(chips).toHaveLength(9);
     const text = joined(answerBlocks(answer));
     for (const chip of chips) {
@@ -196,10 +198,15 @@ describe('the 2026-12 exclusions on the real fixtures', () => {
     expect(links).toHaveLength(5);
     for (const link of links) expect(text).toContain(collapse(link.textContent!));
     // The sentence a chip followed ends where it ended: the chip's name is not glued onto it.
+    let checked = 0;
     for (const chip of chips) {
-      const before = collapse(chip.parentElement!.previousElementSibling?.textContent ?? '');
-      if (before.length > 20) expect(text).not.toContain(`${before}${collapse(chip.textContent!)}`);
+      const name = collapse(chip.textContent!);
+      const before = collapse(chip.closest('p')!.textContent!).slice(0, -name.length).trim();
+      expect(text).toContain(before);
+      for (const glue of ['', ' ']) expect(text).not.toContain(`${before}${glue}${name}`);
+      checked++;
     }
+    expect(checked).toBe(9);
   });
 
   it('the action bar and the question buttons are not read', () => {
@@ -228,6 +235,37 @@ describe('the 2026-12 exclusions on the real fixtures', () => {
     expect(code[0]!.text.startsWith('Python')).toBe(false);
     expect(code[1]!.text.startsWith('Bash')).toBe(false);
     expect(joined(answerBlocks(answer))).not.toMatch(/content_copy|arrow_circle_down/);
+  });
+});
+
+// A reload drops every data-stream-* attribute (seen live 2026-12-20: the same chat had them right after
+// streaming and none after a reload), so nothing that is read may depend on one.
+describe('the same text with and without the data-stream-* attributes', () => {
+  it('the streamed and the reloaded capture of one answer read to the same blocks', () => {
+    const [streamed, reloaded] = ['sources', 'sources-reloaded'].map((n) => fixtureDoc(`gemini-app-2026-12-${n}.html`));
+    const streamAttributes = (doc: Document) => (doc.body.innerHTML.match(/ data-stream-/g) ?? []).length;
+    expect(streamAttributes(streamed!)).toBeGreaterThan(0);
+    expect(streamAttributes(reloaded!)).toBe(0);
+    expect(answerBlocks(answersOf(reloaded!)[0]!)).toEqual(answerBlocks(answersOf(streamed!)[0]!));
+    expect(userBlocks(questionsOf(reloaded!)[0]!)).toEqual(userBlocks(questionsOf(streamed!)[0]!));
+  });
+
+  it.each(NEW_FIXTURES)('%s: the attributes taken off, the same blocks', (name) => {
+    const html = readFileSync(resolve(FIXTURES, name), 'utf8');
+    const kept = parse(html);
+    const bare = parse(html);
+    for (const el of Array.from(bare.querySelectorAll('*'))) {
+      for (const a of Array.from(el.attributes)) if (a.name.startsWith('data-stream-')) el.removeAttribute(a.name);
+    }
+    const all = (doc: Document) => [...questionsOf(doc).map((q) => userBlocks(q)), ...answersOf(doc).map((a) => answerBlocks(a))];
+    expect(all(bare)).toEqual(all(kept));
+    for (const a of answersOf(bare)) expect(describeProblems(accountAnswer(a))).toEqual([]);
+  });
+
+  it('a span directly in a container joins its neighbours as it is written, with or without the attribute', () => {
+    const body = (inner: string) =>
+      parse(`<section data-test-id="model-response"><div data-model-response-turn-id="r_1"><div>${inner}</div></div></section>`).querySelector('section')!;
+    expect(texts(answerBlocks(body('<div><span>Meas</span><span>uring</span><span> the clock</span></div>')))).toEqual(['Measuring the clock']);
   });
 });
 
