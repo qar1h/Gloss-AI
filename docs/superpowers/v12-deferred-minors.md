@@ -183,3 +183,20 @@
 - Open items (not captured in the new layout): thinking panel, generated image, code the model ran, attachment, the version switcher, a multi-line question, an answer section before its id arrives, the chip at other sizes and themes. Unknown plain blocks INSIDE the answer body are still read.
 - The committed tests read the untracked 2026-12 fixtures: the suite fails in a clean checkout until the user decides on tracking (the sources fixture names Delhi and India about 18 times, in public news results).
 - Task G: complete (commits 8a3aefc..9138cc8 + the controller's try/catch, review clean after fix round 1). Controller check: 1428 tests / 74 files, compile clean, build check OK, golden untouched, permissions storage + offscreen.
+
+## Task G and G2 live results (2026-12-20)
+- Passed: G1–G1b, G2–G2b, G3, G4–G4d, G5, G7, G8 (F9), G9, G10/G10a, D11, D11a, D11d, P1, P1a, P12, B1/B2 on all three sites. Not applicable: F9a (the Gemini app no longer redraws old answers), G6a (a chip can't be selected alone with a mouse: a drag on it clicks it). Not run: D11e, F4, F8 (fresh).
+- Failed: G6 (citation chip text in the message and the highlight), G11 (leading spaces of question lines trimmed), P13 partial (the context line still cut at 280 px; the popup's bottom slid over the highlight it sat above). Task G3.
+- The user confirmed: the five 2026-12 fixtures tracked as they are, both capture documents committed (done in 836ba4c).
+- For Task 12: on the Gemini app the Explain button now sits edge to edge with the "Ask Gemini" chip (they touch).
+- Noted: the Gemini app completes a stopped answer on its server and drops the divider after a reload, so the stopped note then rightly disappears.
+- Deferred: the console report's "WARNING: page note…" line is logged at the ordinary level, not as a warning.
+
+## Task G3, the G6 / G11 / P13 live failures (review of 836ba4c..ecf5382, fix 1 dce4f14 + 70ef37b, fix 2 9dda277): approved
+- G6, cause proven live by the user: after a reload the Gemini app drops every `data-stream-*` attribute, and the chip rule needed `[data-stream-block="inline_citations"]`; separately, the highlight was raw selection text that no exclusion touched. Now a chip is `span[data-hide-from-message-actions]` with a direct child button, and the highlight, quote and queries leave it out. Tested on the streamed and the reloaded fixture (`gemini-app-2026-12-sources-reloaded.html`). The once-per-chat note about unfamiliar parts logs at info level.
+- G11: a question's leading spaces are kept to the prompt (2026-12 layout only; `CHUNKER_VERSION` unchanged). Fixture `gemini-app-2026-12-multiline-question.html`.
+- P13: below 420 px the context line has its own row; a popup above its highlight stays pinned by its bottom edge after a resize; the line is capped and scrolls where there is no room.
+- Review findings, all fixed: I1 the taller footer pushed the popup onto its highlight in short windows; I2 words glued at `<br>` and in two-paragraph table cells in a cleaned highlight; M1 a shortened popup jumped below; M3 a comment; R1 an overlay still grew for the long line; R2 the scrolling line had no accessible name. Final sweep against 836ba4c: 0 of 472,080 checks newly cover the highlight (reviewer's own: 0 of 159,040).
+- Lesson: a fixture saved right after streaming is not the page the reader sees after a reload. For a new layout, capture the same chat both ways.
+- Open items: the unknown-`data-stream-block` tripwire can't fire on a reloaded page; a pasted multi-line question and an empty line in a question are not captured (live lines G11d-f); `<br>` inside a code block is dropped by the message and paragraph readers (not seen in a capture); claude.ai's quote in the popup can still show its own chip names; at 420 px the longest context lines are cut after two lines (full text behind ⓘ); below about 600 px of window height a popup often sits over its highlight, as before.
+- Task G3: complete (commits 836ba4c..9dda277, review clean after fix rounds 1 and 2). Controller check: 1517 tests / 75 files, compile clean, build check OK, golden untouched, permissions storage + offscreen.
