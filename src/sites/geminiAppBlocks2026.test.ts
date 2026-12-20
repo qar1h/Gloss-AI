@@ -29,7 +29,7 @@ import {
 import type { Block } from '../rag/types';
 
 const FIXTURES = resolve(__dirname, '../../fixtures');
-const NEW_FIXTURES = ['content', 'sources', 'sources-reloaded', 'stopped', 'streaming'].map((n) => `gemini-app-2026-12-${n}.html`);
+const NEW_FIXTURES = ['content', 'multiline-question', 'sources', 'sources-reloaded', 'stopped', 'streaming'].map((n) => `gemini-app-2026-12-${n}.html`);
 
 function parse(html: string): Document {
   return parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
@@ -127,6 +127,49 @@ function readLine(blocks: Block[]): string {
 
 /** Whitespace collapsed; a space before closing punctuation dropped (where an excluded chip sat). */
 const normal = (t: string) => collapse(t).replace(/ (?=[,.;:!?)\]])/g, '');
+
+// Live check G11 (2026-12-20): a question typed with Shift+Enter is one `p` per line, with the typed spaces
+// in its text (white-space: pre-wrap). The line breaks were kept, the indentation was not.
+describe('a question with several lines (2026-12)', () => {
+  const question = (lines: string[]) =>
+    parse(
+      `<section data-test-id="user-query"><div data-testid="user-prompt-bubble"><div data-testid="user-prompt-content">${lines
+        .map((l) => `<p dir="ltr">${l}</p>`)
+        .join('')}</div></div></section>`,
+    ).querySelector('section')!;
+
+  it('the capture: every line as it was typed, indentation and all', () => {
+    const q = questionsOf(fixtureDoc('gemini-app-2026-12-multiline-question.html'))[0]!;
+    const typed = Array.from(q.querySelectorAll('[data-testid="user-prompt-content"] > p')).map((p) => p.textContent!.replace(/\s+$/, ''));
+    expect(typed).toHaveLength(4);
+    expect(typed[2]).toBe('    total = a + b');
+    expect(userBlocks(q)).toEqual([{ type: 'paragraph', text: typed.join('\n') }]);
+  });
+
+  it('every question of every 2026-12 capture: its lines, word for word', () => {
+    for (const name of NEW_FIXTURES) {
+      for (const q of questionsOf(fixtureDoc(name))) {
+        const own = Array.from(q.querySelectorAll('[data-testid="user-prompt-content"] > p')).map((p) => collapse(p.textContent!)).join(' ');
+        expect(collapse(joined(userBlocks(q))), name).toBe(collapse(own));
+      }
+    }
+  });
+
+  it('spaces and tabs at the start are kept, also on the first line; at the end they are not', () => {
+    expect(texts(userBlocks(question(['\tif x:', '\t\treturn 1  ', '  done'])))).toEqual(['\tif x:\n\t\treturn 1\n  done']);
+  });
+
+  it('an empty line (or one of spaces only) between two lines of code stays one empty line, the indentation after it kept', () => {
+    for (const empty of ['', '<br>', '    ']) {
+      expect(joined(userBlocks(question(['def f():', '    a = 1', empty, '    return a']))), JSON.stringify(empty)).toBe('def f():\n    a = 1\n\n    return a');
+    }
+  });
+
+  it('the old layout is read as before', () => {
+    const old = parse('<user-query><p class="query-text-line">   two  words</p><p class="query-text-line">  next</p></user-query>').querySelector('user-query')!;
+    expect(texts(userBlocks(old))).toEqual(['two words\nnext']);
+  });
+});
 
 describe('no words lost, none broken: each answer reads as its own text minus the exclusions, space for space', () => {
   for (const name of NEW_FIXTURES) {

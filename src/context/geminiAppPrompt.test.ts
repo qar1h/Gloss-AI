@@ -533,6 +533,50 @@ describe('the 2026-12 layout: no citation chip name anywhere in the prompt', () 
   });
 });
 
+// Live check G11 (2026-12-20): "    total = a + b" arrived as "total = a + b".
+describe('the 2026-12 layout: an indented question keeps its indentation all the way to the prompt', () => {
+  const INDENTED = '\n    total = a + b\n    return total';
+  const section = (prompt: string, tag: string) => prompt.match(new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`))?.[0] ?? '';
+
+  it('the capture: as the question of the explained answer, and as the message being explained', async () => {
+    const html = readFileSync(resolve(__dirname, '../../fixtures/gemini-app-2026-12-multiline-question.html'), 'utf8');
+    const doc = loadPage(html, '/app/23f632c32f5eff30');
+    await runIndexPass();
+    const answer = doc.querySelector(`${NEW_ANSWER} p`)!;
+    const word = textsUnder(answer)[0]!;
+    const fromAnswer = (await explain(testRange(word, 0, word, 4), word.data.slice(0, 4))).assembled.prompt;
+    expect(section(fromAnswer, 'user_question')).toContain(INDENTED);
+
+    const lines = Array.from(doc.querySelectorAll('[data-testid="user-prompt-content"] > p')).map((p) => textsUnder(p)[0]!);
+    const range = testRange(lines[2]!, 0, lines[3]!, lines[3]!.data.length);
+    const fromQuestion = (await explain(range, range.toString().trim())).assembled.prompt;
+    expect(section(fromQuestion, 'message_being_explained')).toContain(INDENTED);
+    expect(section(fromQuestion, 'highlight')).toContain(INDENTED);
+    expect(fromQuestion.split('\n    total = a + b').length - 1).toBeGreaterThanOrEqual(3); // message, highlight, paragraph
+  });
+
+  it('as a nearby message and as an excerpt', async () => {
+    const chat = 'aa00000000000007';
+    const code = 'explain this code</p><p dir="ltr">def add(a, b):</p><p dir="ltr">    total = a + b</p><p dir="ltr">    return total';
+    const questions = [code, 'q1', 'q2', 'q3', 'q4', 'q5'];
+    const near = ['q0', 'q1', 'q2', 'q3', code, 'q5'];
+    const pageOf = (qs: string[], id: string) =>
+      NEW_PAGE(qs.map((q, i) => newTurn(`${id}${String(i).padStart(14, '0')}`, chat, q, { answerHtml: `<div><p><span>Answer ${i} about the total.</span></p></div>` })).join(''));
+    SETTINGS.fullChatThresholdTokens = 50;
+    try {
+      for (const [qs, id, tag, number] of [[questions, 'bc', 'excerpt', '10000'], [near, 'bd', 'message', '10008']] as const) {
+        const doc = loadPage(pageOf([...qs], id), `/app/${chat}`);
+        await runIndexPass();
+        const source = doc.getElementById(`${id}00000000000005`)!.querySelector(`${NEW_ANSWER} p`)!;
+        const prompt = (await explain(selection(textNodeContaining(source, 'total'), 'total'), 'total')).assembled.prompt;
+        expect(prompt, tag).toMatch(new RegExp(`<${tag} [^>]*message_number="${number}"[^>]*>[^<]*def add\\(a, b\\):\n    total = a \\+ b\n    return total`));
+      }
+    } finally {
+      SETTINGS.fullChatThresholdTokens = 6000;
+    }
+  });
+});
+
 describe('the 2026-12 layout: a redo while it is being written, then a click: nothing of the replaced answer', () => {
   it('the replaced answer is gone from the prompt as soon as the redo starts, and its number goes to the new one', async () => {
     const chat = 'aa00000000000005';

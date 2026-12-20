@@ -583,15 +583,30 @@ export function answerBlocks(response: Element, trace?: Trace): Block[] {
 }
 
 /**
- * A line of a question: the old layout's `p.query-text-line`; the 2026-12 layout's paragraphs of the
- * question bubble's content. Only one-paragraph questions were captured in the 2026-12 layout, so how a
- * question with line breaks or blank lines is drawn there is not known (each `p` is read as a line).
+ * A line of a 2026-12 question: one `p` per typed line, its text exactly as typed (the bubble is
+ * `white-space: pre-wrap`), so its indentation is in the text
+ * (gemini-app-2026-12-multiline-question.html). How an empty line is drawn was not captured: an empty
+ * `p`, the one shape that fits, separates paragraphs as in the old layout.
  */
-const QUESTION_LINE = 'p.query-text-line, [data-testid="user-prompt-bubble"] > [data-testid="user-prompt-content"] > p';
+const NEW_QUESTION_LINE = '[data-testid="user-prompt-bubble"] > [data-testid="user-prompt-content"] > p';
+/** A line of a question in either layout (the old one: `p.query-text-line`). */
+const QUESTION_LINE = `p.query-text-line, ${NEW_QUESTION_LINE}`;
+
+/** One typed line: the spaces and tabs it starts with are kept (code pasted into a question), the rest is prose. */
+function typedLine(text: string): string {
+  const rest = collapse(text);
+  return rest ? `${/^[^\S\r\n]*/.exec(text)![0].replace(/\u00a0/g, ' ')}${rest}` : '';
+}
+
+/** A question's line as it is read. The old layout's lines are collapsed, as they always were. */
+function questionLine(line: Element, trace?: Trace): string {
+  return line.matches(NEW_QUESTION_LINE) ? typedLine(resolveSeams(lineText(line, trace, true))) : lineText(line, trace);
+}
 
 /**
  * A question (`user-query`, or the 2026-12 question section) as paragraphs: one line element per line,
- * a blank line (an empty line) separating paragraphs, line breaks inside a paragraph kept. The hidden
+ * a blank line (an empty line) separating paragraphs, line breaks inside a paragraph kept, and in the
+ * 2026-12 layout each line's indentation. The hidden
  * label and the question's buttons are excluded.
  */
 export function userBlocks(query: Element, trace?: Trace): Block[] {
@@ -600,7 +615,7 @@ export function userBlocks(query: Element, trace?: Trace): Block[] {
     for (const child of Array.from(el.children)) {
       const excluded = exclusionOf(child);
       if (excluded) markAll(child, `excluded ${excluded.name}`, trace);
-      else if (child.matches(QUESTION_LINE)) lines.push(lineText(child, trace));
+      else if (child.matches(QUESTION_LINE)) lines.push(questionLine(child, trace));
       else visit(child);
     }
   };
@@ -764,6 +779,37 @@ function readSelection(range: Range): SelectionReading {
   }
   endLine();
   return { text: lines.join('\n').trim(), excluded };
+}
+
+/**
+ * A selection inside a 2026-12 question, line by line: `text` is what is selected, with its line breaks
+ * and indentation (the browser puts an empty line between two lines, and the caller trims the first line's
+ * indentation); `paragraph` is the paragraph or paragraphs it is in, exactly as userBlocks reads them.
+ * Null anywhere else.
+ */
+export function questionSelection(range: Range): { text: string; paragraph: string } | null {
+  const common = range.commonAncestorContainer;
+  const query = (common.nodeType === 1 ? (common as Element) : common.parentElement)?.closest(QUESTION_SECTION);
+  if (!query) return null;
+  const lines = Array.from(query.querySelectorAll(NEW_QUESTION_LINE));
+  const selected = lines.map(() => '');
+  for (const { node, text } of selectedText(range)) {
+    const i = lines.findIndex((l) => l.contains(node));
+    if (i !== -1 && !exclusionAt(node, query)) selected[i] += text;
+  }
+  let first = selected.findIndex((t) => t.trim());
+  if (first === -1) return null;
+  let last = selected.length - 1;
+  while (!selected[last]!.trim()) last--;
+  const joinLines = (texts: string[]) => texts.join('\n').replace(/\n{3,}/g, '\n\n');
+  // Part of the first line, from its middle: no indentation of its own.
+  if (!(lines[first]!.textContent ?? '').startsWith(selected[first]!)) selected[first] = selected[first]!.trimStart();
+  const text = joinLines(selected.slice(first, last + 1).map(typedLine));
+
+  const read = lines.map((l) => questionLine(l));
+  while (read[first - 1]) first--;
+  while (read[last + 1]) last++;
+  return { text, paragraph: joinLines(read.slice(first, last + 1)) };
 }
 
 /**

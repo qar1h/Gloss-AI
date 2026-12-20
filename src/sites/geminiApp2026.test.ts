@@ -10,6 +10,7 @@ import { parseHTML } from 'linkedom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SiteAdapter, SiteMessage } from './types';
 import { rangeText, reanchor, saveTextAnchor } from '../content/ui/anchor';
+import { testRange, textsUnder } from './testRange';
 import { watchChatSwitch } from '../content/chatSwitch';
 
 let adapter: Required<SiteAdapter>;
@@ -34,6 +35,7 @@ const CHAT = {
   streaming: '64e40a74ca7d6a41',
   stopped: '5afe03bfef990a5e',
   sources: 'c39cfc4f2ee3e372',
+  'multiline-question': '23f632c32f5eff30',
   'sources-reloaded': 'c39cfc4f2ee3e372', // the same chat after a reload: no data-stream-* attributes
 } as const;
 type Name = keyof typeof CHAT;
@@ -526,6 +528,37 @@ describe('getParagraphAround: the paragraph as it is indexed', () => {
     expect(adapter.getParagraphAround(fake(code, 'def'))).toContain('\n');
     const question = doc.querySelector(`${QUESTION} p`)!;
     expect(adapter.getParagraphAround(fake(question.firstChild!, 'Explain'))).toMatch(/^Explain how a bicycle gear works\./);
+  });
+});
+
+// Live check G11: a highlight in a question with indented lines.
+describe('a highlight in a question with several lines', () => {
+  const lines = (doc: Document) => Array.from(doc.querySelectorAll(`${QUESTION} [data-testid="user-prompt-content"] > p`)).map((p) => textsUnder(p)[0]!);
+
+  it('the capture: the highlighted lines keep their breaks and indentation, and are found in the paragraph', () => {
+    const doc = showFixture('multiline-question');
+    const [first, def, total, ret] = lines(doc);
+    const whole = first!.data.trimEnd() + '\ndef add(a, b):\n    total = a + b\n    return total';
+    const two = testRange(def!, 0, total!, total!.data.length);
+    expect(adapter.getFormulaHighlight(two)).toBe('def add(a, b):\n    total = a + b');
+    expect(adapter.getParagraphAround(two)).toBe(whole);
+    const indented = testRange(total!, 0, ret!, ret!.data.length);
+    expect(adapter.getFormulaHighlight(indented)).toBe('    total = a + b\n    return total');
+    expect(adapter.getParagraphAround(indented)).toBe(whole);
+    const word = testRange(total!, 4, total!, 9);
+    expect(adapter.getFormulaHighlight(word)).toBe('total');
+    expect(adapter.getParagraphAround(word)).toBe(whole);
+    expect(adapter.getSelectionText(two)).toBeNull(); // the popup quotes what the browser shows
+  });
+
+  it('lines without indentation are not glued, and a highlight over an empty line keeps it', () => {
+    const chat = nextChat();
+    const doc = show(chat, [turn('aa01', chat, { question: 'line one</p><p dir="ltr">line two</p><p dir="ltr"><br></p><p dir="ltr">  after it' })]);
+    const [one, two, after] = Array.from(doc.querySelectorAll(`${QUESTION} p`)).flatMap((p) => textsUnder(p));
+    expect(adapter.getParagraphAround(testRange(one!, 0, two!, 8))).toBe('line one\nline two');
+    const across = testRange(two!, 5, after!, after!.data.length);
+    expect(adapter.getFormulaHighlight(across)).toBe('two\n\n  after it');
+    expect(adapter.getParagraphAround(across)).toBe('line one\nline two\n\n  after it');
   });
 });
 

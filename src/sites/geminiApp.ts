@@ -60,6 +60,7 @@ import {
   formulaSource,
   paragraphElementFor,
   paragraphText,
+  questionSelection,
   selectionWithoutExcluded,
   stepOf,
   userBlocks,
@@ -616,6 +617,8 @@ export const geminiAppAdapter: SiteAdapter = {
     }
     const query = start?.closest(USER);
     if (query) {
+      const typed = questionSelection(range); // 2026-12: line by line, so no line is glued to the next
+      if (typed) return typed.paragraph;
       const selected = collapse(range.toString());
       const hit = userBlocks(query).find((b) => collapse(b.text).includes(selected));
       if (hit) return hit.text;
@@ -805,6 +808,9 @@ export const geminiAppAdapter: SiteAdapter = {
   getFormulaHighlight(range: Range): string | null {
     const formula = formulaSelected(range, formulaRootAt);
     if (formula) return formulaSource(formula);
+    // In a 2026-12 question: the selected lines with their breaks and indentation (code in a question).
+    const typed = questionSelection(range);
+    if (typed) return typed.text;
     // Not one formula: the selection's own text, unless it covers a part the reader leaves out (a
     // source chip, a code label), whose text is then dropped (null when it covers none).
     return selectionWithoutExcluded(range);

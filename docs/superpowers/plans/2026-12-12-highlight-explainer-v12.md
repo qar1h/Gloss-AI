@@ -1401,8 +1401,11 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-G9: scroll a long answer far off screen and back, then highlight in it and Explain: a correct explanation (its text was read although it was off screen).
 - V12-G10: with the debug toggle on, reload a chat: the console shows no `rows or parts not fully read` line (a line there names a part to capture).
   - V12-G10a: with the debug toggle OFF, reload a chat: the console shows no `parts no captured layout shows` line (since Task G3 it is an ordinary info line, not a yellow warning; it is said once per chat, with the kinds of part; turn the toggle on to see where they sit, then capture that chat).
-- V12-G11: ask a question with several lines, including pasted indented code; when the answer is finished, `__glossPrompt()` on a highlight in that answer: the `<user_question>` section keeps the question's line breaks and indentation.
-  - V12-G11a: if it is on one line, capture that question section as a fixture (unformatted). Do not change the reader before the capture shows how the question is drawn.
+- V12-G11 (line breaks passed 2026-12-20, indentation fixed in Task G3): ask a question with several lines, including indented code (Shift+Enter between lines); when the answer is finished, `__glossPrompt()` on a highlight in that answer: the `<user_question>` section keeps the line breaks.
+  - V12-G11a: the same section keeps the spaces at the start of the indented lines (`    total = a + b`).
+  - V12-G11b: highlight two indented lines in the question itself, `__glossPrompt()`: the `<highlight>` section has both lines, each with its own spaces at the start.
+  - V12-G11c: the same report: the `<paragraph>` section has the question's lines with their spaces.
+  - V12-G11d: in a question with an empty line between two lines of code (not captured yet): the empty line is still there, once, in `<user_question>`. If not, capture that question (unformatted).
 
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).
