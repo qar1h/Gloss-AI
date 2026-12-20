@@ -26,11 +26,14 @@ import {
 import type { Block } from '../rag/types';
 
 const FIXTURES = resolve(__dirname, '../../fixtures');
-// Chat captures only. `gemini-app-chip.html` (v12, P2) is the site's selection chip overlay, not a
-// chat: it holds no turns, and the chip tests read it on their own.
-const FIXTURE_NAMES = readdirSync(FIXTURES)
-  .filter((f) => /^gemini-app-.*\.html$/.test(f) && !f.endsWith('-chip.html'))
+// Chat captures only. `gemini-app-chip.html` (v12, P2) and `gemini-app-chip-2026-12.html` are the
+// site's selection chip, not a chat: they hold no turns, and the chip tests read them on their own.
+// The 2026-12 layout's captures (`gemini-app-2026-12-*.html`) have their own tests
+// (geminiAppBlocks2026.test.ts); here they only back the exclusion list.
+const ALL_CHAT_FIXTURES = readdirSync(FIXTURES)
+  .filter((f) => /^gemini-app-.*\.html$/.test(f) && !f.includes('-chip'))
   .sort();
+const FIXTURE_NAMES = ALL_CHAT_FIXTURES.filter((f) => !f.startsWith('gemini-app-2026-12-'));
 
 function parse(html: string): Document {
   return parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
@@ -114,14 +117,14 @@ describe('accounting: every piece of text in every fixture is read or in a named
 });
 
 describe('the exclusion list is explicit, and every entry is backed by a fixture', () => {
-  const allDocs = FIXTURE_NAMES.map((name) => ({ name, doc: fixtureDoc(name) }));
+  const allDocs = ALL_CHAT_FIXTURES.map((name) => ({ name, doc: fixtureDoc(name) }));
 
   it('has a unique name, a reason and the fixtures it was seen in, for every entry', () => {
     expect(new Set(EXCLUSIONS.map((e) => e.name)).size).toBe(EXCLUSIONS.length);
     for (const e of EXCLUSIONS) {
       expect(e.why.length, e.name).toBeGreaterThan(10);
       expect(e.seenIn.length, e.name).toBeGreaterThan(0);
-      for (const f of e.seenIn) expect(FIXTURE_NAMES, `${e.name}: ${f}`).toContain(f);
+      for (const f of e.seenIn) expect(ALL_CHAT_FIXTURES, `${e.name}: ${f}`).toContain(f);
     }
   });
 

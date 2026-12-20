@@ -1,0 +1,352 @@
+// The Gemini app reader on the 2026-12 layout (v12 Task G), checked against the four captures of that
+// layout (fixtures/gemini-app-2026-12-*.html, from throwaway chats) and small hand-built DOMs that copy
+// their structure. Selectors are only ever written from the fixtures.
+//
+// The layout has no custom elements and generated classes: a message is a
+// `section[data-test-id="user-query"|"model-response"]`, an answer's text is inside
+// `[data-model-response-turn-id]`, and the answer text is split into `span[data-stream-chunk]` pieces
+// whose boundaries can fall inside a word. So besides the accounting (every text node read or in a named
+// exclusion), each answer's read text must equal its own text minus the exclusions, space for space:
+// a seam put at a chunk boundary (or one dropped) is a broken word in the index and the prompt, with
+// nothing logged.
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import {
+  EXCLUSIONS,
+  OUTSIDE_ANSWER_BODY,
+  accountAnswer,
+  accountUser,
+  answerBlocks,
+  exclusionOf,
+  paragraphElementFor,
+  paragraphText,
+  userBlocks,
+  type TextAccount,
+} from './geminiAppBlocks';
+import type { Block } from '../rag/types';
+
+const FIXTURES = resolve(__dirname, '../../fixtures');
+const NEW_FIXTURES = ['content', 'sources', 'stopped', 'streaming'].map((n) => `gemini-app-2026-12-${n}.html`);
+
+function parse(html: string): Document {
+  return parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
+}
+function fixtureDoc(name: string): Document {
+  return parse(readFileSync(resolve(FIXTURES, name), 'utf8'));
+}
+const QUESTION = 'section[data-test-id="user-query"]';
+const ANSWER = 'section[data-test-id="model-response"]';
+const questionsOf = (doc: Document) => Array.from(doc.querySelectorAll(QUESTION));
+const answersOf = (doc: Document) => Array.from(doc.querySelectorAll(ANSWER));
+const texts = (blocks: Block[]) => blocks.map((b) => b.text);
+const joined = (blocks: Block[]) => texts(blocks).join('\n\n');
+const problems = (account: TextAccount[]) => account.filter((a) => a.mark === 'unread' || a.mark.startsWith('unfamiliar'));
+const describeProblems = (account: TextAccount[]) => problems(account).map((a) => `${a.mark} (${a.length} chars) at ${a.path}`);
+const collapse = (t: string) => t.replace(/\s+/g, ' ').trim();
+
+describe('the 2026-12 fixtures', () => {
+  it('have the new layout and none of the old one', () => {
+    for (const name of NEW_FIXTURES) {
+      const doc = fixtureDoc(name);
+      expect(doc.querySelectorAll('[data-chat-scrollport] article').length, name).toBe(1);
+      for (const old of ['infinite-scroller', 'user-query', 'model-response', 'message-content']) {
+        expect(doc.querySelectorAll(old).length, `${name}: ${old}`).toBe(0);
+      }
+      // Question then answer, alternating: a question section is always followed by its answer.
+      const kinds = Array.from(doc.querySelectorAll(`${QUESTION}, ${ANSWER}`)).map((s) => s.getAttribute('data-test-id'));
+      expect(kinds.length, name).toBeGreaterThan(0);
+      kinds.forEach((k, i) => expect(k, `${name} #${i}`).toBe(i % 2 === 0 ? 'user-query' : 'model-response'));
+      // One answer body per answer.
+      for (const a of answersOf(doc)) expect(a.querySelectorAll('[data-model-response-turn-id]').length, name).toBe(1);
+    }
+  });
+});
+
+describe('accounting: every piece of text in every 2026-12 turn is read or in a named exclusion', () => {
+  for (const name of NEW_FIXTURES) {
+    it(name, () => {
+      const doc = fixtureDoc(name);
+      for (const q of questionsOf(doc)) expect(describeProblems(accountUser(q))).toEqual([]);
+      for (const a of answersOf(doc)) expect(describeProblems(accountAnswer(a))).toEqual([]);
+    });
+  }
+
+  it('nothing in the fixtures sits beside an answer body except the action bar (so that rule has nothing to hide there)', () => {
+    for (const name of NEW_FIXTURES) {
+      for (const a of answersOf(fixtureDoc(name))) {
+        expect(accountAnswer(a).filter((x) => x.mark === `excluded ${OUTSIDE_ANSWER_BODY.name}`), name).toEqual([]);
+      }
+    }
+  });
+});
+
+/**
+ * An answer's own text, built independently of the reader: its text nodes in order, a space at every
+ * block-level element's edges, every excluded part replaced by a space, and every formula by its source
+ * as the reader writes it. Inline elements (spans, the stream chunks, b, a, …) add nothing.
+ */
+function ownText(root: Element): string {
+  const BLOCK = /^(div|p|li|ul|ol|h[1-6]|table|thead|tbody|tr|td|th|pre|section|blockquote|br|article)$/;
+  let out = '';
+  const walk = (node: Node): void => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        out += child.textContent ?? '';
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      if (exclusionOf(el)) {
+        out += ' ';
+        continue;
+      }
+      if (el.hasAttribute('data-math')) {
+        const tex = collapse(el.getAttribute('data-math')!);
+        out += el.tagName.toLowerCase() === 'div' ? ` $$${tex}$$ ` : `$${tex}$`;
+        continue;
+      }
+      const block = BLOCK.test(el.tagName.toLowerCase());
+      if (block) out += ' ';
+      walk(el);
+      if (block) out += ' ';
+    }
+  };
+  walk(root);
+  return out;
+}
+
+/** The reader's blocks as one line: list markers and table separators (which the reader adds) taken off. */
+function readLine(blocks: Block[]): string {
+  return blocks
+    .map((b) => (b.type === 'list-item' ? b.text.replace(/^\s*(?:-|\d+\.) /, '').replace(/ \| /g, ' ') : b.text))
+    .join(' ');
+}
+
+/** Whitespace collapsed; a space before closing punctuation dropped (where an excluded chip sat). */
+const normal = (t: string) => collapse(t).replace(/ (?=[,.;:!?)\]])/g, '');
+
+describe('no words lost, none broken: each answer reads as its own text minus the exclusions, space for space', () => {
+  for (const name of NEW_FIXTURES) {
+    it(name, () => {
+      for (const a of answersOf(fixtureDoc(name))) {
+        expect(normal(readLine(answerBlocks(a)))).toBe(normal(ownText(a)));
+      }
+    });
+  }
+
+  it('the stopped answer is split into hundreds of stream chunks, and words across their edges stay whole', () => {
+    const answer = answersOf(fixtureDoc('gemini-app-2026-12-stopped.html'))[0]!;
+    const chunks = answer.querySelectorAll('[data-stream-chunk]');
+    expect(chunks.length).toBeGreaterThan(700);
+    const text = joined(answerBlocks(answer));
+    // Every pair of neighbouring chunks reads exactly as they are written, with no space added or lost.
+    let pairs = 0;
+    for (const chunk of Array.from(chunks)) {
+      const next = chunk.nextElementSibling;
+      if (!next?.hasAttribute('data-stream-chunk')) continue;
+      const pair = collapse(`${chunk.textContent}${next.textContent}`);
+      if (pair.length < 6 || pair.includes('$')) continue;
+      expect(text, pair).toContain(pair);
+      pairs++;
+    }
+    expect(pairs).toBeGreaterThan(500);
+  });
+
+  it('a chunk boundary inside a word never becomes a space, wherever the chunks sit', () => {
+    const body = (inner: string) =>
+      parse(`<section data-test-id="model-response"><div data-model-response-turn-id="r_1"><div>${inner}</div></div></section>`).querySelector(
+        'section',
+      )!;
+    const chunks = '<span data-stream-chunk="0">Meas</span><span data-stream-chunk="1">uring</span><span data-stream-chunk="2"> the clock</span>';
+    expect(texts(answerBlocks(body(`<p><span>${chunks}</span></p>`)))).toEqual(['Measuring the clock']);
+    expect(texts(answerBlocks(body(`<h3><span>${chunks}</span></h3>`)))).toEqual(['Measuring the clock']);
+    // Directly in a container (not seen, but nothing rules it out): still one word.
+    expect(texts(answerBlocks(body(`<div>${chunks}</div>`)))).toEqual(['Measuring the clock']);
+  });
+});
+
+describe('the 2026-12 exclusions on the real fixtures', () => {
+  it('the stop notice is not read; the stopped answer is read like any other (decision 11)', () => {
+    const answer = answersOf(fixtureDoc('gemini-app-2026-12-stopped.html'))[0]!;
+    const notice = answer.querySelector('[data-suppress-highlight-to-ask][role="status"]')!;
+    expect(notice.closest('[data-model-response-turn-id]')).not.toBeNull(); // inside the answer body
+    expect(notice.textContent!.trim()).toMatch(/stopped/i);
+    const text = joined(answerBlocks(answer));
+    expect(text).not.toContain(notice.textContent!.trim());
+    expect(text.length).toBeGreaterThan(2000);
+    expect(accountAnswer(answer).some((a) => a.mark === 'excluded status notice')).toBe(true);
+  });
+
+  it('citation chips are not read (no site names in the sentence); inline links are', () => {
+    const answer = answersOf(fixtureDoc('gemini-app-2026-12-sources.html'))[0]!;
+    const chips = Array.from(answer.querySelectorAll('[data-stream-block="inline_citations"] > [data-hide-from-message-actions]'));
+    expect(chips).toHaveLength(9);
+    const text = joined(answerBlocks(answer));
+    for (const chip of chips) {
+      const name = collapse(chip.textContent!);
+      expect(name.length).toBeGreaterThan(2);
+      // A site name can also be a word of the answer, so the check is the accounting: every text node
+      // of every chip is left out by the citation-chip rule.
+      for (const a of accountAnswer(answer).filter((x) => chip.contains(x.node))) expect(a.mark).toBe('excluded citation chip');
+    }
+    const links = Array.from(answer.querySelectorAll('a[data-test-id="inline-prose-link"]'));
+    expect(links).toHaveLength(5);
+    for (const link of links) expect(text).toContain(collapse(link.textContent!));
+    // The sentence a chip followed ends where it ended: the chip's name is not glued onto it.
+    for (const chip of chips) {
+      const before = collapse(chip.parentElement!.previousElementSibling?.textContent ?? '');
+      if (before.length > 20) expect(text).not.toContain(`${before}${collapse(chip.textContent!)}`);
+    }
+  });
+
+  it('the action bar and the question buttons are not read', () => {
+    const doc = fixtureDoc('gemini-app-2026-12-content.html');
+    for (const a of answersOf(doc)) {
+      const bar = a.querySelector('[data-testid="chat-response-action-bar"]')!;
+      expect(bar.textContent).toContain('thumb_up');
+      expect(joined(answerBlocks(a))).not.toContain('thumb_up');
+      expect(accountAnswer(a).filter((x) => bar.contains(x.node)).every((x) => x.mark === 'excluded response action bar')).toBe(true);
+    }
+    for (const q of questionsOf(doc)) {
+      const question = joined(userBlocks(q));
+      expect(question).not.toMatch(/content_copy|\bedit\b/);
+      expect(question).toBe(collapse(q.querySelector('[data-testid="user-prompt-content"]')!.textContent!));
+    }
+  });
+
+  it('code labels and buttons are not code: a code block is exactly its pre, indentation kept', () => {
+    const answer = answersOf(fixtureDoc('gemini-app-2026-12-content.html'))[1]!;
+    const code = answerBlocks(answer).filter((b) => b.type === 'code');
+    const pres = Array.from(answer.querySelectorAll('pre'));
+    expect(code).toHaveLength(2);
+    code.forEach((c, i) => expect(c.text).toBe(pres[i]!.textContent!.replace(/\r\n?/g, '\n').replace(/\s+$/, '')));
+    const lines = code[0]!.text.split('\n');
+    for (const indent of [4, 8, 12, 16]) expect(lines.some((l) => new RegExp(`^ {${indent}}\\S`).test(l)), `${indent}`).toBe(true);
+    expect(code[0]!.text.startsWith('Python')).toBe(false);
+    expect(code[1]!.text.startsWith('Bash')).toBe(false);
+    expect(joined(answerBlocks(answer))).not.toMatch(/content_copy|arrow_circle_down/);
+  });
+});
+
+describe('the 2026-12 fixtures: what is read', () => {
+  const content = () => answersOf(fixtureDoc('gemini-app-2026-12-content.html'));
+
+  it('headings, paragraphs, bulleted lists (nested ones indented) and numbered lists with their markers', () => {
+    const blocks = answerBlocks(content()[0]!);
+    expect(blocks[0]).toEqual({ type: 'heading', text: 'How a Bicycle Gear Works' });
+    const items = texts(blocks.filter((b) => b.type === 'list-item'));
+    expect(items.filter((t) => t.startsWith('- '))).toHaveLength(3);
+    expect(items.filter((t) => t.startsWith('  - '))).toHaveLength(1);
+    expect(items.filter((t) => /^\d+\. /.test(t)).map((t) => t.split(' ')[0])).toEqual(['1.', '2.', '3.']);
+    // The site's own drawn numbers are not read on top of the reader's.
+    expect(items.some((t) => /^\d+\. \d+\./.test(t))).toBe(false);
+    expect(items[0]).toMatch(/^- Front chainrings are attached/);
+  });
+
+  it('a table is one list-item per row, header first, cells joined with " | "', () => {
+    const blocks = answerBlocks(content()[0]!);
+    const rows = Array.from(content()[0]!.querySelectorAll('table tr'));
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      const cells = Array.from(row.children).map((c) => collapse(c.textContent!));
+      expect(blocks).toContainEqual({ type: 'list-item', text: cells.join(' | ') });
+    }
+    expect(joined(blocks)).not.toContain('more_horiz');
+  });
+
+  it('math once, from its source: display math $$…$$ as a block of its own, inline math $…$', () => {
+    const answer = content()[2]!;
+    const blocks = answerBlocks(answer);
+    expect(blocks).toContainEqual({ type: 'paragraph', text: '$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$' });
+    const text = joined(blocks);
+    for (const tex of ['a', 'b', 'c', 'ax^2 + bx + c = 0', 'a \\neq 0']) expect(text).toContain(`$${tex}$`);
+    expect(text).toContain('Here, $a$, $b$, and $c$ are the coefficients');
+    // The MathML annotation (the same TeX again) and the glyphs are not read.
+    expect(text.split('\\frac').length - 1).toBe(1);
+    expect(accountAnswer(answer).filter((a) => a.node.parentElement!.closest('[data-math]')).every((a) => a.mark === 'formula')).toBe(true);
+  });
+
+  it('a div formula is display math and a span formula inline, in every fixture of both layouts (the rule the reader uses)', () => {
+    const all = ['gemini-app-formula.html', 'gemini-app-math.html', 'gemini-app-prose.html', 'gemini-app-2026-12-content.html'];
+    let display = 0;
+    for (const name of all) {
+      for (const el of Array.from(fixtureDoc(name).querySelectorAll('[data-math]'))) {
+        const tag = el.tagName.toLowerCase();
+        expect(['div', 'span'], name).toContain(tag);
+        const saysDisplay = el.classList.contains('math-block') || el.querySelector('math[display="block"]') !== null;
+        expect(saysDisplay, `${name}: ${tag}`).toBe(tag === 'div');
+        if (tag === 'div') display++;
+      }
+    }
+    expect(display).toBeGreaterThan(1);
+  });
+
+  it('the paragraph around a selection is its block as indexed: a list item, a table row, a code block, a display formula', () => {
+    const [first, second, third] = content();
+    const blocks = answerBlocks(first!);
+    const li = first!.querySelector('li p')!;
+    expect(paragraphElementFor(li.firstChild!)!.tagName.toLowerCase()).toBe('li');
+    expect(texts(blocks)).toContain(paragraphText(paragraphElementFor(li.firstChild!)!).replace(/^/, '- '));
+    const td = first!.querySelector('td p span')!;
+    expect(texts(blocks)).toContain(paragraphText(paragraphElementFor(td.firstChild!)!));
+    const code = second!.querySelector('pre code span')!;
+    expect(paragraphText(paragraphElementFor(code.firstChild!)!)).toContain('\n    pairs = []');
+    const glyph = third!.querySelector('div[data-math] [aria-hidden="true"] span span')!;
+    expect(paragraphText(paragraphElementFor(glyph)!)).toBe('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
+  });
+
+  it('the streaming answer reads what has arrived (the adapter decides it is not finished)', () => {
+    const answer = answersOf(fixtureDoc('gemini-app-2026-12-streaming.html'))[0]!;
+    expect(answer.getAttribute('data-turn-status')).toBe('streaming');
+    expect(joined(answerBlocks(answer)).length).toBeGreaterThan(1000);
+  });
+});
+
+describe('an unknown part in the 2026-12 layout', () => {
+  const section = (bodyInner: string, beside = '') =>
+    parse(
+      `<section data-test-id="model-response" data-turn-status="settled">${beside}` +
+        `<div data-model-response-turn-id="r_1"><div><div><div><p><span>Kept.</span></p></div>${bodyInner}</div></div></div>` +
+        `<div data-testid="chat-response-action-bar" role="toolbar"><button><span>thumb_up</span></button></div></section>`,
+    ).querySelector('section')!;
+
+  it('beside the answer body (a thinking panel or a version switcher would sit there, say): left out, and accounted by name', () => {
+    const answer = section('', '<div><button>Show thinking</button><div><p>THOUGHTS about the question</p></div></div>');
+    expect(texts(answerBlocks(answer))).toEqual(['Kept.']);
+    const marks = accountAnswer(answer).filter((a) => /THOUGHTS|Show thinking/.test(a.node.textContent!)).map((a) => a.mark);
+    expect(marks).toEqual(['excluded outside the answer body', 'excluded outside the answer body']);
+  });
+
+  it('inside the body, an unknown stream block, an unnamed site-marked part or a button: still read, but reported as unfamiliar', () => {
+    const answer = section(
+      '<div><div data-stream-block="assistant_boq_bard_application_ast_Flight"><p>Flight text</p></div></div>' +
+        '<div><span data-hide-from-message-actions>Marked</span></div><div><button>Pressable</button></div>',
+    );
+    expect(texts(answerBlocks(answer))).toEqual(['Kept.', 'Flight text', 'Marked', 'Pressable']);
+    expect(problems(accountAnswer(answer)).map((a) => a.mark)).toEqual([
+      'unfamiliar [data-stream-block] of an unknown kind',
+      'unfamiliar [data-hide-from-message-actions]',
+      'unfamiliar button',
+    ]);
+  });
+
+  it('the new exclusions are all backed by a 2026-12 fixture', () => {
+    const names = [
+      'response action bar',
+      'question actions',
+      'status notice',
+      'code label and buttons',
+      'citation chip',
+      'list marker',
+      'table options',
+    ];
+    for (const name of names) {
+      const e = EXCLUSIONS.find((x) => x.name === name);
+      expect(e, name).toBeDefined();
+      expect(e!.seenIn.every((f) => f.startsWith('gemini-app-2026-12-')), name).toBe(true);
+    }
+  });
+});

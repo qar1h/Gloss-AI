@@ -151,7 +151,7 @@ The Gemini app's "Ask Gemini", ChatGPT's "Ask ChatGPT" / "Comment" and claude.ai
 - `SiteAdapter.getSelectionChipRects?()` on all three sites, though only the Gemini app was seen overlapping, because the other chips may flip below near the top of the window the way the Gemini app's does. Each returns the visible chip's rect, and a rect with zero size is ignored:
   - claude.ai: `[data-selection-tooltip] [role="toolbar"]`;
   - ChatGPT: `.z-floating-chat-annotation [role="presentation"]`. This is the weakest anchor, a named styling class, since the chip has no data attribute; if it stops matching, the button falls back to today's spot;
-  - the Gemini app: `highlight-to-ask-menu button`, a custom element.
+  - the Gemini app: `highlight-to-ask-menu button`, a custom element (the OLD layout; the 2026-12 layout's chip is a portal, see Task 12 step 1).
 - Pure `placeExplainButton` tries, in order: below the start, below the end, above the start, above the end. It takes the first spot that overlaps no chip (with a 4 px gap) and stays on screen. If every spot is blocked, or no chip is found, it uses today's spot.
 - **No guessed delays:** while our button is visible, a `MutationObserver` on `<body>` (child list and subtree, plus `style`/`class` attributes) places it again, at most once per frame. It disconnects when the button hides. That covers ChatGPT's chip arriving about 320 ms late and any chip that flips.
 - **On scroll (D13 A, from P3):** today the button stays at a fixed screen spot and ends up over unrelated text (all three sites). Now it follows the selection's kept `Range`, placed again at most once per frame by the same capture-phase scroll listener as section 4. It hides while the selection is off screen (or its range has collapsed) and comes back when it returns.
@@ -1096,6 +1096,31 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - [ ] **Step 2:** Implement the 500 ms check inside the session.
 - [ ] **Step 3:** Suite, compile, build. Commit.
 
+### Task G: the Gemini app's new layout (2026-12)
+
+From about 2026-12-16 the Gemini app renders chats with a new structure, and every Explain there was refused ("I can't tell which chat this page is showing yet"). Captures: `fixtures/gemini-app-2026-12-content.html`, `-streaming`, `-stopped`, `-sources` and `gemini-app-chip-2026-12.html` (untracked until the user's decision after the scan), with the probe results in `gemini-capture-results.md`. Brief `task-g-brief.md`, report `task-g-report.md`.
+
+**Facts used (all from the captures):**
+- The scroll area is `div[data-chat-scrollport]`; the conversation is the `article` inside it. The old custom elements (`infinite-scroller`, `user-query`, `model-response`, `message-content`) are gone. Classes are generated, and the article's `aria-label` is English: neither is selected by.
+- A message is `section[data-test-id="user-query"]` or `section[data-test-id="model-response"]`, in chat order. The answer body is `[data-model-response-turn-id]` (`r_<hex>`, durable across reloads); the question's text is `[data-testid="user-prompt-bubble"] > [data-testid="user-prompt-content"]`.
+- An answer section's `data-turn-status` goes `pending` → `streaming` → `settled`; the answer id arrives partway through writing. A stopped answer also ends `settled`; the only sign is `div[data-suppress-highlight-to-ask][role="status"]` inside the body.
+- Redo and Edit replace the last question and answer sections (a new answer id). Sending keeps every older answer's nodes and appends two sections.
+- Each answer section's own `jslog` names the chat in the same base64 format as before. On a switch the address changes first, the old article stays for about 186 ms, then the whole article is replaced (its parent stays); a first visit shows an empty conversation for about 470 ms.
+- Turns are never unmounted, but each has `content-visibility: auto`: off screen, nothing is rendered.
+- Answer text is split into `span[data-stream-chunk]` pieces whose edges can fall inside a word.
+
+**Decisions:**
+- **Both layouts are kept**, picked per page by which root exists (a scroll area means the 2026-12 layout). The cost was small: one `Layout` object per layout in `geminiApp.ts` (roots, turns, watch target, the turn at an element) and new named exclusions in the shared reader. All old fixtures' tests pass unchanged except the `observedAttributes` list.
+- **A turn** is a question section and the answer section after it, its identity the answer id. **Finished** = `settled` AND the id (decision 10 for this layout); anything else, or no status, is "still being written", and an unknown status value is logged once (the value only). A question with no answer after it is an unfinished turn: the window stops there. Positions still come from `TurnSequence` with `keepsEverything`; the id contract is unchanged.
+- **The guard** reads ONE carrier per answer, the answer section's own `jslog`, judged per article. During a switch the old article names the old chat, so the page waits (with the same log line, now "per conversation"), and it reads the new chat the moment the new article is there.
+- **The transcript root** is the scroll area, which a switch keeps, so the indexer's observer stays on the live page. The tracker and the indexer also watch `data-turn-status` and `data-model-response-turn-id`.
+- **The reader** walks the sections with new named exclusions, each seen in a 2026-12 fixture: the response action bar, the question actions, the status notice (the stop line), the code label and buttons, the citation chip (`[data-hide-from-message-actions]` directly in an `inline_citations` stream block), the list marker (`li > [data-hide-from-message-actions]`; the reader writes its own marker) and the table options button. Inline links are read. Display math is a `div[data-math]` (its MathML says `display="block"`), inline math a `span`; both are read once from `data-math`. A paragraph in a table cell belongs to its row's block. Stream chunks never add or drop a space.
+- **Unknown parts:** text beside an answer's body in its section (where a thinking panel or a version switcher would likely sit; neither captured) is LEFT OUT by a named rule and reported by the debug log, because thinking must never be read (decision 3) and an answer's own text is in its body. Text inside the body from an unknown stream block, a part the site marks as not message text, or a button is still read (an unfamiliar layout loses nothing) but reported as unfamiliar and fails the accounting test.
+- **The stopped note** comes from the status notice, a note only (decision 11).
+- **No chip avoidance here:** Task 12 builds it for all three sites (its Step 1 now names the new chip).
+
+**Open items:** the thinking panel, a generated image, code the model ran and an attached file are not captured in this layout (the old exclusions stay for the old one); neither is the version switcher after a Redo, nor how a question with line breaks or blank lines is drawn (each `p` of the question is read as a line); what an answer section holds before its id arrives; the chip at other sizes, themes and widths.
+
 ### Task 12: The Explain button vs chips (item 2; D5 A)
 
 **Interfaces:**
@@ -1104,6 +1129,7 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
   - `placeExplainButton(selection: { rect: Rect; lastLine: Rect }, chips: Rect[], viewport, button: { width: number; height: number }): { left: number; top: number }`.
 
 - [ ] **Step 1:** The P2 fixtures were scanned on 2026-12-13 (clean; the Gemini app's trimmed to the chip). You look at them once; then they are tracked.
+  - **The Gemini app changed its layout (Task G, 2026-12-20).** In the 2026-12 layout its chip is a portal at the end of `<body>`: `body > div[data-base-ui-portal] > div[role="presentation"][data-side] > div[role="toolbar"]` (132 × 48, 8 px under the selection, about 0.44 s after mouseup; one size, dark theme, wide window probed). Its fixture is `gemini-app-chip-2026-12.html`, untracked until your decision after the scan. `gemini-app-chip.html` (`highlight-to-ask-menu`) is the OLD layout's chip; keep both, as the adapter keeps both layouts. Classes there are generated: select by the attributes above, never by class or by the English `aria-label`.
 - [ ] **Step 2: Failing tests:** section 2's list.
 - [ ] **Step 3:** Implement the chip readers, `placeExplainButton`, the mutation-observer re-placing while the button shows, and the D13 scroll behaviour. Suite (golden unchanged), compile, build. Commit.
 
@@ -1340,6 +1366,31 @@ Built first: it is a bug that blocks explanations on a common layout today (CLAU
 - V12-C8: open a tool row (click it so its details show), then `__glossPrompt()` on that answer: the same text as before opening it.
 - V12-C9 (found live 2026-12-13, Task 0b fix 2): drag from the blank space right after a paragraph that ends in a source chip ("…sciencedaily.com +3") into the next paragraph. The range starts inside the chip at its very end (the " +3" text node, offset 3), so no chip character is selected: a normal explanation, not the source-link reason. The mirror: a drag that ends right before a chip (offset 0 of the chip's first text node): a normal explanation. A selection that really includes chip or tool-row characters keeps the V12-C2/C7 behaviour. **Passed live 2026-12-13** (the drag, done twice, and the mirror; words plus a visible chip explained with the chip left out). The tool-row variant (a drag starting just after a closed tool row's title) is **not reachable by mouse**: claude.ai does not let a selection start there (the drag selects nothing; one ending there snaps back to the text). It rests on its unit tests (`claudeSelectionEdge.test.ts`).
 - V12-C10: highlight the action bar's timestamp ("2 minutes ago"): a one-sentence reason, not an explanation (new in Task 0b, intended). **Not reachable by mouse** (2026-12-13): claude.ai does not let a selection start on the action bar. It rests on its unit test.
+
+**Task G: the Gemini app's 2026-12 layout (the Gemini app only, light and dark; reload the tab after the update):**
+- V12-G1: highlight in an answer and click Explain: a correct explanation.
+  - V12-G1a: Simplify: a simpler explanation of the same highlight.
+  - V12-G1b: ask a follow-up: an answer to it.
+- V12-G2: `__glossSearch('<a word from the chat>')` prints ranked chunks.
+  - V12-G2a: `__glossHybrid('<a word from the chat>')` prints the three rankings.
+  - V12-G2b: `__glossPrompt()` on a highlight: read the message numbers (the explained answer, its question one below it, the nearby messages just below that, excerpts in chat order with the right before/after labels).
+- V12-G3: in a stopped answer ("You stopped this response"), highlight and Explain: it is explained.
+  - V12-G3a: the popup's note says the answer was stopped.
+  - V12-G3b: `__glossPrompt()` on it: the words "You stopped this response" are not in the prompt.
+- V12-G4: press Redo on the last answer and wait for it to finish; then Explain in it: an explanation, and no "this chat changed earlier" note.
+  - V12-G4a: edit your last question and wait; then Explain in the new answer: no reset note.
+  - V12-G4b: the console shows no `the order of this Gemini app chat changed` warning after either.
+- V12-G5: with a popup open, switch chats in the sidebar: the popup closes.
+  - V12-G5a: then highlight in the new chat and Explain, without a reload: it works.
+  - V12-G5b: the console shows at most a `waiting for the page to show chat … per conversation` line during the switch, and no warning.
+- V12-G6: in an answer with source chips (site names after sentences): `__glossPrompt()` on a highlight there: no site name glued into a sentence.
+  - V12-G6a: highlight a chip itself: a one-sentence reason, not an explanation.
+- V12-G7: `__glossPrompt()` on an answer with math: each formula appears once, as `$…$` or `$$…$$`.
+  - V12-G7a: on an answer with code: the code keeps its indentation, with no "Python" label or button names.
+- V12-G8: F9 and F9a on the Gemini app (as written above).
+  - V12-G8a: D11 on the Gemini app (as written above).
+- V12-G9: scroll a long answer far off screen and back, then highlight in it and Explain: a correct explanation (its text was read although it was off screen).
+- V12-G10: with the debug toggle on, reload a chat: the console shows no `rows or parts not fully read` line (a line there names a part to capture).
 
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).

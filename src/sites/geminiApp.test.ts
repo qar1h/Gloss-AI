@@ -175,9 +175,9 @@ describe('the real three-turn fixture', () => {
     expect(root).toBe(doc.querySelectorAll('infinite-scroller')[1]);
   });
 
-  it('watches class changes (the finish is one) and reports a generation', () => {
+  it('watches class changes (the finish is one; the 2026-12 layout adds its status and answer id) and reports a generation', () => {
     showFixture('three-turns');
-    expect(adapter.observedAttributes).toEqual(['class']);
+    expect(adapter.observedAttributes).toEqual(['class', 'data-turn-status', 'data-model-response-turn-id']);
     expect(adapter.getIndexGeneration()).toMatch(/:98a367e48f8c978e:0$/);
   });
 

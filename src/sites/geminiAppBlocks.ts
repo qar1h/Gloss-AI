@@ -24,6 +24,14 @@
 // "unfamiliar". Unfamiliar text is still read (an unfamiliar layout must not lose content live), but
 // it fails the tests, so new site chrome shows up as a failure instead of as index pollution.
 //
+// The 2026-12 layout (seen from 2026-12-16; fixtures gemini-app-2026-12-*.html). The same walker
+// reads it: the custom elements are gone, a message is a `section[data-test-id=…]`, the answer's text
+// is inside `[data-model-response-turn-id]` (the answer body), and the site marks some of its own
+// chrome with `data-hide-from-message-actions` / `data-suppress-highlight-to-ask`. Its parts are named
+// exclusions like the old ones, each seen in a 2026-12 fixture. Classes there are generated, so no
+// rule for that layout uses a class. Text is only ever read from the DOM (textContent, walks): every
+// turn has `content-visibility: auto`, so a turn off screen has no rendered text at all.
+//
 // Nothing here changes the page.
 
 import type { Block } from '../rag/types';
@@ -203,6 +211,65 @@ export const EXCLUSIONS: readonly Exclusion[] = [
   },
   { name: 'attachments', matches: sel('user-query-file-carousel'), why: 'the files attached to a question (their names, a preview); contents are never on the page', seenIn: f('attachment'), holdsText: false },
   { name: 'question buttons', matches: sel('.luminous-actions-container'), why: 'the icon buttons beside a question (copy, edit)', seenIn: f('code', 'stopped'), holdsText: false },
+
+  // The 2026-12 layout. Every selector below was read off the 2026-12 fixtures; none uses a class.
+  {
+    name: 'response action bar',
+    matches: sel('[data-testid="chat-response-action-bar"]'),
+    why: 'the buttons under an answer (good, bad, redo, copy, more); their icon names are text ("thumb_up")',
+    seenIn: f('2026-12-content', '2026-12-stopped', '2026-12-sources'),
+    holdsText: true,
+  },
+  {
+    name: 'question actions',
+    matches: sel('[data-testid="user-turn-actions"]'),
+    why: 'the copy and edit buttons beside a question; their icon names are text ("content_copy", "edit")',
+    seenIn: f('2026-12-content', '2026-12-stopped', '2026-12-sources', '2026-12-streaming'),
+    holdsText: true,
+  },
+  {
+    name: 'status notice',
+    // Inside the answer body, after its text. The site marks it as not answer text
+    // (`data-suppress-highlight-to-ask`); `role="status"` is what sets it apart from the code label,
+    // which carries the same marker. Only "You stopped this response" was seen; any other status line
+    // here would be about the answer too, never part of it. Decision 11: it only ever drives a note.
+    matches: sel('[data-suppress-highlight-to-ask][role="status"]'),
+    why: 'the "You stopped this response" line inside the answer body (a stopped answer is otherwise read like any other)',
+    seenIn: f('2026-12-stopped'),
+    holdsText: true,
+  },
+  {
+    name: 'code label and buttons',
+    matches: sel('[data-testid="code-block"] > [data-suppress-highlight-to-ask]'),
+    why: 'the language label ("Python") and the download and copy buttons above a code block',
+    seenIn: f('2026-12-content'),
+    holdsText: true,
+  },
+  {
+    name: 'citation chip',
+    // `span[data-hide-from-message-actions] > button`, the only child of an `inline_citations` stream
+    // block, inside a paragraph. Narrow on purpose: the site's marker alone is an inference.
+    matches: (el) => el.matches('[data-hide-from-message-actions]') && !!el.parentElement?.matches('[data-stream-block="inline_citations"]'),
+    why: 'a cited source\'s short name (a site name) placed inside a paragraph; read, it would be glued into the sentence',
+    seenIn: f('2026-12-sources'),
+    holdsText: true,
+  },
+  {
+    name: 'list marker',
+    // The bullet (an svg) or the number ("1.") drawn beside a list item. The reader writes its own
+    // marker from the list (listMarkers.ts), as on every site, so this one is left out.
+    matches: (el) => el.matches('[data-hide-from-message-actions]') && el.parentElement?.tagName.toLowerCase() === 'li',
+    why: "a list item's bullet or number, drawn by the site; the reader writes the marker itself",
+    seenIn: f('2026-12-content', '2026-12-sources'),
+    holdsText: true,
+  },
+  {
+    name: 'table options',
+    matches: sel('[data-testid="table-more-options-button"]'),
+    why: 'the "More options" button under a table; its icon name is text ("more_horiz")',
+    seenIn: f('2026-12-content'),
+    holdsText: true,
+  },
 ];
 
 /**
@@ -236,10 +303,41 @@ export const NON_TEXT_EXCLUSION: Exclusion = {
   holdsText: false,
 };
 
+/** The answer body of the 2026-12 layout: the answer's own text, and the element that names its id. */
+export const ANSWER_BODY = '[data-model-response-turn-id]';
+/** An answer in the 2026-12 layout. */
+export const ANSWER_SECTION = 'section[data-test-id="model-response"]';
+/** A question in the 2026-12 layout. */
+export const QUESTION_SECTION = 'section[data-test-id="user-query"]';
+
+/**
+ * The 2026-12 layout: whatever sits in an answer's section beside its body, other than the named parts
+ * (the action bar). In the fixtures nothing else is there. Something new beside the body (a thinking
+ * panel, a version switcher: neither captured) is far more likely site chrome than answer text, and
+ * thinking must never be read (decision 3), so it is LEFT OUT, by this named rule, and the debug log
+ * reports it (geminiApp.ts, getUnrecognizedRowIds) so the layout can be captured. Kept out of
+ * EXCLUSIONS because no fixture shows it, like NON_TEXT_EXCLUSION.
+ *
+ * Only once the section HAS its body: before the answer id arrives (partway through writing) the body
+ * cannot be told from anything else, and what the section holds then is not known (not captured). That
+ * turn is unfinished, so nothing in it is read or explained either way.
+ */
+export const OUTSIDE_ANSWER_BODY: Exclusion = {
+  name: 'outside the answer body',
+  matches: (el) => {
+    const section = el.parentElement;
+    if (!section?.matches(ANSWER_SECTION) || el.matches(ANSWER_BODY)) return false;
+    return Array.from(section.children).some((c) => c.matches(ANSWER_BODY));
+  },
+  why: "anything in an answer's section beside the answer body and its action bar: never seen, so left out and reported",
+  seenIn: [],
+  holdsText: false,
+};
+
 /** The exclusion `el` is, if any. */
 export function exclusionOf(el: Element): Exclusion | null {
   if (isNonText(el)) return NON_TEXT_EXCLUSION;
-  return EXCLUSIONS.find((e) => e.matches(el)) ?? null;
+  return EXCLUSIONS.find((e) => e.matches(el)) ?? (OUTSIDE_ANSWER_BODY.matches(el) ? OUTSIDE_ANSWER_BODY : null);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -250,7 +348,7 @@ type Trace = Map<Node, string>;
 const READ = 'read';
 const FORMULA = 'formula';
 /** Elements that are blocks of their own wherever they appear, so line text never swallows them. */
-const NESTED = 'ul, ol, table, pre, code-block, .math-block, blockquote';
+const NESTED = 'ul, ol, table, pre, code-block, [data-testid="code-block"], .math-block, div[data-math], blockquote';
 /** Elements that end a line of text, inside a list item or a cell. */
 const LINE_BREAKS = /^(p|div|br|h[1-6]|li|section|tr|td|th)$/;
 const INLINE_TAGS = /^(span|a|strong|b|em|i|u|s|code|sub|sup|mark|small|abbr|kbd|del|ins|time|label|font|br)$/;
@@ -287,6 +385,15 @@ function isFormula(el: Element): boolean {
   return el.hasAttribute('data-math');
 }
 
+/**
+ * Display math, a block of its own: a `div` formula. The old layout's `div.math-block` and the 2026-12
+ * layout's `div[data-math]` (whose MathML says `display="block"`); every inline formula in every fixture
+ * is a `span` (checked by a test over all of them).
+ */
+function isDisplayFormula(el: Element): boolean {
+  return isFormula(el) && (el.classList.contains('math-block') || el.tagName.toLowerCase() === 'div');
+}
+
 /** The formula (`[data-math]`) a node is in, or null. */
 export function formulaRootAt(node: Node): Element | null {
   const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
@@ -301,14 +408,15 @@ export function formulaSource(formula: Element): string {
 function formulaText(el: Element, trace?: Trace): string {
   markAll(el, FORMULA, trace);
   const tex = collapse(el.getAttribute('data-math') ?? '');
-  return el.classList.contains('math-block') ? `$$${tex}$$` : `$${tex}$`;
+  return isDisplayFormula(el) ? `$$${tex}$$` : `$${tex}$`;
 }
 
 /**
  * The text of `el` as one line of prose: formulas once, exclusions out (leaving a word boundary),
- * and every element matching NESTED skipped (the caller reads those as blocks of their own).
+ * and every element matching NESTED skipped (the caller reads those as blocks of their own). `raw`:
+ * the text as it is, seams unresolved and nothing trimmed, for a caller that keeps building the line.
  */
-function lineText(el: Element, trace?: Trace): string {
+function lineText(el: Element, trace?: Trace, raw = false): string {
   let out = '';
   const walk = (node: Node): void => {
     for (const child of Array.from(node.childNodes)) {
@@ -323,7 +431,7 @@ function lineText(el: Element, trace?: Trace): string {
       if (excluded) {
         markAll(e, `excluded ${excluded.name}`, trace);
         out += excluded.placeholder ? `${SEAM}${excluded.placeholder}${SEAM}` : SEAM;
-      } else if (isFormula(e) && !e.classList.contains('math-block')) {
+      } else if (isFormula(e) && !isDisplayFormula(e)) {
         out += formulaText(e, trace);
       } else if (e.matches(NESTED)) {
         out += SEAM; // read as its own block by readNested
@@ -337,7 +445,7 @@ function lineText(el: Element, trace?: Trace): string {
     }
   };
   walk(el);
-  return collapse(resolveSeams(out));
+  return raw ? out : collapse(resolveSeams(out));
 }
 
 function push(out: Block[], type: Block['type'], text: string): void {
@@ -382,7 +490,7 @@ function readCode(pre: Element, out: Block[], trace?: Trace): void {
 
 function isInline(el: Element): boolean {
   if (exclusionOf(el)) return false;
-  if (isFormula(el)) return !el.classList.contains('math-block');
+  if (isFormula(el)) return !isDisplayFormula(el);
   return INLINE_TAGS.test(el.tagName.toLowerCase()) && !el.querySelector(`${NESTED}, p, div, h1, h2, h3, h4, h5, h6`);
 }
 
@@ -396,7 +504,7 @@ function readBlock(el: Element, out: Block[], trace?: Trace): void {
   }
   const tag = el.tagName.toLowerCase();
 
-  if (isFormula(el) && el.classList.contains('math-block')) return push(out, 'paragraph', formulaText(el, trace));
+  if (isDisplayFormula(el)) return push(out, 'paragraph', formulaText(el, trace));
   if (tag === 'p') {
     push(out, 'paragraph', lineText(el, trace));
     return readNested(el, out, trace);
@@ -440,7 +548,11 @@ function readContainer(el: Element, out: Block[], trace?: Trace): void {
         run += SEAM;
       }
     } else if (isInline(child)) {
-      run += isFormula(child) ? formulaText(child, trace) : `${SEAM}${lineText(child, trace)}${SEAM}`;
+      // A stream chunk is a piece of a sentence, and its boundary can fall inside a word (2026-12
+      // layout), so it never adds a word boundary.
+      if (isFormula(child)) run += formulaText(child, trace);
+      else if (child.hasAttribute('data-stream-chunk')) run += lineText(child, trace, true);
+      else run += `${SEAM}${lineText(child, trace)}${SEAM}`;
     } else {
       flush();
       readBlock(child, out, trace);
@@ -457,8 +569,16 @@ export function answerBlocks(response: Element, trace?: Trace): Block[] {
 }
 
 /**
- * A question (`user-query`) as paragraphs: one `p.query-text-line` per line, a blank line (an empty
- * line) separating paragraphs, line breaks inside a paragraph kept. The hidden label is excluded.
+ * A line of a question: the old layout's `p.query-text-line`; the 2026-12 layout's paragraphs of the
+ * question bubble's content. Only one-paragraph questions were captured in the 2026-12 layout, so how a
+ * question with line breaks or blank lines is drawn there is not known (each `p` is read as a line).
+ */
+const QUESTION_LINE = 'p.query-text-line, [data-testid="user-prompt-bubble"] > [data-testid="user-prompt-content"] > p';
+
+/**
+ * A question (`user-query`, or the 2026-12 question section) as paragraphs: one line element per line,
+ * a blank line (an empty line) separating paragraphs, line breaks inside a paragraph kept. The hidden
+ * label and the question's buttons are excluded.
  */
 export function userBlocks(query: Element, trace?: Trace): Block[] {
   const lines: string[] = [];
@@ -466,7 +586,7 @@ export function userBlocks(query: Element, trace?: Trace): Block[] {
     for (const child of Array.from(el.children)) {
       const excluded = exclusionOf(child);
       if (excluded) markAll(child, `excluded ${excluded.name}`, trace);
-      else if (child.matches('p.query-text-line')) lines.push(lineText(child, trace));
+      else if (child.matches(QUESTION_LINE)) lines.push(lineText(child, trace));
       else visit(child);
     }
   };
@@ -493,12 +613,12 @@ export function exclusionAt(node: Node, within: Element | null = null): Exclusio
   return null;
 }
 
-const PARAGRAPH_ELEMENTS = 'pre, .math-block, tr, li, p, h1, h2, h3, h4, h5, h6, blockquote';
+const PARAGRAPH_ELEMENTS = 'pre, .math-block, div[data-math], tr, li, p, h1, h2, h3, h4, h5, h6, blockquote';
 
 /**
  * The block element of an answer around `node`, read the way it is indexed: a code block's `pre`, a
- * display formula, a table ROW (a row is one indexed block), a list item (its paragraphs are one
- * item), or a paragraph, heading or quote. Null outside one.
+ * display formula, a table ROW (a row is one indexed block, whatever its cells hold), a list item (its
+ * paragraphs are one item), or a paragraph, heading or quote. Null outside one.
  */
 export function paragraphElementFor(node: Node): Element | null {
   const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
@@ -506,9 +626,11 @@ export function paragraphElementFor(node: Node): Element | null {
   if (!el) return null;
   const tag = el.tagName.toLowerCase();
   if (tag === 'p') {
-    // A paragraph inside a list item is part of that item's one block.
-    const li = el.parentElement?.closest('li, model-response');
-    if (li && li.tagName.toLowerCase() === 'li') return li;
+    // A paragraph inside a list item is part of that item's one block, and one inside a table cell
+    // (every cell of the 2026-12 layout holds a `p`) is part of its row's.
+    const holder = el.parentElement?.closest(`li, tr, model-response, ${ANSWER_SECTION}`);
+    const holderTag = holder?.tagName.toLowerCase();
+    if (holder && (holderTag === 'li' || holderTag === 'tr')) return holder;
   }
   return el;
 }
@@ -517,7 +639,7 @@ export function paragraphElementFor(node: Node): Element | null {
 export function paragraphText(el: Element): string {
   const tag = el.tagName.toLowerCase();
   if (tag === 'pre') return normalizeCode(readableText(el));
-  if (isFormula(el) && el.classList.contains('math-block')) return formulaText(el);
+  if (isDisplayFormula(el)) return formulaText(el);
   if (tag === 'tr') {
     const cells = Array.from(el.children).filter((c) => /^(td|th)$/i.test(c.tagName));
     return cells
@@ -541,19 +663,51 @@ export interface TextAccount {
   node: Node;
 }
 
+/**
+ * One step of a debug path, structure only: the tag, its first class when that is a name a person gave
+ * (the old layout's; the 2026-12 layout's generated atomic classes, `x9f619` and the like, say nothing
+ * and are left off), and the names (never the values) of its `data-*` attributes.
+ */
+export function stepOf(el: Element): string {
+  const cls = firstClass(el);
+  const named = cls && !/^x[0-9a-z]{4,}$/.test(cls) ? `.${cls}` : '';
+  const data = Array.from(el.attributes, (a) => a.name).filter((n) => n.startsWith('data-')).sort();
+  return `${el.tagName.toLowerCase()}${named}${data.length > 0 ? `[${data.join(' ')}]` : ''}`;
+}
+
 function pathOf(node: Node, root: Element): string {
   const parts: string[] = [];
-  for (let el = node.parentElement; el && el !== root.parentElement; el = el.parentElement) {
-    const cls = firstClass(el);
-    parts.unshift(`${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`);
-  }
+  for (let el = node.parentElement; el && el !== root.parentElement; el = el.parentElement) parts.unshift(stepOf(el));
   return parts.join(' > ');
 }
 
+/**
+ * `data-stream-block` values seen in the 2026-12 fixtures. The site tags each non-prose component of an
+ * answer with one; a value nobody has looked at is the 2026-12 layout's "unfamiliar component".
+ */
+export const KNOWN_STREAM_BLOCKS: ReadonlySet<string> = new Set([
+  'assistant_boq_bard_application_ast_Code', // a code block (gemini-app-2026-12-content.html)
+  'assistant_boq_bard_application_ast_LatexBlock', // display math (gemini-app-2026-12-content.html)
+  'inline_citations', // the wrapper of a citation chip (gemini-app-2026-12-sources.html)
+]);
+
+/**
+ * Why text the reader READ is suspect, by structure, or null. The old layout: it sits inside a custom
+ * element nobody has looked at. The 2026-12 layout has no custom elements, so there it is: inside a
+ * stream block of an unknown kind, inside a part the site itself marks as not message text
+ * (`data-hide-from-message-actions`, `data-suppress-highlight-to-ask`) that no exclusion names, or
+ * inside a button. Such text is still read (an unfamiliar layout loses nothing live), but it fails
+ * the tests and is reported by the debug log.
+ */
 function unfamiliarAncestor(node: Node, root: Element): string | null {
   for (let el = node.parentElement; el && el !== root.parentElement; el = el.parentElement) {
     const tag = el.tagName.toLowerCase();
     if (tag.includes('-') && !KNOWN_COMPONENTS.has(tag)) return tag;
+    if (tag === 'button') return 'button';
+    if (el.hasAttribute('data-hide-from-message-actions')) return '[data-hide-from-message-actions]';
+    if (el.hasAttribute('data-suppress-highlight-to-ask')) return '[data-suppress-highlight-to-ask]';
+    const stream = el.getAttribute('data-stream-block');
+    if (stream !== null && !KNOWN_STREAM_BLOCKS.has(stream)) return '[data-stream-block] of an unknown kind';
   }
   return null;
 }

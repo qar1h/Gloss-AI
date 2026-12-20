@@ -19,16 +19,38 @@
 //   - Each turn names its chat in Google's `jslog` attribute (base64 after `BardVeMetadataKey:`,
 //     holding "c_<chat id>"). That is the right-chat guard, judged per scroller.
 //
+// The 2026-12 layout (seen from about 2026-12-16; captures gemini-app-2026-12-*.html, v12 Task G). The
+// layout is picked PER PAGE, by which root exists, never per turn; the old one is kept working.
+//   - The scroll area is `[data-chat-scrollport]`; the conversation is the `article` inside it (its
+//     aria-label is English text, so never selected by). A chat switch changes the address FIRST, keeps
+//     the old chat's article for about 186 ms, then replaces the whole article (its parent stays).
+//   - The messages are `section[data-test-id="user-query"]` and `section[data-test-id="model-response"]`,
+//     in chat order. A turn is a question section and the answer section after it. Its identity is
+//     the answer id, `r_<hex>` on the answer body `[data-model-response-turn-id]`, durable across
+//     reloads and only present once the answer is partly written.
+//   - Finished (decision 10 in this layout) = the answer section's `data-turn-status` is `settled` AND
+//     the answer has its id. `pending` and `streaming` come before; any other value, or none, is
+//     "still being written" (never read on a guess).
+//   - Each answer section's own `jslog` names its chat (the same base64 format). That is the guard,
+//     judged per article: during a switch the old article names the old chat, so the page waits.
+//   - Turns are never unmounted, but each has `content-visibility: auto`: off screen it has no
+//     rendered text. Everything here reads the DOM (text nodes, walks), never rendered text or layout.
+//   - Classes are generated: no rule for this layout uses one.
+//
 // The glue below (snapshot, tracker, generation, order status) is COPIED from chatgpt.ts, not shared
 // (decision 5): extracting it is its own small version later, with both sites' tests passing.
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import type { Block } from '../rag/types';
 import type { OrderStatus } from '../context/types';
-import { elementShape, firstClass } from './structure';
+import { elementShape } from './structure';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable under vitest
 import { NAMESPACE_SEPARATOR } from '../rag/namespace';
 import {
+  ANSWER_BODY,
+  ANSWER_SECTION,
+  OUTSIDE_ANSWER_BODY,
+  QUESTION_SECTION,
   accountAnswer,
   accountUser,
   answerBlocks,
@@ -37,19 +59,35 @@ import {
   formulaSource,
   paragraphElementFor,
   paragraphText,
+  stepOf,
   userBlocks,
   type ExclusionReason,
 } from './geminiAppBlocks';
 import { formulaSelected } from './formulaSelection';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
-const ROOT = 'infinite-scroller[data-test-id="chat-history-container"]';
-const TURN = 'div.conversation-container';
-const USER = 'user-query';
-const ASSISTANT = 'model-response';
+// The old layout (v11).
+const OLD_ROOT = 'infinite-scroller[data-test-id="chat-history-container"]';
+const OLD_TURN = 'div.conversation-container';
+const OLD_USER = 'user-query';
+const OLD_ASSISTANT = 'model-response';
 const FINISHED_FOOTER = '.response-footer.complete';
 const PENDING = '.pending';
 const INFO_LINE = 'response-info-line';
+// The 2026-12 layout.
+const SCROLLPORT = '[data-chat-scrollport]';
+const CONVERSATION = `${SCROLLPORT} article`;
+const TURN_STATUS = 'data-turn-status';
+const ANSWER_ID = 'data-model-response-turn-id';
+/** The status line inside an answer body ("You stopped this response"); drives a note only. */
+const STATUS_NOTICE = '[data-suppress-highlight-to-ask][role="status"]';
+const KNOWN_STATUSES: ReadonlySet<string> = new Set(['pending', 'streaming', 'settled']);
+/** Attribute changes that can finish a turn: the old layout's classes, the 2026-12 layout's status and id. */
+const OBSERVED_ATTRIBUTES = ['class', TURN_STATUS, ANSWER_ID];
+// Either layout.
+const USER = `${OLD_USER}, ${QUESTION_SECTION}`;
+const ASSISTANT = `${OLD_ASSISTANT}, ${ANSWER_SECTION}`;
+const MESSAGE = `${USER}, ${ASSISTANT}`;
 
 /** Per page load: positions only mean something within it (see the generation). */
 const LOADED = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -57,6 +95,25 @@ const sequences = new Map<string, TurnSequence>();
 /** The sticky note after a TurnSequence conflict: about the whole page load, so OrderStatus.pageWideNote too. */
 export const CHANGED_EARLIER_NOTE =
   'this chat changed earlier on this page in an unexpected way, so the index was rebuilt from what is on the page';
+
+/** A turn as the page shows it, in either layout. */
+interface PageTurn {
+  /** Its identity: the old layout's turn id, the 2026-12 layout's answer id. '' while it has none. */
+  key: string;
+  /** The element that stands for it in debug descriptions (its structure only). */
+  element: HTMLElement;
+  user: HTMLElement | null;
+  assistant: HTMLElement | null;
+  /** False when it has more than one question or answer (or answer body): we cannot say which is which. */
+  recognized: boolean;
+  /** Decision 10, per layout. */
+  finished: boolean;
+  /** The chat its own carrier names, or null. */
+  chatId: string | null;
+  /** For the debug log only: how many questions and answers (answer bodies) it holds. */
+  questions: number;
+  answers: number;
+}
 
 interface TurnView {
   key: string;
@@ -93,13 +150,6 @@ function collapse(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** Decision 10: an id, an answer whose footer says complete, and nothing still arriving. */
-function isFinished(turn: Element): boolean {
-  if (!turn.id) return false;
-  const answer = turn.querySelector(ASSISTANT);
-  return !!answer && answer.querySelector(FINISHED_FOOTER) !== null && turn.querySelector(PENDING) === null;
-}
-
 /**
  * The chat id in the URL: `/app/<hex>` anywhere in the path (a second account adds `/u/N/` before
  * it), the query string ignored. A brand-new chat (`/app`) has none, and then the adapter does nothing.
@@ -108,17 +158,9 @@ function conversationIdFromUrl(): string | null {
   return location.pathname.match(/(?:^|\/)app\/([0-9a-f]{8,})(?:\/|$)/i)?.[1]?.toLowerCase() ?? null;
 }
 
-/**
- * The chat a turn belongs to, from ONE carrier: its own answer's `response-container`, whose `jslog`
- * decodes to `[["r_<turn>","c_<chat>",…` (every turn of all 12 fixtures has exactly one). Scoped to
- * that element on purpose (v11 review, Important 3, the B4 lesson): another chat named by something
- * inside an answer must not decide which chat the page is. Null for a turn with no such carrier yet.
- */
-function chatIdOfTurn(turn: Element): string | null {
-  const encoded = turn
-    .querySelector(`${ASSISTANT} response-container[jslog]`)
-    ?.getAttribute('jslog')
-    ?.match(/BardVeMetadataKey:([A-Za-z0-9+/=_-]+)/)?.[1];
+/** The chat a `jslog` names: base64 after `BardVeMetadataKey:`, decoding to `[["r_<turn>","c_<chat>",…`. */
+function chatIdFromJslog(jslog: string | null | undefined): string | null {
+  const encoded = jslog?.match(/BardVeMetadataKey:([A-Za-z0-9+/=_-]+)/)?.[1];
   if (!encoded) return null;
   try {
     const head = (JSON.parse(atob(encoded.replace(/-/g, '+').replace(/_/g, '/'))) as unknown[][])[0]?.[1];
@@ -128,52 +170,191 @@ function chatIdOfTurn(turn: Element): string | null {
   }
 }
 
-function turnsIn(root: Element): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(TURN)).filter((t) => !t.parentElement?.closest(TURN));
-}
+// ---------------------------------------------------------------------------------------------
+// The old layout (v11): `infinite-scroller` > `div.conversation-container` turns.
 
-/** The distinct chats a scroller's turns name, one per turn. */
-function chatIdsIn(root: Element): Set<string> {
-  const ids = new Set<string>();
-  for (const turn of turnsIn(root)) {
-    const id = chatIdOfTurn(turn);
-    if (id) ids.add(id);
-  }
-  return ids;
+/** Decision 10: an id, an answer whose footer says complete, and nothing still arriving. */
+function isOldTurnFinished(turn: Element): boolean {
+  if (!turn.id) return false;
+  const answer = turn.querySelector(OLD_ASSISTANT);
+  return !!answer && answer.querySelector(FINISHED_FOOTER) !== null && turn.querySelector(PENDING) === null;
 }
 
 /**
- * Which scroller on the page is the URL's chat. Judged PER SCROLLER (the ChatGPT B4 lesson: a guard
- * must be scoped to the tree it protects, and must recover the moment nothing disagrees):
+ * The chat a turn belongs to, from ONE carrier: its own answer's `response-container`, whose `jslog`
+ * decodes to `[["r_<turn>","c_<chat>",…` (every turn of all 12 fixtures has exactly one). Scoped to
+ * that element on purpose (v11 review, Important 3, the B4 lesson): another chat named by something
+ * inside an answer must not decide which chat the page is. Null for a turn with no such carrier yet.
+ */
+function chatIdOfOldTurn(turn: Element): string | null {
+  return chatIdFromJslog(turn.querySelector(`${OLD_ASSISTANT} response-container[jslog]`)?.getAttribute('jslog'));
+}
+
+function oldTurn(el: HTMLElement): PageTurn {
+  const users = el.querySelectorAll<HTMLElement>(OLD_USER);
+  const assistants = el.querySelectorAll<HTMLElement>(OLD_ASSISTANT);
+  return {
+    key: el.id,
+    element: el,
+    user: users[0] ?? null,
+    assistant: assistants[0] ?? null,
+    recognized: users.length <= 1 && assistants.length <= 1,
+    finished: isOldTurnFinished(el),
+    chatId: chatIdOfOldTurn(el),
+    questions: users.length,
+    answers: assistants.length,
+  };
+}
+
+function oldTurnsIn(root: Element): PageTurn[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(OLD_TURN))
+    .filter((t) => !t.parentElement?.closest(OLD_TURN))
+    .map(oldTurn);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The 2026-12 layout: question and answer sections in an `article`.
+
+const statusLogged = new Set<string>(); // diagnostic only, never read back to decide anything
+
+/** Logs an answer status nobody has seen, once per value: the value only (a site keyword), never text. */
+function noteStatus(status: string | null): void {
+  if (status !== null && KNOWN_STATUSES.has(status)) return;
+  const shown = status === null ? '(none)' : /^[\w-]{1,32}$/.test(status) ? status : '(an unexpected format)';
+  if (statusLogged.has(shown)) return;
+  statusLogged.add(shown);
+  console.info(`[gloss-ai] Gemini app: an answer has the status ${shown}, which I don't know, so it is treated as still being written.`);
+}
+
+/**
+ * A question section and the answer section after it (either may be missing). The identity is the
+ * answer id; finished = `settled` AND that id (decision 10 for this layout). The chat comes from ONE
+ * carrier, the answer section's own `jslog` (the B4 lesson: a chat named by something inside the
+ * answer, such as a code block's jslog, never decides which chat the page is).
+ */
+function newTurn(user: HTMLElement | null, answer: HTMLElement | null): PageTurn {
+  const bodies = answer ? answer.querySelectorAll(ANSWER_BODY) : [];
+  const key = (bodies[0]?.getAttribute(ANSWER_ID) ?? '').replace(/^r_/, '');
+  const status = answer ? answer.getAttribute(TURN_STATUS) : null;
+  if (answer) noteStatus(status);
+  return {
+    key,
+    element: (answer ?? user)!,
+    user,
+    assistant: answer,
+    recognized: bodies.length <= 1,
+    finished: !!answer && status === 'settled' && key !== '',
+    chatId: answer ? chatIdFromJslog(answer.getAttribute('jslog')) : null,
+    questions: user ? 1 : 0,
+    answers: bodies.length,
+  };
+}
+
+/**
+ * The turns of a conversation, paired in chat order: each question with the answer section right
+ * after it. A question with no answer after it (the newest, being sent; or one in the middle, never
+ * seen) is a turn of its own with no answer, so it is unfinished and the window stops there. An answer
+ * with no question before it (never seen) is a turn with no question.
+ */
+function newTurnsIn(article: Element): PageTurn[] {
+  const sections = Array.from(article.querySelectorAll<HTMLElement>(`${QUESTION_SECTION}, ${ANSWER_SECTION}`)).filter(
+    (s) => !s.parentElement?.closest(`${QUESTION_SECTION}, ${ANSWER_SECTION}`),
+  );
+  const turns: PageTurn[] = [];
+  let question: HTMLElement | null = null;
+  for (const section of sections) {
+    if (section.matches(QUESTION_SECTION)) {
+      if (question) turns.push(newTurn(question, null));
+      question = section;
+    } else {
+      turns.push(newTurn(question, section));
+      question = null;
+    }
+  }
+  if (question) turns.push(newTurn(question, null));
+  return turns;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The layout of this page.
+
+interface Layout {
+  /** Every tree that could be the chat; each is judged on its own by the chat guard. */
+  roots(): Element[];
+  turns(root: Element): PageTurn[];
+  /** What the indexer and the tracker watch for a chosen tree (or for none yet). */
+  watchTarget(root: Element | null): HTMLElement | null;
+  /** The turn holding `el`, from the page as it is now, or null. */
+  turnAt(el: Element): PageTurn | null;
+}
+
+const OLD_LAYOUT: Layout = {
+  roots: () => Array.from(document.querySelectorAll(OLD_ROOT)),
+  turns: oldTurnsIn,
+  watchTarget: (root) => (root as HTMLElement | null) ?? document.querySelector<HTMLElement>(OLD_ROOT),
+  turnAt: (el) => {
+    const turn = el.closest<HTMLElement>(OLD_TURN);
+    return turn ? oldTurn(turn) : null;
+  },
+};
+
+const NEW_LAYOUT: Layout = {
+  roots: () => Array.from(document.querySelectorAll(CONVERSATION)).filter((a) => !a.parentElement?.closest('article')),
+  turns: newTurnsIn,
+  // The scroll area, not the article: a chat switch replaces the article and keeps the scroll area,
+  // so what watches it sees the new chat arrive (and never holds on to a removed article).
+  watchTarget: (root) => (root?.closest<HTMLElement>(SCROLLPORT) ?? document.querySelector<HTMLElement>(SCROLLPORT)) || null,
+  turnAt: (el) => {
+    const section = el.closest(`${QUESTION_SECTION}, ${ANSWER_SECTION}`);
+    const article = section?.closest(CONVERSATION);
+    if (!section || !article) return null;
+    return newTurnsIn(article).find((t) => t.user === section || t.assistant === section) ?? null;
+  },
+};
+
+/** Picked per page, by which root exists, never per turn. */
+function layout(): Layout {
+  return document.querySelector(SCROLLPORT) ? NEW_LAYOUT : OLD_LAYOUT;
+}
+
+/**
+ * Which tree on the page is the URL's chat. Judged PER TREE (the ChatGPT B4 lesson: a guard must be
+ * scoped to the tree it protects, and must recover the moment nothing disagrees):
  *   'yes'     its turns name chats, and all of them are this chat;
  *   'no'      one of its turns names another chat;
  *   'unknown' no turn names a chat (a first turn still arriving).
- * Empty scrollers (one always exists) are never candidates. Pure: nothing is remembered between calls.
+ * Empty trees (the old layout always has an empty scroller) are never candidates. Pure: nothing is
+ * remembered between calls.
  */
 interface RootChoice {
   root: Element | null;
-  /** The distinct chat ids per non-empty scroller, for the diagnostic log only. */
+  /** The chosen tree's turns, as read for the choice. */
+  turns: PageTurn[];
+  /** The distinct chat ids per non-empty tree, for the diagnostic log only. */
   seen: string[][];
 }
 
-function chooseRoot(conversationId: string): RootChoice {
-  const candidates = Array.from(document.querySelectorAll(ROOT)).filter((s) => turnsIn(s).length > 0);
-  const named = candidates.map((root) => ({ root, ids: chatIdsIn(root) }));
+function chooseRoot(conversationId: string, page: Layout): RootChoice {
+  const named = page
+    .roots()
+    .map((root) => ({ root, turns: page.turns(root) }))
+    .filter((n) => n.turns.length > 0)
+    .map((n) => ({ ...n, ids: new Set(n.turns.map((t) => t.chatId).filter((id): id is string => id !== null)) }));
   const seen = named.map((n) => [...n.ids].map(short));
   const yes = named.find((n) => n.ids.size > 0 && [...n.ids].every((id) => id === conversationId));
-  if (yes) return { root: yes.root, seen };
+  if (yes) return { root: yes.root, turns: yes.turns, seen };
   const unknown = named.filter((n) => n.ids.size === 0);
   if (unknown.length === 1 && named.length === 1) {
     // Accepted unchecked. Normal for a first turn still arriving; if finished turns name no chat, the
     // jslog format has probably changed and the guard is off, so say so once (never silently).
-    const root = unknown[0]!.root;
-    if (!uncheckedLogged.has(conversationId) && turnsIn(root).some(isFinished)) {
+    const only = unknown[0]!;
+    if (!uncheckedLogged.has(conversationId) && only.turns.some((t) => t.finished)) {
       uncheckedLogged.add(conversationId);
       console.warn('[gloss-ai] Gemini app: finished turns on this page name no chat, so the check that the page shows chat ' + short(conversationId) + ' is off. The page layout may have changed.');
     }
-    return { root, seen };
+    return { root: only.root, turns: only.turns, seen };
   }
-  return { root: null, seen };
+  return { root: null, turns: [], seen };
 }
 
 const uncheckedLogged = new Set<string>(); // diagnostic only, never read back to decide anything
@@ -195,7 +376,7 @@ function track(root: Element | null): void {
       readSnapshot();
     }, 100);
   });
-  trackerObserver.observe(root, { childList: true, subtree: true });
+  trackerObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: [TURN_STATUS, ANSWER_ID] });
   trackedRoot = root;
 }
 
@@ -204,14 +385,18 @@ function readSnapshot(): Snapshot | null {
   const conversationId = conversationIdFromUrl();
   if (!conversationId) return null;
 
-  const choice = chooseRoot(conversationId);
-  track(choice.root);
+  const page = layout();
+  const choice = chooseRoot(conversationId, page);
+  track(page.watchTarget(choice.root));
   if (!choice.root) {
     // Includes the moment during a chat switch when no turn is mounted: "not ready", never "empty".
     const signature = JSON.stringify([conversationId, choice.seen]);
     if (signature !== waitingLogged) {
       waitingLogged = signature; // diagnostic only, never read back to decide anything
-      console.info('[gloss-ai] waiting for the page to show chat ' + short(conversationId) + '; chats on the page, per scroller:', choice.seen);
+      console.info(
+        '[gloss-ai] waiting for the page to show chat ' + short(conversationId) + '; chats on the page, per ' + (page === NEW_LAYOUT ? 'conversation' : 'scroller') + ':',
+        choice.seen,
+      );
     }
     return null;
   }
@@ -219,12 +404,12 @@ function readSnapshot(): Snapshot | null {
 
   // The window stops at the first turn that is unfinished or has no id: such a turn is the tail
   // (one answer is written at a time) and is not numbered until it is finished.
-  const all = turnsIn(choice.root);
-  const cut = all.findIndex((t) => !isFinished(t));
+  const all = choice.turns;
+  const cut = all.findIndex((t) => !t.finished || !t.key);
   const placed = cut === -1 ? all : all.slice(0, cut);
   // Every turn on the page, '' for one with no id yet: what is forgotten, what anchors the window and
   // whether the chat was replaced are judged on the page, not on the cut window (review, Important 2).
-  const pageIds = all.map((t) => t.id || '');
+  const pageIds = all.map((t) => t.key);
 
   let sequence = sequences.get(conversationId);
   if (!sequence) {
@@ -237,7 +422,7 @@ function readSnapshot(): Snapshot | null {
   // Important 1: kept until the new tail finished, they were retrievable with no note).
   const tailIsNew = cut !== -1 && pageIds.slice(cut).every((id) => id === '' || sequence.slotOf(id) === null);
   const observation = sequence.observe(
-    placed.map((t) => t.id),
+    placed.map((t) => t.key),
     pageIds,
   );
   if (observation.reset) {
@@ -251,16 +436,14 @@ function readSnapshot(): Snapshot | null {
   const turns: TurnView[] = [];
   const byId = new Map<string, Entry>();
   const byElement = new Map<Element, string>();
-  placed.forEach((el, i) => {
-    const users = el.querySelectorAll<HTMLElement>(USER);
-    const assistants = el.querySelectorAll<HTMLElement>(ASSISTANT);
+  placed.forEach((t, i) => {
     const view: TurnView = {
-      key: el.id,
-      element: el,
+      key: t.key,
+      element: t.element,
       slot: observation.slots[i]!,
-      user: users[0] ?? null,
-      assistant: assistants[0] ?? null,
-      recognized: users.length <= 1 && assistants.length <= 1,
+      user: t.user,
+      assistant: t.assistant,
+      recognized: t.recognized,
     };
     turns.push(view);
     if (!view.recognized) return;
@@ -276,9 +459,8 @@ function readSnapshot(): Snapshot | null {
 }
 
 function roleOf(el: Element): Role | null {
-  const tag = el.tagName.toLowerCase();
-  if (tag === USER) return 'user';
-  if (tag === ASSISTANT) return 'assistant';
+  if (el.matches(USER)) return 'user';
+  if (el.matches(ASSISTANT)) return 'assistant';
   return null;
 }
 
@@ -298,13 +480,14 @@ function generationOf(snapshot: Snapshot): string {
 }
 
 /**
- * Decision 11: a stopped answer is read like any other; the popup says so. The signal (the info line
- * under the answer) only ever drives this note, never what is read: a site signal that might misfire
- * may only drive a note. The info line can carry other messages, and its wording is translated, so
- * an English "stopped" is a best effort and any other info line gets the general note.
+ * Decision 11: a stopped answer is read like any other; the popup says so. The signal (the old layout's
+ * info line under the answer; the 2026-12 layout's status notice inside the answer body) only ever
+ * drives this note, never what is read: a site signal that might misfire may only drive a note. The
+ * line can carry other messages, and its wording is translated, so an English "stopped" is a best
+ * effort and any other such line gets the general note.
  */
 function infoLineNote(answer: Element): string | null {
-  const line = answer.querySelector(INFO_LINE);
+  const line = answer.querySelector(`${INFO_LINE}, ${STATUS_NOTICE}`);
   if (!line) return null;
   return /\bstopped\b/i.test(line.textContent ?? '')
     ? 'this answer was stopped before it finished'
@@ -318,12 +501,11 @@ const REASONS: Record<ExclusionReason, string> = {
   'ran-code': "This is code the model ran to work out its answer (with its output), which I don't read. Highlight the answer's text instead.",
 };
 
-/** Tags and first classes from where a selection starts up to its turn, innermost first. Never text. */
+/** Steps (stepOf: tags, given class names, data-* attribute names) from a selection up to its message, innermost first. Never text. */
 function pathFrom(start: Element | null, turn: Element): string[] {
   const path: string[] = [];
   for (let el: Element | null = start; el && path.length < 16; el = el.parentElement) {
-    const cls = firstClass(el);
-    path.push(`${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`);
+    path.push(stepOf(el));
     if (el === turn) break;
   }
   return path;
@@ -336,7 +518,7 @@ function short(key: string): string {
 export const geminiAppAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
-    const element = start?.closest<HTMLElement>(`${USER}, ${ASSISTANT}`);
+    const element = start?.closest<HTMLElement>(MESSAGE);
     if (!element) return null;
     // Inside an excluded part (thinking, a card, a source title, a suggested question, …): not the
     // message's content, so not explainable. explainBlockedReason says why.
@@ -409,8 +591,16 @@ export const geminiAppAdapter: SiteAdapter = {
   },
 
   watchForStreamingUpdate(el: HTMLElement, onUpdate: () => void): () => void {
+    // The old layout: the turn. The 2026-12 layout: the conversation (a question's answer is a sibling
+    // section, and the status and id are on the answer).
     const observer = new MutationObserver(() => onUpdate());
-    observer.observe(el.closest(TURN) ?? el, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true, characterData: true });
+    observer.observe(el.closest(OLD_TURN) ?? el.closest(CONVERSATION) ?? el, {
+      attributes: true,
+      attributeFilter: OBSERVED_ATTRIBUTES,
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
     return () => observer.disconnect();
   },
 
@@ -424,14 +614,19 @@ export const geminiAppAdapter: SiteAdapter = {
   },
 
   getTranscriptRoot(): HTMLElement | null {
+    // The old layout: the chosen scroller. The 2026-12 layout: the scroll area around the chosen
+    // conversation, which a chat switch keeps while it replaces the conversation, so the indexer's
+    // observer stays on the live page.
     const conversationId = conversationIdFromUrl();
-    const root = conversationId ? chooseRoot(conversationId).root : null;
-    track(root);
-    return (root as HTMLElement | null) ?? document.querySelector<HTMLElement>(ROOT);
+    const page = layout();
+    const target = page.watchTarget(conversationId ? chooseRoot(conversationId, page).root : null);
+    track(target);
+    return target;
   },
 
-  // The finish is a class change (the footer gains `complete`, `.pending` goes away).
-  observedAttributes: ['class'],
+  // The finish: the old layout's footer gains `complete` and `.pending` goes away (classes); the
+  // 2026-12 layout's answer gets its id and its status turns `settled`.
+  observedAttributes: OBSERVED_ATTRIBUTES,
 
   getAllMessages(): SiteMessage[] {
     const snapshot = readSnapshot();
@@ -447,8 +642,8 @@ export const geminiAppAdapter: SiteAdapter = {
   },
 
   isStreaming(el: HTMLElement): boolean {
-    const turn = el.closest(TURN);
-    return !turn || !isFinished(turn);
+    const turn = layout().turnAt(el);
+    return !turn || !turn.finished;
   },
 
   getLastMessagePosition(): number | null {
@@ -506,22 +701,26 @@ export const geminiAppAdapter: SiteAdapter = {
     if (!snapshot) return "I can't tell which chat this page is showing yet (the page may be changing). Try again in a moment.";
 
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
-    const turnEl = start?.closest<HTMLElement>(TURN) ?? null;
-    if (!turnEl) return 'This text is not part of a chat message, so there is nothing to explain.';
+    const page = layout();
+    const turn = start ? page.turnAt(start) : null;
+    if (!turn || !start) return 'This text is not part of a chat message, so there is nothing to explain.';
 
-    const excluded = exclusionAt(node, turnEl.parentElement);
+    // Up to (not past) the tree around the turn: the old layout's turn element (its disclaimer sits
+    // beside the answer, in the turn), the 2026-12 layout's conversation.
+    const within = page === NEW_LAYOUT ? start.closest(CONVERSATION) : turn.element.parentElement;
+    const excluded = exclusionAt(node, within);
     if (excluded) {
       return excluded.reason
         ? REASONS[excluded.reason]
         : 'This is part of the page around the answer (a label, a source, a suggestion or a notice), not the answer itself, so there is nothing to explain.';
     }
 
-    const messageEl = start?.closest(`${USER}, ${ASSISTANT}`);
+    const messageEl = start.closest(MESSAGE);
     if (messageEl && snapshot.byElement.has(messageEl)) return null; // readable: nothing to explain away
 
-    const view = snapshot.turns.find((t) => t.key === turnEl.id && turnEl.id !== '');
+    const view = snapshot.turns.find((t) => t.key === turn.key && turn.key !== '');
     let why: string;
-    if (!isFinished(turnEl)) why = 'This message is still being written. Try again when it has finished.';
+    if (!turn.finished || !turn.key) why = 'This message is still being written. Try again when it has finished.';
     else if (!view) why = "A message above this one is still being written, so it can't be placed yet. Try again when it has finished.";
     else if (!view.recognized) why = "I can't read this message: it has more than one question or answer, a layout I don't understand yet.";
     else why = "I can't read this part of the chat (an unfamiliar message layout). It may be a part of the answer I haven't seen yet.";
@@ -529,11 +728,12 @@ export const geminiAppAdapter: SiteAdapter = {
     // Structure only, never text: enough to capture the layout as a fixture and teach the adapter.
     console.info('[gloss-ai] cannot explain the selected part of the chat:', {
       why,
-      turn: short(turnEl.id),
-      finished: isFinished(turnEl),
-      questions: turnEl.querySelectorAll(USER).length,
-      answers: turnEl.querySelectorAll(ASSISTANT).length,
-      selectedPath: pathFrom(start, turnEl),
+      turn: short(turn.key),
+      finished: turn.finished,
+      ...(page === NEW_LAYOUT ? { status: turn.assistant?.getAttribute(TURN_STATUS) ?? null } : {}),
+      questions: turn.questions,
+      answers: turn.answers,
+      selectedPath: pathFrom(start, messageEl ?? turn.element),
     });
     return why;
   },
@@ -557,12 +757,17 @@ export const geminiAppAdapter: SiteAdapter = {
       if (!turn.recognized) continue;
       const account = [...(turn.user ? accountUser(turn.user) : []), ...(turn.assistant ? accountAnswer(turn.assistant) : [])];
       // Where each odd piece sits, by tags and first classes (the accounting path), never its text.
+      // In the 2026-12 layout, text beside an answer's body is left out by a named rule that no fixture
+      // needed: whatever it is, it is new, so it is reported too.
+      const beside = `excluded ${OUTSIDE_ANSWER_BODY.name}`;
       const odd = [
-        ...new Set(account.filter((a) => a.mark === 'unread' || a.mark.startsWith('unfamiliar')).map((a) => `${a.mark} at ${a.path}`)),
+        ...new Set(
+          account.filter((a) => a.mark === 'unread' || a.mark.startsWith('unfamiliar') || a.mark === beside).map((a) => `${a.mark} at ${a.path}`),
+        ),
       ];
       if (odd.length > 0) {
         rows.push(
-          `turn ${short(turn.key)} ${elementShape(turn.element)}: ${odd.join('; ')} (unfamiliar parts are still read, unread text is left out; capture this layout)`,
+          `turn ${short(turn.key)} ${elementShape(turn.element)}: ${odd.join('; ')} (unfamiliar parts are still read; unread text and text beside the answer body are left out; capture this layout)`,
         );
       }
     }

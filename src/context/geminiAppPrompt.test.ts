@@ -331,3 +331,158 @@ describe('a click while a regenerate or an edit is still being written: nothing 
     expect(prepared.assembled.report.orderNote).toBeNull();
   });
 });
+
+// v12 Task G: the Gemini app's 2026-12 layout, end to end, the same way: the real adapter, reader,
+// indexer, prepareExplainPrompt and assembler, on the real content capture and on a hand-built chat
+// copying the capture's structure (sections, the answer body, the status, the parts around an answer).
+describe('the 2026-12 layout: the real content capture, the whole chat fits', () => {
+  it('every message under its own number, in chat order; math once, code indented, nothing from the parts around the answers', async () => {
+    const html = readFileSync(resolve(__dirname, '../../fixtures/gemini-app-2026-12-content.html'), 'utf8');
+    const doc = loadPage(html, '/app/094cb6d8f56722b5');
+    await runIndexPass();
+    const answer = doc.querySelectorAll('section[data-test-id="model-response"]')[2]!;
+    const prepared = await explain(selection(textNodeContaining(answer, 'coefficients'), 'coefficients'), 'coefficients');
+    const prompt = prepared.assembled.prompt;
+
+    expect(prepared.assembled.report.mode).toBe('full');
+    const n = numbered(prompt);
+    expect(n.find((x) => x.tag === 'message_being_explained')?.number).toBe('10005');
+    expect(n.find((x) => x.tag === 'user_question')?.number).toBe('10004');
+    const others = n.filter((x) => x.tag === 'excerpt' || x.tag === 'message');
+    expect(others.map((x) => Number(x.number))).toEqual([10000, 10001, 10002, 10003]);
+    for (const x of others.filter((o) => o.tag === 'excerpt')) expect(x.relation, x.number).toBe('before_explained_message');
+    // Math once, from its source; code with its indentation; lists with one marker each.
+    expect(prompt.split('\\frac{-b').length - 1).toBe(1);
+    expect(prompt).toContain('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
+    expect(prompt).toContain('Here, $a$, $b$, and $c$ are the coefficients');
+    expect(prompt).toMatch(/\n {8}for i in range\(len\(row\)\):\n {12}for j in range/);
+    expect(prompt).toContain('1. Push the shifter lever');
+    expect(prompt).not.toMatch(/1\. 1\./);
+    // Nothing from the action bars, the question buttons, the code labels, the table's button or the page heading.
+    for (const marker of ['thumb_up', 'thumb_down', 'content_copy', 'arrow_circle_down', 'more_horiz', 'Conversation with Gemini', 'refresh']) {
+      expect(prompt, marker).not.toContain(marker);
+    }
+    expect(prompt).not.toMatch(/Python\s*def find_target_pairs/);
+  });
+});
+
+const NEW_ANSWER = 'section[data-test-id="model-response"]';
+interface NewTurnOptions {
+  answerHtml?: string;
+  status?: string;
+  stopped?: boolean;
+}
+function newTurn(id: string, chat: string, question: string, o: NewTurnOptions = {}): string {
+  const writing = o.status && o.status !== 'settled';
+  return (
+    `<div id="${id}"><div>` +
+    `<section aria-label="You" data-test-id="user-query"><div><div data-testid="user-prompt-bubble"><div data-testid="user-prompt-content"><p>${question}</p></div></div>` +
+    `<div data-testid="user-turn-actions"><button><span>QUESTIONBUTTON</span></button></div></div></section>` +
+    `<section aria-label="Gemini" data-test-id="model-response" data-turn-status="${o.status ?? 'settled'}" jslog="${jslog(id, chat)}">` +
+    `<div data-inline-copy-host=""${writing ? '' : ` data-model-response-turn-id="r_${id}"`}><div><div data-inline-copy-host="">${o.answerHtml ?? `<div><p><span>Answer to ${question}.</span></p></div>`}</div></div>` +
+    (o.stopped ? '<div data-suppress-highlight-to-ask="" role="status"><span>STOPNOTICE: You stopped this response</span></div>' : '') +
+    `</div>` +
+    `<div data-testid="chat-response-action-bar" role="toolbar"><div><button><span>ACTIONBARTEXT</span></button></div></div>` +
+    `</section></div></div>`
+  );
+}
+const NEW_PAGE = (turns: string) =>
+  `<div data-chat-scrollport=""><div role="presentation"><article aria-label="Conversation"><h1>PAGEHEADING</h1><div>${turns}</div></article></div></div>`;
+
+describe('the 2026-12 layout: a longer chat, retrieval reaches past the nearby messages', () => {
+  const chat = 'aa00000000000004';
+  const TERM = 'zanzibarite';
+  const questions = ['first topic', 'where the term is defined', 'third topic', 'fourth topic', 'fifth topic', 'the term again'];
+  const chip = '<span data-stream-block="inline_citations"><span data-hide-from-message-actions=""><button><span><span>CHIPTITLE</span></span></button></span></span>';
+  const chunked = (words: string[]) => words.map((w, i) => `<span data-stream-chunk="${i}">${w}</span>`).join('');
+  const answers: Record<number, NewTurnOptions> = {
+    1: {
+      answerHtml:
+        `<div><p><span>${chunked(['A ', 'zanzi', 'barite', ' is a made-up', ' mineral used in this test.'])}</span>${chip}<span> It is defined here.</span></p></div>` +
+        '<div><div><ol start="1"><li><div data-hide-from-message-actions=""><span>MARKERNUMBER</span></div><div><div><p><span>A numbered point.</span></p></div></div></li></ol></div></div>',
+    },
+    3: { stopped: true },
+    5: { answerHtml: `<div><p><span>Here the ${TERM} comes up again, in the answer being explained.</span></p></div>` },
+  };
+  const page = () =>
+    NEW_PAGE(
+      questions.map((q, i) => newTurn(`ab${String(i).padStart(14, '0')}`, chat, q, answers[i] ?? {})).join('') +
+        newTurn('ab99999999999999', chat, 'UNFINISHEDQUESTION', { answerHtml: '<div><p><span>UNFINISHEDANSWER</span></p></div>', status: 'streaming' }),
+    );
+
+  it('numbers, labels and orders everything in the prompt by the chat; nothing from the parts around the answers', async () => {
+    SETTINGS.fullChatThresholdTokens = 50; // force retrieval: the whole chat no longer fits
+    try {
+      const doc = loadPage(page(), `/app/${chat}`);
+      await runIndexPass();
+      const source = doc.getElementById('ab00000000000005')!.querySelector(`${NEW_ANSWER} p`)!;
+      const prepared = await explain(selection(textNodeContaining(source, TERM), TERM), TERM);
+      const prompt = prepared.assembled.prompt;
+
+      expect(prepared.assembled.report.mode).toBe('retrieval');
+      expect(prepared.assembled.sections.map((s) => s.name)).toEqual(['instructions', 'excerpts', 'recent', 'message', 'question', 'highlight', 'paragraph', 'task']);
+      const n = numbered(prompt);
+      expect(n.find((x) => x.tag === 'message_being_explained')).toEqual({ tag: 'message_being_explained', number: '10011', relation: null });
+      expect(n.find((x) => x.tag === 'user_question')?.number).toBe('10010');
+      expect(n.filter((x) => x.tag === 'message').map((x) => x.number)).toEqual(['10008', '10009']);
+      const excerpts = n.filter((x) => x.tag === 'excerpt');
+      expect(excerpts.map((x) => x.number)).toContain('10003');
+      expect(excerpts.map((x) => Number(x.number))).toEqual([...excerpts.map((x) => Number(x.number))].sort((a, b) => a - b));
+      for (const x of excerpts) expect(x.relation, x.number).toBe('before_explained_message');
+      for (const x of excerpts) expect(['10008', '10009', '10010', '10011']).not.toContain(x.number);
+      // The defining sentence arrives whole: chunk edges inside a word joined, the chip's name left out.
+      expect(prompt).toContain(`A ${TERM} is a made-up mineral used in this test. It is defined here.`);
+      for (const marker of ['CHIPTITLE', 'ACTIONBARTEXT', 'QUESTIONBUTTON', 'STOPNOTICE', 'MARKERNUMBER', 'PAGEHEADING', 'UNFINISHEDQUESTION', 'UNFINISHEDANSWER']) {
+        expect(prompt, marker).not.toContain(marker);
+      }
+      expect(prepared.assembled.report.orderNote).toBeNull();
+    } finally {
+      SETTINGS.fullChatThresholdTokens = 6000;
+    }
+  });
+
+  it('a click in the stopped answer: read like any other, the notice is not in the prompt, the note is', async () => {
+    const doc = loadPage(page(), `/app/${chat}`);
+    await runIndexPass();
+    const stopped = doc.getElementById('ab00000000000003')!.querySelector(`${NEW_ANSWER} p`)!;
+    const prepared = await explain(selection(textNodeContaining(stopped, 'fourth'), 'fourth'), 'fourth');
+    expect(numbered(prepared.assembled.prompt).find((x) => x.tag === 'message_being_explained')?.number).toBe('10007');
+    expect(prepared.assembled.prompt).not.toContain('STOPNOTICE');
+    expect(prepared.assembled.report.orderNote).toBe('this answer was stopped before it finished');
+  });
+});
+
+describe('the 2026-12 layout: a redo while it is being written, then a click: nothing of the replaced answer', () => {
+  it('the replaced answer is gone from the prompt as soon as the redo starts, and its number goes to the new one', async () => {
+    const chat = 'aa00000000000005';
+    const turns = (last: string) =>
+      NEW_PAGE(
+        newTurn('ac00000000000000', chat, 'first question') +
+          newTurn('ac00000000000001', chat, 'second question') +
+          last,
+      );
+    loadPage(turns(newTurn('ac00000000000002', chat, 'third question', { answerHtml: '<div><p><span>OLDANSWER about lighthouses.</span></p></div>' })), `/app/${chat}`);
+    await runIndexPass();
+    expect(requireAdapter().getAllMessages().map((m) => m.id)).toEqual(['10000', '10001', '10002', '10003', '10004', '10005']);
+
+    // Redo: the last two sections replaced; the new answer has no id yet.
+    let doc = loadPage(turns(newTurn('ad00000000000009', chat, 'third question', { answerHtml: '<div><p><span>NEWANSWER</span></p></div>', status: 'pending' })), `/app/${chat}`);
+    await runIndexPass();
+    let first = doc.getElementById('ac00000000000000')!.querySelector(`${NEW_ANSWER} p`)!;
+    let prompt = (await explain(selection(textNodeContaining(first, 'Answer'), 'Answer'), 'Answer')).assembled.prompt;
+    expect(prompt).not.toContain('OLDANSWER');
+    expect(prompt).not.toContain('NEWANSWER');
+    for (const x of numbered(prompt)) expect(Number(x.number), x.tag).toBeLessThanOrEqual(10003);
+
+    // Finished: the new answer under the number the old one had.
+    doc = loadPage(turns(newTurn('ad00000000000009', chat, 'third question', { answerHtml: '<div><p><span>NEWANSWER about lighthouses.</span></p></div>' })), `/app/${chat}`);
+    await runIndexPass();
+    first = doc.getElementById('ac00000000000000')!.querySelector(`${NEW_ANSWER} p`)!;
+    const prepared = await explain(selection(textNodeContaining(first, 'Answer'), 'Answer'), 'Answer');
+    prompt = prepared.assembled.prompt;
+    expect(prompt).toContain('NEWANSWER');
+    expect(prompt).not.toContain('OLDANSWER');
+    expect(numbered(prompt).filter((x) => x.relation === 'after_explained_message').map((x) => x.number)).toContain('10005');
+    expect(prepared.assembled.report.orderNote).toBeNull();
+  });
+});
