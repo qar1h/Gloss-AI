@@ -3189,6 +3189,81 @@ describe('popup — moving and resizing (Task 9)', () => {
       expect(footerEl().offsetHeight).toBe(23 + 36);
     });
 
+    it('R1: in a short window the overlay is no taller for the line, and changing its footer moves nothing', () => {
+      clientSize(546, 300); // 382 px wide: 60 % is 180, the minimum 46 + 59 + 80 = 185
+      remembered = null;
+      answered({ anchor: at(139, 161) }, LONG);
+      expect(popupEl().getAttribute('data-placement')).toBe('overlay');
+      expect(popupEl().style.maxHeight).toBe('185px');
+      expect(thread()).toBe(80);
+      const placed = popupEl().getAttribute('style');
+      popup.setFooter({ short: `${LONG.short} and more`, full: LONG.full });
+      expect(popupEl().getAttribute('style')).toBe(placed);
+    });
+
+    it('R1: a corner resize of an overlay does not grow it for the line either', () => {
+      clientSize(1200, 300);
+      remembered = { width: 280, height: 200 };
+      answered({ anchor: at(139, 161) }, LONG);
+      expect(popupEl().getAttribute('data-placement')).toBe('overlay');
+      expect(popupEl().style.maxHeight).toBe('200px');
+      drag(handle(), 328, 200, 20, 0);
+      expect(popupEl().style.width).toBe('300px');
+      expect(popupEl().style.maxHeight).toBe('200px');
+      drag(handle(), 348, 200, 0, -100);
+      expect(popupEl().style.maxHeight).toBe('200px');
+    });
+
+    // G3 fix round 2, R2: Chromium makes a scrolling box a Tab stop, so it needs a role and a name.
+    it('R2: the line is a named Tab stop while it scrolls, and nothing when it does not', () => {
+      const line = contextText();
+      const attributes = () => ['role', 'aria-label', 'tabindex'].map((name) => line.getAttribute(name));
+      const own = (name: string, get: () => number) => {
+        Object.defineProperty(line, name, { configurable: true, get });
+        undo.push(() => delete (line as unknown as Record<string, unknown>)[name]);
+      };
+      own('scrollHeight', inFull);
+      own('clientHeight', lineHeight);
+      clientSize(1200, 560);
+      answered({ anchor: at(262, 284) }, LONG);
+      expect(line.classList.contains('capped')).toBe(true);
+      expect(attributes()).toEqual(['group', 'Context', '0']);
+
+      // Focus in it, and there is room again: it is no longer a stop, and focus stays in the popup.
+      const focused: string[] = [];
+      const proto = (win.HTMLElement as { prototype: Record<string, unknown> }).prototype;
+      const hadFocus = proto.focus;
+      // The stub mounts in the document itself, so the popup's root is the document.
+      Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => line });
+      proto.focus = function (this: Element) {
+        focused.push(this.className);
+      };
+      try {
+        fire(win as unknown as EventTarget, 'resize'); // still capped: nothing is taken away
+        runFrames();
+        expect(attributes()).toEqual(['group', 'Context', '0']);
+        expect(focused).toEqual([]);
+        clientSize(1200, 800);
+        fire(win as unknown as EventTarget, 'resize');
+        runFrames();
+        expect(line.classList.contains('capped')).toBe(false);
+        expect(attributes()).toEqual([null, null, null]);
+        expect(focused).toEqual(['popup visible']);
+      } finally {
+        proto.focus = hadFocus;
+        delete (doc as unknown as Record<string, unknown>).activeElement;
+      }
+    });
+
+    it('R2: a capped line that fits in its two lines is no Tab stop', () => {
+      clientSize(1200, 440);
+      answered({ anchor: at(120, 320) }, { short: 'x'.repeat(60), full: 'Everything' });
+      expect(popupEl().getAttribute('data-placement')).toBe('overlay');
+      expect(tight()).toBe(true);
+      expect(contextText().hasAttribute('role')).toBe(false);
+      expect(contextText().hasAttribute('tabindex')).toBe(false);
+    });
+
     it('the box growing as it is typed in: the line gives way, the popup does not move', () => {
       clientSize(1200, 560);
       let box = 38;

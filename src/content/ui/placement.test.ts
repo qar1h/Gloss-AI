@@ -373,6 +373,17 @@ describe('placePopup at the reader\'s size (Task 9: remembered, the height a max
     expect(placePopup(anchor(100, 120), V, CHROME, size).maxHeight).toBe(200);
   });
 
+  it('an overlay never grows for the long line (`extra`): its box is the one without it (G3 fix round 2, R1)', () => {
+    const viewport = { width: 546, height: 480 };
+    const chrome = { header: 103, footer: 121 }; // the minimum 304, over 60 % of the window (288)
+    for (const size of [null, { width: 382, height: 200 }, { width: 382, height: 560 }]) {
+      const plain = placePopup(anchor(230, 252), viewport, chrome, size);
+      expect(plain.mode).toBe('overlay');
+      expect(placePopup(anchor(230, 252), viewport, { ...chrome, extra: 54 }, size)).toEqual(plain);
+    }
+    expect(placePopup(anchor(230, 252), viewport, { ...chrome, extra: 54 }).maxHeight).toBe(304);
+  });
+
   it('G2: keep still wins over the more-room rule', () => {
     const kept = placePopup(anchor(540, 560), V, CHROME, SIZE, 'below');
     expect(kept.mode).toBe('below');

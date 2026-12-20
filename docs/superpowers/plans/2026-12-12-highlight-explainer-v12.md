@@ -1240,6 +1240,7 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
   - V12-P13g: the same popup, when its context line does not fit in full: the line scrolls inside the footer (mouse wheel over it) and can be read to its end.
   - V12-P13h: in a window so short that the line and the button share one row, the button shows only its speech bubble; its tooltip says "Ask a follow-up", and a click opens the box.
   - V12-P13i: popup above its highlight: while the answer is still being written, drag the corner up to make the popup much shorter. When the footer arrives, the popup is still above the highlight, not below it.
+  - V12-P13j: while the context line scrolls (P13g), press Tab from the ⓘ button: the line gets the focus ring, and the arrow keys scroll it, not the page.
 - V12-P2: [N] the popup is 70 % of the width, below the highlight, fully on screen.
 - V12-P3: [S] a sheet at the bottom; with the highlight in the bottom half, at the top; no grip.
 - V12-P4: a highlight near the bottom and near the top edge: fully on screen, footer visible.

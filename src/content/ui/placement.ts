@@ -223,6 +223,9 @@ export function placePopup(
     const next = below() ?? above();
     if (next) return next;
   }
-  // Neither side has the minimum (a selection taller than the screen, or a very short window).
-  return { mode: 'overlay', left, width, top: m, bottom: null, maxHeight: cap };
+  // Neither side has the minimum (a selection taller than the screen, or a very short window). It lies over
+  // the page, so it never grows for a long context line (`extra`), which is at its least there (fitFooter).
+  const least = heightLimits(viewport, { header: chrome.header, footer: chrome.footer });
+  const maxHeight = size ? Math.min(Math.max(0, viewport.height - 2 * m), Math.max(size.height, least.minHeight)) : least.cap;
+  return { mode: 'overlay', left, width, top: m, bottom: null, maxHeight };
 }

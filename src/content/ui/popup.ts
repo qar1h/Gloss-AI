@@ -157,6 +157,8 @@ const THINKING = '<p class="popup-loading">Thinking…</p>';
 const READING_THE_CHAT = 'Reading the chat…';
 /** The ⓘ button's accessible name and tooltip; with "+N more" the count is added. */
 const INFO_NAME = 'Show full context';
+/** The context line's name while it is a Tab stop (it scrolls, fitFooter). */
+const CONTEXT_NAME = 'Context';
 const SKELETON_LINES = 3;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** How long `.closing` stays on: the close fade (popupStyle.ts). */
@@ -710,7 +712,34 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
         contextTextEl.scrollTop = lineScroll;
       }
     }
+    nameScrollingLine();
     capContextFull({ ...measured, footerBase });
+  }
+
+  /**
+   * Chromium makes a box that scrolls a Tab stop, so while the context line scrolls it has a role and a
+   * name, and a tabindex of its own; otherwise none of them (G3 fix round 2, R2). Never taken away only to
+   * be measured (releaseLine), which would drop the focus of a reader scrolling it by keys; when it stops
+   * being a stop while it has focus, focus goes to the popup, not the page.
+   */
+  function nameScrollingLine(): void {
+    if (!contextTextEl) return;
+    const scrolls = contextTextEl.classList.contains('capped') && num(contextTextEl.scrollHeight) > num(contextTextEl.clientHeight);
+    if (scrolls === contextTextEl.hasAttribute('tabindex')) return;
+    if (scrolls) {
+      contextTextEl.setAttribute('role', 'group');
+      contextTextEl.setAttribute('aria-label', CONTEXT_NAME);
+      contextTextEl.setAttribute('tabindex', '0');
+      return;
+    }
+    const root = popupEl?.getRootNode() as (Node & Partial<DocumentOrShadowRoot>) | undefined;
+    if (root?.activeElement === contextTextEl) popupEl?.focus({ preventScroll: true });
+    for (const name of ['role', 'aria-label', 'tabindex']) contextTextEl.removeAttribute(name);
+  }
+
+  /** The height limits while the corner is dragged and let go. An overlay's line is always at its least (fitFooter, placePopup). */
+  function resizeLimits(viewport: { width: number; height: number }, chrome: PopupChrome): ReturnType<typeof heightLimits> {
+    return heightLimits(viewport, placement?.mode === 'overlay' ? { ...chrome, extra: 0 } : chrome);
   }
 
   /** The opened full context text is capped so the thread keeps MIN_THREAD_HEIGHT at the popup's max height (M3). */
@@ -995,7 +1024,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     const left = placement.left;
     const width = Math.max(0, Math.min(userSize?.width ?? popupWidth(viewport.width), viewport.width - EDGE_MARGIN - left));
     const measured = measureChrome(width);
-    const limits = heightLimits(viewport, measured.chrome);
+    const limits = resizeLimits(viewport, measured.chrome);
     const cap = userSize ? Math.max(userSize.height, limits.fullHeight) : limits.cap;
     if (placement.mode === 'above' && !moved && lastAnchor) {
       // While the corner is dragged the box is exactly its maximum height (resizeTo).
@@ -1121,7 +1150,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     } else {
       // Never under 280 × 200, nor under the chrome + MIN_THREAD_HEIGHT (the footer is never clipped).
       // Down to the chrome with its context line in full, or what is left of the window under its top.
-      const limits = heightLimits(viewport, measureChrome().chrome);
+      const limits = resizeLimits(viewport, measureChrome().chrome);
       const minHeight = Math.max(limits.minHeight, Math.min(limits.fullHeight, viewport.height - EDGE_MARGIN - from.top));
       resizeTo(resizeBox(from, from.right - from.left + dx, from.bottom - from.top + dy, viewport, minHeight));
     }
@@ -1183,7 +1212,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     const measured = measureChrome();
     const { header, footer, extra = 0 } = measured.chrome;
     fitFooter(measured);
-    if (header + footer + extra + MIN_THREAD_HEIGHT > placement.maxHeight + 0.5) placeAgain('chrome');
+    const line = placement.mode === 'overlay' ? 0 : extra; // an overlay never holds the whole line
+    if (header + footer + line + MIN_THREAD_HEIGHT > placement.maxHeight + 0.5) placeAgain('chrome');
   }
 
   /** A window resize or a zoom: placed again on the next frame, at most once per frame. */
