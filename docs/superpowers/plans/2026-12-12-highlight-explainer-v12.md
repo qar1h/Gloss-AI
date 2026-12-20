@@ -1230,7 +1230,12 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-P1 (G2, from the user's live run 2026-12-19): in a wide window on ChatGPT and claude.ai, highlight in an answer. The popup goes on the answer's right only when that margin fits it; otherwise below or above. It never opens on the left or over the sidebar.
   - V12-P1a (G2): highlight in your own question. The popup opens below or above, never beside.
 - V12-P12 (G2, nit B): with a saved tall size, highlight low on the screen. The popup opens above when below can't hold your height and above has more room.
-- V12-P13 (G2, nit A): at 280 px wide, the footer's context line shows in full, on two lines (not cut to "Whole ch…"), and the thread keeps its minimum height.
+- V12-P13 (partly failed 2026-12-20, fixed in Task G3): drag the corner until the popup is at its narrowest (280 px). When the answer is finished, the footer's context line is in full, on a row of its own (not cut to "Whole chat / · 6…").
+  - V12-P13a: "Ask a follow-up" is on the row below it, at the right.
+  - V12-P13b: at the default width (420 px) the line and the button share one row, as before.
+  - V12-P13c: highlight near the bottom of the screen, so the popup opens ABOVE it; while the answer is still being written, drag the corner to make the popup narrower. When the answer and the footer have finished growing, the popup's bottom edge is still above the highlight.
+  - V12-P13d: the same popup: drag the corner down over the highlight and let go: the bottom edge goes back above the highlight.
+  - V12-P13e: after the narrow popup's answer is finished, at least a few lines of the answer are visible (the footer never takes all the room).
 - V12-P2: [N] the popup is 70 % of the width, below the highlight, fully on screen.
 - V12-P3: [S] a sheet at the bottom; with the highlight in the bottom half, at the top; no grip.
 - V12-P4: a highlight near the bottom and near the top edge: fully on screen, footer visible.

@@ -380,6 +380,7 @@ export const POPUP_STYLE = `
     gap: 8px;
     padding: 10px 16px 12px;
     border-top: 1px solid var(--gl-border);
+    container-type: inline-size;
   }
   .popup-footer-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .popup-context { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -399,15 +400,23 @@ export const POPUP_STYLE = `
     color: var(--gl-muted);
     font-size: 13px;
     line-height: 1.4;
-    /* G2 (nit A): at the 280 px minimum width one line cut it to "Whole ch…"; up to two lines now, then
-       the ellipsis. The footer is measured (offsetHeight) at open and on every re-place, so two lines
-       never clip the thread below its minimum. */
+    /* At the default width: up to two lines, then the ellipsis (G2). In a narrower popup it has its own
+       row, in full (P13, below). The footer is measured (offsetHeight) at open and on every re-place, so
+       no number of lines clips the thread below its minimum. */
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
     overflow-wrap: anywhere;
     text-overflow: ellipsis;
+  }
+  /* P13: a popup narrower than the default 420 px (386 px here, inside the borders and the padding). The
+     pill took most of the row and the line was cut to "Whole chat / · 6…"; now the line is a row of its
+     own, in full, and the pill is on the row below. By the popup's width, not the window's. */
+  @container (max-width: 385px) {
+    .popup-footer-row { flex-wrap: wrap; }
+    .popup-context { flex-basis: 100%; }
+    .popup-context-text { -webkit-line-clamp: none; }
   }
   .popup-context-more {
     color: var(--gl-muted);

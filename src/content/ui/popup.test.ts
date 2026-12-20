@@ -825,7 +825,18 @@ describe('popup — each state (v12)', () => {
     infoButton().click();
     expect(contextFull().hidden).toBe(true);
 
-    // Grey text, not a banner; up to two lines (G2: at 280 px one line cut it to "Whole ch…"), cut with ….
+    // P13 (Task G3): in a popup narrower than the default 420 px (386 px inside the footer's padding and
+    // the borders) the line has a row of its own, in full, and the pill is on the row below. By the
+    // popup's width (a container query), never the window's.
+    expect(rule('.popup-footer')).toMatch(/container-type:\s*inline-size/);
+    const narrow = popupCss.slice(popupCss.indexOf('@container (max-width: 385px)'));
+    const narrowRule = (selector: string) => narrow.match(new RegExp(`${selector.replace(/[.-]/g, '\\$&')} \\{([^}]*)\\}`))![1]!;
+    expect(narrowRule('.popup-footer-row')).toMatch(/flex-wrap:\s*wrap/);
+    expect(narrowRule('.popup-context')).toMatch(/flex-basis:\s*100%/);
+    expect(narrowRule('.popup-context-text')).toMatch(/-webkit-line-clamp:\s*none/);
+    expect(popupCss).not.toMatch(/@media \([^)]*width/);
+
+    // Grey text, not a banner; up to two lines at the default width, cut with ….
     expect(rule('.popup-context-text')).toMatch(/color:\s*var\(--gl-muted\)/);
     expect(rule('.popup-context-text')).toMatch(/text-overflow:\s*ellipsis/);
     expect(rule('.popup-context-text')).toMatch(/-webkit-line-clamp:\s*2/);
@@ -2990,6 +3001,110 @@ describe('popup — moving and resizing (Task 9)', () => {
     runFrames();
     expect(popupEl().getAttribute('data-placement')).toBe('above');
     expect(Number.parseFloat(popupEl().style.maxHeight)).toBeGreaterThanOrEqual(207);
+  });
+
+  // P13 (Task G3, live 2026-12-20): a popup above its highlight was pinned by its TOP after a corner
+  // resize, so a footer or an answer that grew later pushed its bottom over the highlight (462 past 413).
+  describe('above its highlight, after a corner resize: its bottom edge stays put, over nothing', () => {
+    /** Opens at 420 × up to 560 above a highlight at 690-712 (800 high; below has no room): bottom edge 684, box 300 tall. */
+    function openAbove(source: PopupAnchorSource = { anchor: at(690, 712) }): void {
+      popupHeight(300);
+      popup.open(source, handlers(), view());
+      expect(popupEl().getAttribute('data-placement')).toBe('above');
+      expect(position()).toEqual({ left: '50px', top: '', bottom: '116px' });
+    }
+
+    it('made narrower: it still grows upward from just above the highlight', () => {
+      openAbove();
+      drag(handle(), 468, 682, -140, 0);
+      expect(popupEl().style.width).toBe('280px');
+      expect(position()).toEqual({ left: '50px', top: '', bottom: '116px' });
+      expect(popupEl().style.maxHeight).toBe('560px');
+      expect(popupEl().style.height).toBe('');
+      expect(popup.isMoved()).toBe(false);
+    });
+
+    it('made taller over the highlight: on release the bottom edge is above it again', () => {
+      openAbove();
+      pointer(handle(), 'pointerdown', 468, 682);
+      pointer(handle(), 'pointermove', 468, 782); // the box follows the pointer exactly while dragged
+      expect(popupEl().style.height).toBe('400px');
+      expect(popupEl().style.top).toBe('384px');
+      pointer(handle(), 'pointerup', 468, 782);
+      expect(position()).toEqual({ left: '50px', top: '', bottom: '116px' });
+      expect(popupEl().style.maxHeight).toBe('400px');
+    });
+
+    it('made shorter: its bottom edge stays where it was let go', () => {
+      openAbove();
+      drag(handle(), 468, 682, 0, -50); // the box is 384-634
+      expect(position()).toEqual({ left: '50px', top: '', bottom: '166px' });
+      expect(popupEl().style.maxHeight).toBe('250px');
+    });
+
+    it('never past the window\'s top: its height is what is left above its bottom edge', () => {
+      popupHeight(200);
+      popup.open({ anchor: at(250, 780) }, handlers(), view()); // above has 236
+      expect(popupEl().getAttribute('data-placement')).toBe('above');
+      drag(handle(), 468, 242, -20, 300);
+      expect(position().bottom).toBe('556px');
+      expect(popupEl().style.maxHeight).toBe('236px');
+    });
+
+    it('a moved popup stays by its top left, and one below its highlight too', () => {
+      openAbove();
+      drag(header(), 100, 400, 100, 20);
+      drag(handle(), 568, 702, -50, 0);
+      expect(position()).toEqual({ left: '150px', top: '404px', bottom: '' });
+      popup.close();
+      popup.open({ anchor: at(100, 120) }, handlers(), view());
+      drag(handle(), 468, 424, -50, 0);
+      expect(position()).toEqual({ left: '50px', top: '126px', bottom: '' });
+    });
+
+    it('when the narrower chrome no longer fits above, it is placed afresh, not clipped', () => {
+      const footerEl = container.querySelector('.popup-footer') as HTMLElement;
+      Object.defineProperty(footerEl, 'offsetHeight', { configurable: true, get: () => (popupEl().style.width === '280px' ? 160 : 50) });
+      undo.push(() => delete (footerEl as unknown as Record<string, unknown>).offsetHeight);
+      popupHeight(200);
+      // Above has 214: enough for 2 + 50 + 80, not for 2 + 160 + 80 = 242. Below has nothing.
+      popup.open({ anchor: at(228, 780) }, handlers(), view());
+      expect(popupEl().getAttribute('data-placement')).toBe('above');
+      drag(handle(), 468, 220, -140, 0);
+      expect(popupEl().getAttribute('data-placement')).toBe('overlay'); // neither side holds it (as at open)
+      expect(popupEl().style.width).toBe('280px');
+    });
+  });
+
+  it('P13: the chrome is measured at the width the popup will have (the footer wraps at narrow widths)', () => {
+    popupHeight(300);
+    const footerEl = container.querySelector('.popup-footer') as HTMLElement;
+    Object.defineProperty(footerEl, 'offsetHeight', { configurable: true, get: () => (popupEl().style.width === '280px' ? 130 : 50) });
+    undo.push(() => delete (footerEl as unknown as Record<string, unknown>).offsetHeight);
+    popup.open(AT, handlers(), view()); // the width it had before: 420
+    popup.close();
+    // Below has 205: enough for the saved 200 px with one footer line, not for 2 + 130 + 80 = 212 at 280 px.
+    remembered = { width: 280, height: 200 };
+    popup.open({ anchor: at(561, 581) }, handlers(), view());
+    expect(popupEl().style.width).toBe('280px');
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+  });
+
+  it('P13: the chrome growing while the corner is dragged re-places nothing; the release takes it in', () => {
+    popupHeight(300);
+    const footerEl = container.querySelector('.popup-footer') as HTMLElement;
+    Object.defineProperty(footerEl, 'offsetHeight', { configurable: true, get: () => (contextText().textContent!.length > 30 ? 240 : 50) });
+    undo.push(() => delete (footerEl as unknown as Record<string, unknown>).offsetHeight);
+    popup.open({ anchor: at(690, 712) }, handlers(), view());
+    pointer(handle(), 'pointerdown', 468, 682);
+    pointer(handle(), 'pointermove', 400, 590);
+    const during = popupEl().getAttribute('style');
+    popup.setFooter({ short: 'A long line that wraps onto several lines at this width', full: 'x' });
+    expect(popupEl().getAttribute('style')).toBe(during);
+    pointer(handle(), 'pointerup', 400, 590);
+    expect(popupEl().getAttribute('data-placement')).toBe('above');
+    expect(Number.parseFloat(popupEl().style.maxHeight)).toBe(2 + 240 + 80); // the thread's minimum
+    expect(position()).toEqual({ left: '50px', top: '', bottom: '208px' }); // where it was let go: 800 - 592
   });
 
   it('a snap back keeps the size (conflict 12); a drag after a resize is moved and kept', () => {

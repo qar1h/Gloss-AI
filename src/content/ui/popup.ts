@@ -131,6 +131,7 @@ import {
   type PopupSize,
 } from './drag';
 import {
+  ANCHOR_GAP,
   MAX_HEIGHT,
   MIN_THREAD_HEIGHT,
   POPUP_WIDTH,
@@ -138,6 +139,7 @@ import {
   VIEWPORT_MARGIN,
   heightLimits,
   placePopup,
+  placedWidth,
   popupWidth,
   viewportSize,
   type Placement,
@@ -636,9 +638,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   /**
    * The chrome as it is now: above the thread the header, the quote line and the borders; below it the
    * footer. With the full context open the footer counts only one line of that text (M3): the rest of it
-   * gives way to the thread (capContextFull).
+   * gives way to the thread (capContextFull). `width`: the width the popup is about to get, when it is being
+   * placed: the footer wraps at narrow widths (P13), so its height is only right at that width.
    */
-  function measureChrome(): { chrome: PopupChrome; top: number; footerBase: number; fullShown: boolean } {
+  function measureChrome(width?: number): { chrome: PopupChrome; top: number; footerBase: number; fullShown: boolean } {
+    if (popupEl && width !== undefined) popupEl.style.width = `${width}px`;
     const quote = quoteHeight();
     const top = heightOf(headerEl) + (quote > 0 ? quote + QUOTE_GAP : 0) + POPUP_BORDERS;
     const footer = heightOf(footerEl);
@@ -662,9 +666,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   /** Places the popup by the last anchor, the window's client size and the chrome as measured now. */
   function place(): void {
     if (!popupEl || !lastAnchor) return;
-    const measured = measureChrome();
+    const viewport = viewportSize(document, window);
+    const measured = measureChrome(placedWidth(viewport.width, userSize));
     // At the size set with the corner (its height a maximum; the D1 rules, conflict 12); a sheet has its own.
-    placement = placePopup(lastAnchor, viewportSize(document, window), measured.chrome, userSize);
+    placement = placePopup(lastAnchor, viewport, measured.chrome, userSize);
     placedByHighlight();
   }
 
@@ -687,10 +692,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     if (!popupEl || !placement) return;
     const m = VIEWPORT_MARGIN;
     const viewport = viewportSize(document, window);
-    const measured = measureChrome();
+    const width = Math.max(0, Math.min(userSize?.width ?? placement.width, viewport.width - 2 * m));
+    const measured = measureChrome(width);
     const limits = heightLimits(viewport, measured.chrome);
     const room = Math.max(0, viewport.height - 2 * m);
-    const width = Math.max(0, Math.min(userSize?.width ?? placement.width, viewport.width - 2 * m));
     const left = Math.max(m, Math.min(placement.left, viewport.width - m - width));
     const cap = userSize ? Math.min(room, Math.max(userSize.height, limits.minHeight)) : limits.cap;
     const maxHeight = Math.min(room, cap, Math.max(placement.maxHeight, limits.minHeight));
@@ -745,11 +750,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   function placeMoved(): void {
     if (!popupEl || !moved) return;
     const viewport = viewportSize(document, window);
-    const measured = measureChrome();
+    const wide = userSize?.width ?? moved.width;
+    const measured = measureChrome(Math.max(0, Math.min(wide, viewport.width - 2 * EDGE_MARGIN)));
     const limits = heightLimits(viewport, measured.chrome);
     const room = Math.max(0, viewport.height - 2 * EDGE_MARGIN);
     const cap = userSize ? Math.min(room, Math.max(userSize.height, limits.minHeight)) : limits.cap;
-    const wide = userSize?.width ?? moved.width;
     const height = Math.min(cap, Math.max(num(popupEl.offsetHeight), limits.minHeight));
     const box = clampToViewport({ left: moved.left, top: moved.top, right: moved.left + wide, bottom: moved.top + height }, viewport);
     const width = box.right - box.left;
@@ -781,6 +786,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       if (deferredReason !== 'viewport') deferredReason = reason;
       return;
     }
+    // Nor for a grown chrome while the corner is being dragged: the release measures it (endResize).
+    if (press?.kind === 'resize' && press.from) return;
     const viewport = viewportSize(document, window);
     if (moved && viewport.width >= SHEET_WIDTH) {
       if (reason !== 'scroll') placeMoved();
@@ -810,7 +817,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       now,
       viewport,
       { kept: isKept(), moved: false, sheet: false, side: reason === 'scroll' ? followSide : null, lastKnown: lastAnchor?.rect ?? null },
-      measureChrome().chrome,
+      measureChrome(placedWidth(viewport.width, userSize)).chrome,
       userSize,
     );
     reposition(action);
@@ -894,6 +901,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
    * Either way the fixed height goes at once (M1): the box stays where it is, its width exact, and its
    * height becomes this popup's MAXIMUM, so a short answer shrinks to its content and a long one fills
    * to it and scrolls.
+   *
+   * The edge that stays is the one the popup is placed by (P13): the top, so it grows downward; or, for a
+   * popup above its highlight, the bottom, so whatever grows later (the footer, the answer) goes up and
+   * never over the highlight. That edge is where the corner was let go, or just above the highlight when
+   * the corner was dragged over it.
    */
   function endResize(delta: { dx: number; dy: number } | null): void {
     if (!popupEl || !placement) return;
@@ -913,12 +925,22 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       }
       userSize = savedSize ? { ...savedSize } : null;
     }
-    const measured = measureChrome();
-    const limits = heightLimits(viewport, measured.chrome);
     const top = placement.top ?? currentBox()?.top ?? 0;
     const left = placement.left;
     const width = Math.max(0, Math.min(userSize?.width ?? popupWidth(viewport.width), viewport.width - EDGE_MARGIN - left));
+    const measured = measureChrome(width);
+    const limits = heightLimits(viewport, measured.chrome);
     const cap = userSize ? Math.max(userSize.height, limits.minHeight) : limits.cap;
+    if (placement.mode === 'above' && !moved && lastAnchor) {
+      // While the corner is dragged the box is exactly its maximum height (resizeTo).
+      const edge = Math.min(top + placement.maxHeight, lastAnchor.rect.top - ANCHOR_GAP, viewport.height - EDGE_MARGIN);
+      const roomAbove = edge - EDGE_MARGIN;
+      if (roomAbove < limits.minHeight) return place(); // the wrapped chrome no longer fits here: the D1 rules
+      placement = { mode: 'above', left, width, top: null, bottom: viewport.height - edge, maxHeight: Math.min(cap, roomAbove) };
+      show(placement, null);
+      capContextFull(measured);
+      return;
+    }
     const maxHeight = Math.max(0, Math.min(cap, viewport.height - EDGE_MARGIN - top));
     if (moved) moved = { left, top, width };
     placement = { mode: placement.mode, left, width, top, bottom: null, maxHeight };
@@ -1301,7 +1323,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     infoEl.disabled = full === '' || full === short;
     if (infoEl.disabled) setFullShown(false);
     keepPlace();
-    // G2 (review I1): the line may now wrap to two lines (or back to one); the footer is measured again,
+    // G2 (review I1): the line may wrap to more lines (or back to one); the footer is measured again,
     // so the thread keeps its minimum. Placed again only when it no longer does (like every chrome change).
     fitChrome();
   }
@@ -1776,8 +1798,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       footerLoading = true;
       // Shown without taking focus: the reader stays where they were on the page.
       popupEl.classList.add('visible');
-      // Placed once it is drawn (its chrome is measured), before anything is painted. The rows measured
-      // do not wrap (nowrap), so their heights do not depend on the width this sets.
+      // Placed once it is drawn (its chrome is measured), before anything is painted. The footer can
+      // wrap, so it is measured at the width the popup is about to get (measureChrome).
       place();
       updateEdges();
       attachGlobalListeners();

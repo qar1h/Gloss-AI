@@ -99,6 +99,13 @@ export function popupWidth(viewportWidth: number): number {
   return Math.max(0, Math.min(wanted, viewportWidth - 2 * VIEWPORT_MARGIN));
 }
 
+/** The width a popup placed in this window gets: the sheet's, the reader's (size), or the default; within the margins. */
+export function placedWidth(viewportWidth: number, size: { width: number } | null): number {
+  const room = Math.max(0, viewportWidth - 2 * VIEWPORT_MARGIN);
+  if (viewportWidth < SHEET_WIDTH) return room;
+  return size ? Math.min(size.width, room) : popupWidth(viewportWidth);
+}
+
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));
 
 /**
@@ -150,14 +157,14 @@ export function placePopup(
     return {
       mode: 'sheet',
       left: m,
-      width: Math.max(0, viewport.width - 2 * m),
+      width: placedWidth(viewport.width, size),
       top: atTop ? m : null,
       bottom: atTop ? null : m,
       maxHeight: heightLimits(viewport, chrome, SHEET_HEIGHT_FRACTION, Infinity).cap,
     };
   }
 
-  const width = size ? Math.max(0, Math.min(size.width, viewport.width - 2 * m)) : popupWidth(viewport.width);
+  const width = placedWidth(viewport.width, size);
   const cap = capped(MAX_HEIGHT_FRACTION, MAX_HEIGHT);
   const left = clamp(anchor.rect.left, m, viewport.width - width - m);
 
