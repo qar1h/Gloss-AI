@@ -238,6 +238,68 @@ describe.each([
     expect(click(testRange(g[0]!, 0, c, c.data.length)).raw.highlight).toBe('$ax^2 + bx + c = 0$');
   });
 
+  // G3 fix round 1 (I2): once a chip is in the selection its text is ours, not the browser's, so every
+  // break the browser drew between two words has to be there too, as the reader writes it.
+  it('a chip and several <br>s: no words glued, and the same words as the paragraph and the message', () => {
+    const { answer } = open(`<p><span>one two</span>${chip('SITENAME')}<br><span>three</span> four<br>five<br><br>six <br> seven<br>, eight</p>`);
+    expect(content(answer)).toBe('one two three four five six seven, eight');
+    const got = click(select(node(answer, 'one'), 'one', node(answer, 'eight'), 'eight'));
+    expect(got.raw.highlight).toBe('one two three four five six seven, eight');
+    expect(got.raw.paragraph).toBe(got.raw.highlight);
+    expect(got.quote).toBe(got.raw.highlight);
+  });
+
+  it('a <br> beside a formula, whole or partly selected, and inside code', () => {
+    const doc0 = loadDom(read('gemini-app-2026-12-content.html'), '/app');
+    const formula = Array.from(doc0.querySelectorAll('span[data-math]')).find((m) => m.getAttribute('data-math') === 'ax^2 + bx + c = 0')!.outerHTML;
+    const { answer } = open(`<p><span>Words.</span>${chip('SITENAME')}<span>Take</span><br>${formula}<br><span>and go</span></p>`);
+    expect(content(answer)).toBe('Words. Take $ax^2 + bx + c = 0$ and go');
+    expect(click(select(node(answer, 'Words'), 'Words', node(answer, 'and go'), 'go')).raw.highlight).toBe(content(answer));
+    const glyph = textsUnder(answer.querySelector('[data-math] [aria-hidden="true"]')!)[0]!;
+    expect(click(testRange(node(answer, 'Words'), 0, glyph, 1)).raw.highlight).toBe(`Words. Take ${glyph.data[0]}`);
+
+    const { answer: code } = open(`<p><span>See.</span>${chip('SITENAME')}</p><pre><code>a = 1<br>    b = 2</code></pre>`);
+    expect(click(select(node(code, 'See'), 'See', node(code, 'b = 2'), '2')).raw.highlight).toBe('See.\na = 1\n    b = 2');
+  });
+
+  it('every block boundary separates words: paragraphs, list items, cells, paragraphs inside an item or a cell', () => {
+    const { answer } = open(
+      `<h2>Title</h2><p>First</p><p>Second${chip('SITENAME')}</p><ul><li>item a</li><li><p>item b</p><p>more b</p></li><li>item c<ul><li>inner c</li></ul></li></ul>` +
+        `<table><tbody><tr><td>c1</td><td><p>c2</p><p>more c2</p></td><td>c3<br>more c3</td></tr><tr><td>d1</td><td>d2</td><td>d3</td></tr></tbody></table>` +
+        `<blockquote><p>quote a</p><p>quote b</p></blockquote>`,
+    );
+    const got = click(select(node(answer, 'Title'), 'Title', node(answer, 'quote b'), 'quote b'));
+    expect(got.raw.highlight.split('\n')).toEqual([
+      'Title', 'First', 'Second', 'item a', 'item b more b', 'item c', 'inner c', 'c1 | c2 more c2 | c3 more c3', 'd1 | d2 | d3', 'quote a', 'quote b',
+    ]);
+    const words = (t: string) => t.replace(/[-|]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+    expect(words(got.raw.highlight)).toBe(words(content(answer)));
+  });
+
+  it('text outside any paragraph: a <br> or a block beside it separates, in the message and in the highlight', () => {
+    const { answer } = open(`<div>one<br><span>two</span>${chip('SITENAME')}<br>three<div>four</div>five<dl><dt>term</dt><dd>meaning</dd></dl></div>`);
+    expect(content(answer).split(/\s+/)).toEqual(['one', 'two', 'three', 'four', 'five', 'term', 'meaning']);
+    const got = click(select(node(answer, 'one'), 'one', node(answer, 'meaning'), 'meaning'));
+    expect(got.raw.highlight.split(/\s+/)).toEqual(['one', 'two', 'three', 'four', 'five', 'term', 'meaning']);
+  });
+
+  it('a word split over two spans is one word in the highlight too', () => {
+    const { answer } = open(`<p><span>Refrac</span><span>tion bends</span>${chip('SITENAME')}<span> light</span></p>`);
+    expect(click(select(node(answer, 'Refrac'), 'Refrac', node(answer, 'light'), 'light')).raw.highlight).toBe('Refraction bends light');
+  });
+
+  // M3: the quote is cleaned exactly as claude.ai's cleaning does it (claude.ts, selectionWithoutExcluded).
+  it('a chip and a formula: the quote is the cleaned highlight, the formula as its source; without a chip the page\'s own text', () => {
+    const doc0 = loadDom(read('gemini-app-2026-12-content.html'), '/app');
+    const formula = Array.from(doc0.querySelectorAll('span[data-math]')).find((m) => m.getAttribute('data-math') === 'ax^2 + bx + c = 0')!.outerHTML;
+    const { answer } = open(`<p><span>Roots of </span>${formula}<span> are known.</span>${chip('SITENAME')}<span>Next.</span></p>`);
+    const withChip = click(select(node(answer, 'Roots'), 'Roots', node(answer, 'Next'), 'Next'));
+    expect(withChip.quote).toBe('Roots of $ax^2 + bx + c = 0$ are known. Next');
+    expect(withChip.quote).toBe(withChip.raw.highlight);
+    const range = select(node(answer, 'Roots'), 'Roots', node(answer, 'are known'), 'known');
+    expect(focal.readFocalAtClick(range, 'drawn text')!.quote).toBe('drawn text');
+  });
+
   it('code beside a chip keeps its lines and indentation', () => {
     const { answer } = open(
       `<p><span>See this.</span>${chip('SITENAME')}</p><div data-testid="code-block"><div data-suppress-highlight-to-ask=""><span>Python</span><button>content_copy</button></div><div><pre><code><span>def f():</span>\n<span>    </span><span>return 1</span>\n</code></pre></div></div>`,

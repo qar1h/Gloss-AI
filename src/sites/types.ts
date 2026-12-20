@@ -160,9 +160,11 @@ export interface SiteAdapter {
 
   /**
    * Optional. The selection's text as the popup quotes it (and as `__glossHybrid()` searches for it),
-   * without the parts the site's reader leaves out, or null when it covers none. The same cleaning as
-   * getFormulaHighlight's, but a selected formula stays as the page draws it. Omit it and the
-   * browser's selection text is quoted as it is.
+   * without the parts the site's reader leaves out, or null when it covers none: the page's own text is
+   * then quoted, formulas as they are drawn. When it covers one, this is the same cleaned text as
+   * getFormulaHighlight's, written as the reader writes it, so a fully selected formula in it is its
+   * source (`$…$`), as in claude.ai's cleaning. Omit it and the browser's selection text is quoted as
+   * it is.
    */
   getSelectionText?(range: Range): string | null;
 

@@ -1398,6 +1398,7 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
   - V12-G6d: ask for something with sources, and when the answer has finished do NOT reload: `__glossPrompt()` on a highlight across a chip: no chip's site name in any section.
   - V12-G6e: click Explain on a highlight across a chip: an explanation, and the quote at the top of the popup has no chip's site name.
   - V12-G6f: with that popup open, scroll the chat a little: the popup follows its highlight.
+  - V12-G6h: the same highlight (across a chip, over several lines): in `<highlight>` no two words are run together where the answer starts a new line.
   - V12-G6g: the text of an ordinary link in such an answer is still in `<message_being_explained>`.
 - V12-G7: `__glossPrompt()` on an answer with math: each formula appears once, as `$…$` or `$$…$$`.
   - V12-G7a: on an answer with code: the code keeps its indentation, with no "Python" label or button names.
@@ -1411,6 +1412,8 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
   - V12-G11b: highlight two indented lines in the question itself, `__glossPrompt()`: the `<highlight>` section has both lines, each with its own spaces at the start.
   - V12-G11c: the same report: the `<paragraph>` section has the question's lines with their spaces.
   - V12-G11d: in a question with an empty line between two lines of code (not captured yet): the empty line is still there, once, in `<user_question>`. If not, capture that question (unformatted).
+  - V12-G11e: copy the same lines (indented code, several lines) from an editor, PASTE them as a question and send it. When the answer is finished, `__glossPrompt()` on a highlight in that answer: the `<user_question>` section keeps the line breaks (a pasted question may be built differently from a typed one; not captured yet).
+  - V12-G11f: the same pasted question: the indented lines keep the spaces at their start. If either fails, capture that question (unformatted).
 
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).

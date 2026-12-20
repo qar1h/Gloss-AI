@@ -565,6 +565,7 @@ function readContainer(el: Element, out: Block[], trace?: Trace): void {
       }
     } else if (isInline(child)) {
       if (isFormula(child)) run += formulaText(child, trace);
+      else if (child.tagName.toLowerCase() === 'br') run += SEAM;
       else if (joinsInline) run += lineText(child, trace, true);
       else run += `${SEAM}${lineText(child, trace)}${SEAM}`;
     } else {
@@ -713,12 +714,42 @@ interface SelectionReading {
 /** The glyphs of a formula: the part of it that is drawn (beside its MathML and TeX copies). */
 const FORMULA_GLYPHS = '[aria-hidden="true"]';
 
+/** The text nodes under `root` that come right after a `<br>`, which holds no text of its own. */
+function textAfterBreaks(root: Node): Set<Node> {
+  const out = new Set<Node>();
+  if (root.nodeType !== 1 || !(root as Element).querySelector('br')) return out;
+  const walker = root.ownerDocument!.createTreeWalker(root, 5 /* NodeFilter.SHOW_ELEMENT | SHOW_TEXT */);
+  let broke = false;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === 1) broke ||= (n as Element).tagName.toLowerCase() === 'br';
+    else if (broke) {
+      out.add(n);
+      broke = false;
+    }
+  }
+  return out;
+}
+
+/**
+ * The element whose edges separate words around `node`, as the reader reads them: inside a block the
+ * nearest one of lineText's LINE_BREAKS; outside any, the nearest element that is not inline (readContainer).
+ */
+function lineElementAt(node: Node, inBlock: boolean): Element | null {
+  for (let el = node.parentElement; el; el = el.parentElement) {
+    const tag = el.tagName.toLowerCase();
+    if (inBlock ? LINE_BREAKS.test(tag) : !INLINE_TAGS.test(tag)) return el;
+  }
+  return null;
+}
+
 /**
  * A selection's text as the reader would write it. A browser's selection text holds everything drawn in
  * it, so a source chip's name, a code label or an action bar's icon names come with the words (live
  * check G6: "ahead of 2027:CarDekho"), and nothing the reader leaves out of a message can keep them out
  * of a highlight. Here each is dropped, leaving a word boundary; each block (paragraphElementFor) is a
- * line, table cells are separated as in a row's block, code keeps its whitespace. A formula whose glyphs
+ * line, table cells are separated as in a row's block, code keeps its whitespace. Inside a block a `<br>`
+ * and the edges of a paragraph, an item or a cell separate words, as in lineText (a `<br>` in code is a
+ * line break). A formula whose glyphs
  * are all selected is its source; a part of one is only the glyphs that were selected (claude.ts does the
  * same). A list item's own drawn number is kept, since the reader writes one there too.
  */
@@ -736,7 +767,10 @@ function readSelection(range: Range): SelectionReading {
   const lines: string[] = [];
   let line = '';
   let block: Element | null = null;
-  let part: Element | null = null; // the line element or the cell inside the block
+  let part: Element | null = null; // the line element inside the block (lineElementAt)
+  let cell: Element | null = null; // and the table cell
+  const afterBreak = textAfterBreaks(range.commonAncestorContainer);
+  let broke = false; // a `<br>` since the last text written
   const endLine = () => {
     const text = block?.tagName.toLowerCase() === 'pre' ? line.replace(/\s+$/, '') : collapse(resolveSeams(line));
     if (text.trim()) lines.push(text);
@@ -758,7 +792,10 @@ function readSelection(range: Range): SelectionReading {
       endLine();
       block = at;
       part = null;
+      cell = null;
+      broke = false;
     }
+    broke ||= afterBreak.has(node);
     const formula = found ? null : formulaRootAt(node);
     if (formula) {
       if (fullyCovered(formula)) {
@@ -769,12 +806,16 @@ function readSelection(range: Range): SelectionReading {
         continue; // the MathML or TeX copy of a formula that is only partly selected
       }
     }
-    if (!inCode && !found) {
-      const cell = node.parentElement?.closest('td, th') ?? null;
-      const here = (block?.tagName.toLowerCase() === 'tr' ? cell : null) ?? node.parentElement?.closest('p, div, h1, h2, h3, h4, h5, h6, li, td, th') ?? null;
-      if (here !== part && part !== null && text.trim()) line += cell && cell !== part ? ' | ' : SEAM;
-      if (text.trim() || part === null) part = here;
+    if (!inCode && !found && text.trim()) {
+      const here = lineElementAt(formula ?? node, block !== null);
+      const hereCell = block?.tagName.toLowerCase() === 'tr' ? (node.parentElement?.closest('td, th') ?? null) : null;
+      if (cell && hereCell !== cell) line += ' | ';
+      else if (part && here !== part) line += SEAM;
+      part = here;
+      cell = hereCell;
     }
+    if (broke) line += inCode ? '\n' : SEAM;
+    broke = false;
     line += piece;
   }
   endLine();
