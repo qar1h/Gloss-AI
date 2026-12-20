@@ -62,6 +62,7 @@ import {
   stepOf,
   userBlocks,
   type ExclusionReason,
+  type TextAccount,
 } from './geminiAppBlocks';
 import { formulaSelected } from './formulaSelection';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
@@ -217,10 +218,15 @@ function oldTurnsIn(root: Element): PageTurn[] {
 
 const statusLogged = new Set<string>(); // diagnostic only, never read back to decide anything
 
+/** An answer status as a log may show it: a short site keyword as is, anything else never (it could be text). */
+function shownStatus(status: string | null): string {
+  return status === null ? '(none)' : /^[\w-]{1,32}$/.test(status) ? status : '(an unexpected format)';
+}
+
 /** Logs an answer status nobody has seen, once per value: the value only (a site keyword), never text. */
 function noteStatus(status: string | null): void {
   if (status !== null && KNOWN_STATUSES.has(status)) return;
-  const shown = status === null ? '(none)' : /^[\w-]{1,32}$/.test(status) ? status : '(an unexpected format)';
+  const shown = shownStatus(status);
   if (statusLogged.has(shown)) return;
   statusLogged.add(shown);
   console.info(`[gloss-ai] Gemini app: an answer has the status ${shown}, which I don't know, so it is treated as still being written.`);
@@ -359,6 +365,55 @@ function chooseRoot(conversationId: string, page: Layout): RootChoice {
 
 const uncheckedLogged = new Set<string>(); // diagnostic only, never read back to decide anything
 
+/**
+ * The text pieces of a turn that a layout nobody has captured would show (the live counterpart of the
+ * accounting test): read from an unfamiliar part, unread, or (2026-12) beside the answer body, which a
+ * named rule leaves out though no fixture needed it, so whatever it is, it is new.
+ */
+function oddParts(turn: TurnView): TextAccount[] {
+  const account = [...(turn.user ? accountUser(turn.user) : []), ...(turn.assistant ? accountAnswer(turn.assistant) : [])];
+  const beside = `excluded ${OUTSIDE_ANSWER_BODY.name}`;
+  return account.filter((a) => a.mark === 'unread' || a.mark.startsWith('unfamiliar') || a.mark === beside);
+}
+
+// Diagnostic only, never read back to decide anything: chats already reported this page load, and the
+// turns of each chat already looked at (each finished turn is accounted once, not on every read).
+const oddReported = new Set<string>();
+const oddChecked = new Map<string, Set<string>>();
+
+/**
+ * Says once per chat per page load, debug toggle or not, that the chat holds parts no capture shows
+ * (the review's M4: with the toggle off a new layout would otherwise pass in silence). Structure only:
+ * the kinds of part (tag or attribute names) and counts, never text. Where each piece sits stays in the
+ * debug log (`getUnrecognizedRowIds`).
+ */
+function reportOddParts(chat: string, turns: TurnView[]): void {
+  if (oddReported.has(chat)) return;
+  let checked = oddChecked.get(chat);
+  if (!checked) {
+    checked = new Set();
+    oddChecked.set(chat, checked);
+  }
+  const kinds = new Map<string, number>();
+  let odd = 0;
+  for (const turn of turns) {
+    if (!turn.recognized || checked.has(turn.key)) continue;
+    checked.add(turn.key);
+    const parts = oddParts(turn);
+    if (parts.length === 0) continue;
+    odd += 1;
+    for (const part of parts) kinds.set(part.mark, (kinds.get(part.mark) ?? 0) + 1);
+  }
+  if (odd === 0) return;
+  oddReported.add(chat);
+  const summary = [...kinds].map(([kind, count]) => `${kind} (${count} piece${count === 1 ? '' : 's'} of text)`).join(', ');
+  console.warn(
+    `[gloss-ai] Gemini app: ${odd} turn${odd === 1 ? '' : 's'} of chat ${short(chat)} hold${odd === 1 ? 's' : ''} parts no captured layout shows: ${summary}. ` +
+      'Unfamiliar parts are still read; unread text and text beside the answer body are left out. ' +
+      'Turn on debug logging in the options to see where they sit, and capture this chat. (Said once per chat.)',
+  );
+}
+
 let waitingLogged = '';
 let trackedRoot: Element | null = null;
 let trackerObserver: MutationObserver | null = null;
@@ -454,6 +509,7 @@ function readSnapshot(): Snapshot | null {
       byElement.set(element, id);
     }
   });
+  reportOddParts(conversationId, turns);
 
   return { conversationId, sequence, turns, detached: observation.detached, whole: cut === -1, tailIsNew, byId, byElement };
 }
@@ -730,7 +786,7 @@ export const geminiAppAdapter: SiteAdapter = {
       why,
       turn: short(turn.key),
       finished: turn.finished,
-      ...(page === NEW_LAYOUT ? { status: turn.assistant?.getAttribute(TURN_STATUS) ?? null } : {}),
+      ...(page === NEW_LAYOUT ? { status: shownStatus(turn.assistant?.getAttribute(TURN_STATUS) ?? null) } : {}),
       questions: turn.questions,
       answers: turn.answers,
       selectedPath: pathFrom(start, messageEl ?? turn.element),
@@ -755,16 +811,8 @@ export const geminiAppAdapter: SiteAdapter = {
     // or text the reader could not place. Either means a layout to capture and teach.
     for (const turn of snapshot.turns) {
       if (!turn.recognized) continue;
-      const account = [...(turn.user ? accountUser(turn.user) : []), ...(turn.assistant ? accountAnswer(turn.assistant) : [])];
       // Where each odd piece sits, by tags and first classes (the accounting path), never its text.
-      // In the 2026-12 layout, text beside an answer's body is left out by a named rule that no fixture
-      // needed: whatever it is, it is new, so it is reported too.
-      const beside = `excluded ${OUTSIDE_ANSWER_BODY.name}`;
-      const odd = [
-        ...new Set(
-          account.filter((a) => a.mark === 'unread' || a.mark.startsWith('unfamiliar') || a.mark === beside).map((a) => `${a.mark} at ${a.path}`),
-        ),
-      ];
+      const odd = [...new Set(oddParts(turn).map((a) => `${a.mark} at ${a.path}`))];
       if (odd.length > 0) {
         rows.push(
           `turn ${short(turn.key)} ${elementShape(turn.element)}: ${odd.join('; ')} (unfamiliar parts are still read; unread text and text beside the answer body are left out; capture this layout)`,

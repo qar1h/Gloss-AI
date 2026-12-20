@@ -329,6 +329,21 @@ describe('finished (decision 10, 2026-12): status settled AND the answer id; the
     }
   });
 
+  it('the blocked-reason debug log shows the status through the same filter (a value that could be text is never shown)', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const chat = nextChat();
+      const doc = show(chat, [turn('aa01', chat), turn('aa02', chat, { status: 'SECRETSTATUS with spaces' }), turn('aa03', chat, { status: 'reticulating' })]);
+      adapter.explainBlockedReason!(doc.getElementById('aa02')!.querySelector(`${ANSWER} p`)!);
+      adapter.explainBlockedReason!(doc.getElementById('aa03')!.querySelector(`${ANSWER} p`)!);
+      const logged = info.mock.calls.filter((c) => String(c[0]).includes('cannot explain')).map((c) => (c[1] as { status: string }).status);
+      expect(logged).toEqual(['(an unexpected format)', 'reticulating']);
+      expect(JSON.stringify(info.mock.calls)).not.toContain('SECRETSTATUS');
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it('a finished turn below an unfinished one waits; the turn above the cut is readable', () => {
     const chat = nextChat();
     const doc = show(chat, [turn('aa01', chat), turn('aa02', chat, { status: 'streaming' }), turn('aa03', chat)]);
@@ -581,6 +596,93 @@ describe('F9 / F9a: a highlight in an older answer survives a send', () => {
     expect(again).not.toBeNull();
     expect(again.startContainer).toBe(text);
     expect(again.startOffset).toBe(at);
+  });
+});
+
+// Review M4a: the debug log is behind the toggle, so a chat holding parts no capture shows is also
+// said once per chat per page load, toggle or not, by kind and count only.
+describe('parts no capture shows: said once per chat, debug toggle or not (structure only)', () => {
+  const THINKING = '<div><button>Show thinking</button><div><p>SECRETTHOUGHT</p></div></div>';
+  const warnLines = (warn: { mock: { calls: unknown[][] } }): string[] =>
+    warn.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes('no captured layout shows'));
+
+  it('text beside the answer body: one warning for the chat however often it is read, by kind and count, never text', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const chat = nextChat();
+      show(chat, [turn('aa01', chat, { beside: THINKING }), turn('aa02', chat)]);
+      for (let i = 0; i < 3; i++) adapter.getAllMessages();
+      adapter.getUnrecognizedRowIds();
+      const lines = warnLines(warn);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('1 turn of chat c0ffee00…');
+      expect(lines[0]).toContain('excluded outside the answer body (2 pieces of text)');
+      expect(lines[0]).not.toMatch(/SECRETTHOUGHT|Show thinking|aa01/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a turn added later is looked at too; once said, the chat is not said again; another chat is said on its own', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const chat = nextChat();
+      show(chat, [turn('aa01', chat)]);
+      expect(warnLines(warn)).toHaveLength(0);
+      show(chat, [turn('aa01', chat), turn('aa02', chat, { beside: THINKING })]); // a new answer arrives
+      expect(warnLines(warn)).toHaveLength(1);
+      show(chat, [turn('aa01', chat), turn('aa02', chat, { beside: THINKING }), turn('aa03', chat, { beside: THINKING })]);
+      expect(warnLines(warn)).toHaveLength(1);
+      const other = nextChat();
+      show(other, [turn('bb01', other, { answer: 'Kept.</p><div role="tablist"><p>SECRETTAB</p></div><p>more' })]);
+      const lines = warnLines(warn);
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toContain('unfamiliar [role="tablist"] (1 piece of text)');
+      expect(lines[1]).not.toContain('SECRETTAB');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('none of the 2026-12 captures is said', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const name of ['content', 'sources', 'stopped', 'streaming'] as const) {
+        showFixture(name);
+        adapter.getAllMessages();
+      }
+      expect(warnLines(warn)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+// Review M4b: the 2026-12 layout has no custom elements, so a new control drawn as plain elements
+// would be read silently. Read text under aria-hidden, or under a role no capture has, is flagged.
+describe('the tripwire for plain-element chrome in the answer body (2026-12)', () => {
+  const rowsFor = (answer: string) => {
+    const chat = nextChat();
+    show(chat, [turn('aa01', chat, { answer })]);
+    return adapter.getUnrecognizedRowIds().join(' ');
+  };
+
+  it('read text under aria-hidden="true" is flagged, still read, and never shown', () => {
+    const rows = rowsFor('Kept.</p><div aria-hidden="true"><p>SECRETHIDDEN</p></div><p>more');
+    expect(rows).toContain('unfamiliar [aria-hidden="true"]');
+    expect(rows).not.toContain('SECRETHIDDEN');
+    expect(adapter.getMessageContent(adapter.getAllMessages()[1]!.element)).toContain('SECRETHIDDEN'); // nothing lost live
+  });
+
+  it('a role other than presentation, group or region is flagged with its keyword; any other value is not shown', () => {
+    expect(rowsFor('Kept.</p><div role="tabpanel"><p>SECRETPANEL</p></div><p>more')).toContain('unfamiliar [role="tabpanel"]');
+    const odd = rowsFor('Kept.</p><div role="Not A Role SECRETROLE"><p>x</p></div><p>more');
+    expect(odd).toContain('unfamiliar [role] of an unexpected format');
+    expect(odd).not.toContain('SECRETROLE');
+  });
+
+  it('the roles every capture has are not flagged', () => {
+    expect(rowsFor('Kept.</p><div role="presentation"><div role="group"><div role="region"><p>fine</p></div></div></div><p>more')).toBe('');
   });
 });
 

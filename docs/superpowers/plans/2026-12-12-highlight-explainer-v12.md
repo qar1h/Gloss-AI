@@ -1380,6 +1380,9 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-G4: press Redo on the last answer and wait for it to finish; then Explain in it: an explanation, and no "this chat changed earlier" note.
   - V12-G4a: edit your last question and wait; then Explain in the new answer: no reset note.
   - V12-G4b: the console shows no `the order of this Gemini app chat changed` warning after either.
+  - V12-G4c: after the Redo, with the "2 / 2" version switcher showing: `__glossPrompt()` on a highlight in that answer has no switcher text in it (no "2 / 2", no `chevron_left` / `chevron_right`).
+  - V12-G4d: with the debug toggle on, after the Redo: the V12-G10 debug line names nothing (the switcher is not captured; a line there names its part).
+  - V12-G4e: if an answer ever fails ("Something went wrong"), note the status the console's `an answer has the status …` line shows. An unknown status that never changes leaves every turn below it refused (the B15 risk).
 - V12-G5: with a popup open, switch chats in the sidebar: the popup closes.
   - V12-G5a: then highlight in the new chat and Explain, without a reload: it works.
   - V12-G5b: the console shows at most a `waiting for the page to show chat … per conversation` line during the switch, and no warning.
@@ -1391,6 +1394,9 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
   - V12-G8a: D11 on the Gemini app (as written above).
 - V12-G9: scroll a long answer far off screen and back, then highlight in it and Explain: a correct explanation (its text was read although it was off screen).
 - V12-G10: with the debug toggle on, reload a chat: the console shows no `rows or parts not fully read` line (a line there names a part to capture).
+  - V12-G10a: with the debug toggle OFF, reload a chat: the console shows no `parts no captured layout shows` warning (a warning there is said once per chat, with the kinds of part; turn the toggle on to see where they sit, then capture that chat).
+- V12-G11: ask a question with several lines, including pasted indented code; when the answer is finished, `__glossPrompt()` on a highlight in that answer: the `<user_question>` section keeps the question's line breaks and indentation.
+  - V12-G11a: if it is on one line, capture that question section as a fixture (unformatted). Do not change the reader before the capture shows how the question is drawn.
 
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).

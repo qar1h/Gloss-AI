@@ -712,6 +712,30 @@ function unfamiliarAncestor(node: Node, root: Element): string | null {
   return null;
 }
 
+/** Roles that read text sits under in the 2026-12 captures. */
+const PLAIN_ROLES: ReadonlySet<string> = new Set(['presentation', 'group', 'region']);
+
+/**
+ * The 2026-12 layout's tripwire for chrome made of plain elements (the review's M4b), or null. That
+ * layout has no custom elements, so `unfamiliarAncestor` cannot see a new control drawn as `div`s.
+ * Text the reader READ (not a formula, whose glyphs are rightly `aria-hidden`) under
+ * `aria-hidden="true"` is hidden from screen readers, so it is not what the answer says; under any
+ * other role it is part of a control or a widget. No 2026-12 capture has either. The old layout is left
+ * out ON PURPOSE: its own tripwire is the unknown custom tag, and there the real question text sits
+ * under `aria-hidden="true"` and code under `role="text"` (gemini-app-stopped.html,
+ * gemini-app-image-gen.html, the code fixtures), so this check would cry wolf on every old chat.
+ * The role is shown when it is a plain keyword, never anything else.
+ */
+function hiddenOrControlAncestor(node: Node, root: Element): string | null {
+  if (!root.matches(`${ANSWER_SECTION}, ${QUESTION_SECTION}`)) return null;
+  for (let el = node.parentElement; el && el !== root.parentElement; el = el.parentElement) {
+    if (el.getAttribute('aria-hidden') === 'true') return '[aria-hidden="true"]';
+    const role = el.getAttribute('role');
+    if (role !== null && !PLAIN_ROLES.has(role)) return /^[a-z]{1,20}$/.test(role) ? `[role="${role}"]` : '[role] of an unexpected format';
+  }
+  return null;
+}
+
 function account(root: Element, read: (root: Element, trace: Trace) => void): TextAccount[] {
   const trace: Trace = new Map();
   read(root, trace);
@@ -722,7 +746,7 @@ function account(root: Element, read: (root: Element, trace: Trace) => void): Te
       else if (child.nodeType === 3 && (child.textContent ?? '').trim()) {
         let mark = trace.get(child) ?? 'unread';
         if (mark === READ || mark === FORMULA) {
-          const unfamiliar = unfamiliarAncestor(child, root);
+          const unfamiliar = unfamiliarAncestor(child, root) ?? (mark === READ ? hiddenOrControlAncestor(child, root) : null);
           if (unfamiliar) mark = `unfamiliar ${unfamiliar}`;
         }
         result.push({ mark, length: (child.textContent ?? '').trim().length, path: pathOf(child, root), node: child });
