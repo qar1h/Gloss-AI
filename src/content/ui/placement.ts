@@ -76,7 +76,14 @@ export interface Placement {
 /** The measured chrome: everything above the thread (header, quote line, borders) and below it (footer). */
 export interface PopupChrome {
   header: number;
+  /** The least the footer can be: a long context line in it counts as two lines (P13, fix round 1). */
   footer: number;
+  /**
+   * What that line would need on top of `footer` to show in full. The popup takes it where its side has the
+   * room (its cap grows for it); it is never part of the minimum, so it never decides that a side has no
+   * room: the line scrolls instead (popup.ts, fitFooter).
+   */
+  extra?: number;
 }
 
 /** The window's size without a page scrollbar: the root element's client size, else the inner size. */
@@ -111,19 +118,20 @@ const clamp = (value: number, min: number, max: number): number => Math.max(min,
 /**
  * The popup's height limits in this window with this chrome: `minHeight` (the chrome + MIN_THREAD_HEIGHT,
  * never past the window minus its margins) and `cap`, `fraction` of the window's height up to `limit`,
- * never under the minimum (the footer is never clipped), never past the window minus its margins.
- * Also what a moved popup is held to (Task 9).
+ * never under `fullHeight` (the minimum with the context line in full; the footer is never clipped), never
+ * past the window minus its margins. Also what a moved popup is held to (Task 9).
  */
 export function heightLimits(
   viewport: { width: number; height: number },
   chrome: PopupChrome,
   fraction: number = MAX_HEIGHT_FRACTION,
   limit: number = MAX_HEIGHT,
-): { minHeight: number; cap: number } {
+): { minHeight: number; fullHeight: number; cap: number } {
   /** The most any popup can be: the window minus its margins. */
   const room = Math.max(0, viewport.height - 2 * VIEWPORT_MARGIN);
   const minHeight = Math.min(room, chrome.header + chrome.footer + MIN_THREAD_HEIGHT);
-  return { minHeight, cap: Math.min(room, Math.max(minHeight, Math.min(limit, fraction * viewport.height))) };
+  const fullHeight = Math.min(room, minHeight + (chrome.extra ?? 0));
+  return { minHeight, fullHeight, cap: Math.min(room, Math.max(fullHeight, Math.min(limit, fraction * viewport.height))) };
 }
 
 /**
@@ -133,7 +141,8 @@ export function heightLimits(
  * under the chrome + MIN_THREAD_HEIGHT (the footer is never clipped) and never past the window minus the
  * margins. Clamping is for this placement only; the size given is not changed. A sheet ignores it.
  *
- * With `keep` (Task 10: a popup following its highlight on a scroll keeps its side, spec "no lag"), a
+ * With `keep` (Task 10: a popup following its highlight on a scroll keeps its side, spec "no lag"; G3 fix
+ * round 1: also when its own chrome grows), a
  * popup below or above its highlight stays on that side while that side has the popup's minimum height,
  * so a scroll never flips it; when it doesn't, the D1 rules choose as usual. Beside the answer needs no
  * help: a vertical scroll doesn't change the margin beside the message.
@@ -146,9 +155,9 @@ export function placePopup(
   keep: PlacementMode | null = null,
 ): Placement {
   const m = VIEWPORT_MARGIN;
-  const { minHeight } = heightLimits(viewport, chrome);
+  const { minHeight, fullHeight } = heightLimits(viewport, chrome);
   /** The reader's height as the cap, held between the minimum and the room. */
-  const userCap = size ? Math.min(Math.max(0, viewport.height - 2 * m), Math.max(size.height, minHeight)) : null;
+  const userCap = size ? Math.min(Math.max(0, viewport.height - 2 * m), Math.max(size.height, fullHeight)) : null;
   const capped = (fraction: number, limit: number): number => userCap ?? heightLimits(viewport, chrome, fraction, limit).cap;
 
   if (viewport.width < SHEET_WIDTH) {

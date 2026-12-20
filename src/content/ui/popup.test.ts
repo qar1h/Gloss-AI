@@ -2996,7 +2996,8 @@ describe('popup — moving and resizing (Task 9)', () => {
     popup.setFooter({ short: 'Whole chat', full: 'Whole indexed chat included' });
     runFrames();
     expect(popupEl().getAttribute('data-placement')).toBe('below');
-    // The long line wraps: 46 + 81 + 80 = 207 > 196, so it is placed again (above, which has the room).
+    // Nothing here says the line could be cut (no row is measured): 46 + 81 + 80 = 207 > 196 is the
+    // minimum, so it is placed again (above, which has the room).
     popup.setFooter({ short: 'Whole chat · 12 messages indexed · earlier messages may not be loaded', full: 'x' });
     runFrames();
     expect(popupEl().getAttribute('data-placement')).toBe('above');
@@ -3105,6 +3106,138 @@ describe('popup — moving and resizing (Task 9)', () => {
     expect(popupEl().getAttribute('data-placement')).toBe('above');
     expect(Number.parseFloat(popupEl().style.maxHeight)).toBe(2 + 240 + 80); // the thread's minimum
     expect(position()).toEqual({ left: '50px', top: '', bottom: '208px' }); // where it was let go: 800 - 592
+  });
+
+  // G3 fix round 1 (I1, M1). linkedom has no layout, so this is the footer as Chromium draws it in a 280 px
+  // popup: the line on its own row above the button (36), beside it when tight; 23 px of padding and border.
+  describe('a long context line in a 280 px popup: it gives way before the placement does', () => {
+    const footerEl = () => container.querySelector('.popup-footer') as HTMLElement;
+    const stub = (el: Element, height: () => number) => {
+      Object.defineProperty(el, 'offsetHeight', { configurable: true, get: height });
+      undo.push(() => delete (el as unknown as Record<string, unknown>).offsetHeight);
+    };
+    /** The line's height in full: 18 px for every 35 characters. */
+    const inFull = () => 18 * Math.ceil(contextText().textContent!.length / 35);
+    const lineHeight = () => Math.min(inFull(), Number.parseFloat(contextText().style.maxHeight) || Infinity);
+    const tight = () => footerEl().classList.contains('tight');
+    const rowHeight = () => (askButton().hidden ? lineHeight() : tight() ? 36 : lineHeight() + 8 + 28);
+    const LONG = { short: 'x'.repeat(35 * 5), full: 'Everything there is to say' }; // 5 lines: 90
+    const thread = () => Number.parseFloat(popupEl().style.maxHeight) - 46 - footerEl().offsetHeight;
+
+    beforeEach(() => {
+      remembered = { width: 280, height: 560 };
+      popupHeight(200);
+      stub(header(), () => 44);
+      stub(askButton(), () => (askButton().hidden ? 0 : 28));
+      stub(contextText(), lineHeight);
+      stub(container.querySelector('.popup-footer-row')!, rowHeight);
+      stub(footerEl(), () => 23 + rowHeight() + (composerEl().hidden ? 0 : 8 + 38));
+    });
+
+    /** Opened at a highlight, with the first answer done and the footer showing `line`. */
+    function answered(anchorAt: PopupAnchorSource, line: { short: string; full: string }): void {
+      popup.open(anchorAt, handlers(), view());
+      popup.setComposer(THREAD.loading());
+      popup.appendChunk('It bends.');
+      popup.markDone();
+      popup.setComposer(THREAD.idle());
+      popup.setFooter(line);
+    }
+
+    it('room for it: the whole line, nothing capped', () => {
+      clientSize(1200, 800);
+      answered({ anchor: at(100, 122) }, LONG);
+      expect(popupEl().getAttribute('data-placement')).toBe('below');
+      expect(contextText().classList.contains('capped')).toBe(false);
+      expect(contextText().style.maxHeight).toBe('');
+      expect(footerEl().offsetHeight).toBe(23 + 90 + 8 + 28);
+    });
+
+    it('a short window, room for part of it: the same side, the line cut to what fits and scrolling', () => {
+      clientSize(1200, 560);
+      answered({ anchor: at(262, 284) }, LONG); // below 262, above 248; the whole line needs 46 + 149 + 80 = 275
+      expect(popupEl().getAttribute('data-placement')).toBe('below');
+      expect(popupEl().style.maxHeight).toBe('262px');
+      expect(tight()).toBe(false);
+      expect(contextText().classList.contains('capped')).toBe(true);
+      expect(contextText().style.maxHeight).toBe('77px'); // 90 - (275 - 262)
+      expect(thread()).toBe(80);
+    });
+
+    it('not even two lines above the button: both on one row, two lines high, never an overlay', () => {
+      clientSize(1200, 440);
+      answered({ anchor: at(205, 227) }, LONG); // below 199, above 191; two stacked lines need 46 + 95 + 80 = 221
+      expect(popupEl().getAttribute('data-placement')).toBe('below');
+      expect(tight()).toBe(true);
+      expect(contextText().style.maxHeight).toBe('36px');
+      expect(askButton().getAttribute('title')).toBe('Ask a follow-up');
+      expect(thread()).toBeGreaterThanOrEqual(80);
+      // Room again: the line in full, the button with its words.
+      clientSize(1200, 800);
+      fire(win as unknown as EventTarget, 'resize');
+      runFrames();
+      expect(tight()).toBe(false);
+      expect(askButton().hasAttribute('title')).toBe(false);
+      expect(contextText().style.maxHeight).toBe('');
+    });
+
+    it('an overlay (neither side has the minimum): the line is at its least, so it covers no more than it must', () => {
+      clientSize(1200, 440);
+      answered({ anchor: at(120, 320) }, LONG);
+      expect(popupEl().getAttribute('data-placement')).toBe('overlay');
+      expect(tight()).toBe(true);
+      expect(footerEl().offsetHeight).toBe(23 + 36);
+    });
+
+    it('the box growing as it is typed in: the line gives way, the popup does not move', () => {
+      clientSize(1200, 560);
+      let box = 38;
+      stub(footerEl(), () => 23 + rowHeight() + (composerEl().hidden ? 0 : 8 + box));
+      answered({ anchor: at(250, 272) }, LONG); // below 274
+      askButton().click(); // 23 + 90 + 46 = 159, and 46 + 159 + 80 = 285: the line loses 11
+      expect(contextText().style.maxHeight).toBe('79px');
+      const at0 = position();
+      box = 98;
+      const input = container.querySelector('.popup-input') as HTMLTextAreaElement;
+      input.value = 'one\ntwo\nthree\nfour';
+      fire(input, 'input');
+      expect(contextText().style.maxHeight).toBe('36px');
+      expect(position()).toEqual(at0);
+    });
+
+    it('no loop: the same footer again, or a re-place, gives the same result; the line keeps its scroll', () => {
+      clientSize(1200, 560);
+      answered({ anchor: at(262, 284) }, LONG);
+      const style = popupEl().getAttribute('style');
+      contextText().scrollTop = 20;
+      for (let i = 0; i < 3; i++) {
+        popup.setFooter(LONG);
+        fire(win as unknown as EventTarget, 'resize');
+        runFrames();
+        expect(popupEl().getAttribute('style')).toBe(style);
+        expect(contextText().style.maxHeight).toBe('77px');
+        expect(contextText().scrollTop).toBe(20);
+      }
+      popup.setFooter({ ...LONG, short: `${LONG.short}y` });
+      expect(contextText().scrollTop).toBe(0); // another line starts at its start
+    });
+
+    it('M1: shortened above its highlight, it stays above when the footer arrives, though below has more room', () => {
+      clientSize(1200, 800);
+      popupHeight(386);
+      remembered = { width: 280, height: 560 };
+      popup.open({ anchor: at(400, 422) }, handlers(), view()); // above 386, below 364
+      expect(popupEl().getAttribute('data-placement')).toBe('above');
+      popup.setComposer(THREAD.loading());
+      popup.appendChunk('It bends.');
+      drag(handle(), 328, 392, 0, -190); // 8-204: let go at 204
+      expect(popupEl().style.maxHeight).toBe('200px');
+      popup.markDone();
+      popup.setComposer(THREAD.idle());
+      popup.setFooter(LONG);
+      expect(popupEl().getAttribute('data-placement')).toBe('above');
+      expect(popupEl().style.maxHeight).toBe('275px'); // the whole line: above has the room
+    });
   });
 
   it('a snap back keeps the size (conflict 12); a drag after a resize is moved and kept', () => {

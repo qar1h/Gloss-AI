@@ -354,6 +354,25 @@ describe('placePopup at the reader\'s size (Task 9: remembered, the height a max
     expect(wide.mode).toBe('above');
   });
 
+  it('a long context line (`extra`) takes the room there is and never decides that a side has none (G3 fix round 1, I1)', () => {
+    const long = { ...CHROME, extra: 91 }; // the minimum 175; 266 with the line in full
+    const short = { width: 1200, height: 560 };
+    const size = { width: 280, height: 200 };
+    // Below has 560 - 8 - 336 = 216: the minimum, not the whole line. It stays below, although above has more (296).
+    const low = placePopup(anchor(310, 330), short, long, size, 'below');
+    expect([low.mode, low.maxHeight]).toEqual(['below', 216]);
+    // A window where neither side holds the whole line: still never over the highlight.
+    const tiny = { width: 1200, height: 440 };
+    for (const keep of [null, 'below', 'above'] as const) {
+      const p = placePopup(anchor(205, 227), tiny, long, null, keep); // above 191, below 199
+      expect(p.mode, String(keep)).toBe(keep ?? 'below');
+      expect(p.maxHeight).toBeGreaterThanOrEqual(175);
+    }
+    // With room the cap grows for the whole line, over the reader's 200 (as any chrome does).
+    expect(placePopup(anchor(100, 120), V, long, size).maxHeight).toBe(266);
+    expect(placePopup(anchor(100, 120), V, CHROME, size).maxHeight).toBe(200);
+  });
+
   it('G2: keep still wins over the more-room rule', () => {
     const kept = placePopup(anchor(540, 560), V, CHROME, SIZE, 'below');
     expect(kept.mode).toBe('below');

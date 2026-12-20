@@ -1236,6 +1236,10 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
   - V12-P13c: highlight near the bottom of the screen, so the popup opens ABOVE it; while the answer is still being written, drag the corner to make the popup narrower. When the answer and the footer have finished growing, the popup's bottom edge is still above the highlight.
   - V12-P13d: the same popup: drag the corner down over the highlight and let go: the bottom edge goes back above the highlight.
   - V12-P13e: after the narrow popup's answer is finished, at least a few lines of the answer are visible (the footer never takes all the room).
+  - V12-P13f: make the browser window short (about 600 px of page height) with the popup at 280 px wide, and highlight something near the middle of the screen. When the footer arrives, the popup does not cover the highlight.
+  - V12-P13g: the same popup, when its context line does not fit in full: the line scrolls inside the footer (mouse wheel over it) and can be read to its end.
+  - V12-P13h: in a window so short that the line and the button share one row, the button shows only its speech bubble; its tooltip says "Ask a follow-up", and a click opens the box.
+  - V12-P13i: popup above its highlight: while the answer is still being written, drag the corner up to make the popup much shorter. When the footer arrives, the popup is still above the highlight, not below it.
 - V12-P2: [N] the popup is 70 % of the width, below the highlight, fully on screen.
 - V12-P3: [S] a sheet at the bottom; with the highlight in the bottom half, at the top; no grip.
 - V12-P4: a highlight near the bottom and near the top edge: fully on screen, footer visible.

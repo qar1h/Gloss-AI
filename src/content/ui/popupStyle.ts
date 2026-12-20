@@ -418,6 +418,25 @@ export const POPUP_STYLE = `
     .popup-context { flex-basis: 100%; }
     .popup-context-text { -webkit-line-clamp: none; }
   }
+  /* No room for the whole line on its side of the highlight (popup.ts, fitFooter): it scrolls, at least two
+     lines high. "tight": not even that fits above the button, so both share the row, the button as its icon. */
+  .popup-context-text.capped {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .popup-footer.tight .popup-footer-row { flex-wrap: nowrap; }
+  .popup-footer.tight .popup-context { flex-basis: auto; }
+  .popup-footer.tight .popup-ask { padding: 0 8px; }
+  .popup-footer.tight .popup-ask span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .popup-context-more {
     color: var(--gl-muted);
     font-size: 13px;
