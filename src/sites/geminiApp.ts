@@ -509,7 +509,11 @@ function readSnapshot(): Snapshot | null {
       byElement.set(element, id);
     }
   });
-  reportOddParts(conversationId, turns);
+  try {
+    reportOddParts(conversationId, turns); // a log only: if it ever throws, the read must still go on
+  } catch {
+    // nothing: the report is a diagnostic, never part of what is read
+  }
 
   return { conversationId, sequence, turns, detached: observation.detached, whole: cut === -1, tailIsNew, byId, byElement };
 }
