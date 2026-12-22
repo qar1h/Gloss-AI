@@ -83,3 +83,16 @@ export function readFocalAtClick(
   const raw = rawFocalForMessage(message, formula ?? highlight, adapter.getParagraphAround(range));
   return raw ? { raw, messageElement: message.element, message, quote: adapter.getSelectionText?.(selected) ?? highlight } : null;
 }
+
+/**
+ * The quote a reason popup shows ("I can't read this part of the chat"): the selection's text as the
+ * site's reader would read it (a citation pill's text left out), as the Explain popup's quote is.
+ * Display only, nothing sent. A throw falls back to the raw text: the reason popup must always open.
+ */
+export function quoteForReason(selected: Range, text: string): string {
+  try {
+    return requireAdapter().getSelectionText?.(selected) ?? text;
+  } catch {
+    return text;
+  }
+}

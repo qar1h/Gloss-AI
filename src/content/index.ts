@@ -18,7 +18,7 @@ import { createPopup, type PopupAnchorSource } from './ui/popup';
 import { besideElement, readAnchor } from './ui/anchorRects';
 import { anchorReader } from './ui/anchor';
 import type { SiteMessage } from '@/sites/types';
-import { readFocalAtClick, whyNotExplainable } from './readFocal';
+import { quoteForReason, readFocalAtClick, whyNotExplainable } from './readFocal';
 import { initPromptDebug, printPrepared, recordPrepared } from './promptDebug';
 import { getAdapter, requireAdapter } from '@/sites';
 import { initIndexer } from '@/rag/indexer';
@@ -208,7 +208,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
         openReasonPopup(popup, {
           anchor,
           theme,
-          quote: selection.text,
+          quote: quoteForReason(selection.range, selection.text),
           reason: why,
           clickId: requireAdapter().getConversationId(),
           readId: () => requireAdapter().getConversationId(),

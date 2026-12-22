@@ -30,7 +30,7 @@ vi.mock('@/sites', () => ({
   }),
 }));
 
-import { readFocalAtClick, readRawFocal, whyNotExplainable } from './readFocal';
+import { quoteForReason, readFocalAtClick, readRawFocal, whyNotExplainable } from './readFocal';
 
 const range = { startContainer: {} } as unknown as Range;
 
@@ -162,5 +162,23 @@ describe('readFocalAtClick: what the popup quotes', () => {
     expect(asked).toEqual([range]);
     state.selectionText = () => null;
     expect(readFocalAtClick(range, 'words')!.quote).toBe('words');
+  });
+});
+
+describe('quoteForReason (the quote of a reason popup)', () => {
+  it('is the site\'s cleaned selection text, without what its reader leaves out', () => {
+    state.selectionText = () => 'Some words';
+    expect(quoteForReason(range, 'Some words Reuters +1')).toBe('Some words');
+  });
+  it('is the raw text when the site has no cleaning, or it says nothing to clean', () => {
+    expect(quoteForReason(range, 'raw')).toBe('raw');
+    state.selectionText = () => null;
+    expect(quoteForReason(range, 'raw')).toBe('raw');
+  });
+  it('falls back to the raw text when the cleaning throws: the reason popup must always open', () => {
+    state.selectionText = () => {
+      throw new Error('boom');
+    };
+    expect(quoteForReason(range, 'raw')).toBe('raw');
   });
 });
