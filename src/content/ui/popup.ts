@@ -188,6 +188,12 @@ const ASK_LABEL = 'Ask a follow-up';
 const CONTEXT_TWO_LINES = Math.round(2 * 13 * 1.4);
 /** How long `.snapping` (the glide back to the highlight) stays on (popupStyle.ts; none with reduce-motion). */
 const SNAP_MS = 150;
+/**
+ * How many trailing retries a kept popup makes for a highlight it cannot find, each wait twice the last
+ * from REANCHOR_RETRY_MS (250 … 4000 ms, about 8 s in all), before it waits for a scroll, a resize or a
+ * zoom (Task 15, M-d).
+ */
+const RETRIES = 5;
 /** Elements the streaming caret is never put inside: void elements, and formulas and drawings (review M6). */
 const NO_CARET_INSIDE = new Set(['BR', 'HR', 'IMG', 'INPUT', 'SVG', 'MATH']);
 /** Formula containers by class (KaTeX, MathJax), should the sanitised output hold one. */
@@ -544,8 +550,17 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
    * REANCHOR_RETRY_MS later, so a highlight back on screen with no scroll after it (the Gemini app
    * re-renders on send) is followed again. Re-armed only by another failure; cancelled on close and on
    * a success. A press in progress defers it (M4).
+   *
+   * Task 15 (M-d, Task 10 N3): a retry's own failure re-armed it at the same pace, so a highlight that
+   * stayed lost meant every message was read 4 times a second for as long as the popup was open. Now
+   * the wait doubles after each failed retry (250, 500, 1000, 2000, 4000 ms), and after RETRIES of them
+   * it stops; a scroll, a resize or a zoom looks again and, on a failure, starts the retries afresh.
    */
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** How many retries in a row have run since the last failure that was not a retry's own. */
+  let retriesRun = 0;
+  /** True while a retry's own re-place runs (its failure continues the series instead of restarting it). */
+  let inRetry = false;
   /** The window edge it is docked to while its highlight is off screen (a kept popup, Task 10); null when not. */
   let docked: 'top' | 'bottom' | null = null;
   /** How far the reader scrolled a context line that did not fit (fitFooter). */
@@ -901,8 +916,9 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     if (now) {
       lastAnchor = now;
       cancelRetry();
+      retriesRun = 0;
     } else if (!sheet && isKept()) {
-      armRetry();
+      armRetry(inRetry);
     }
     if (sheet) {
       place();
@@ -918,13 +934,25 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     reposition(action);
   }
 
-  /** One trailing re-place after a failed re-anchor (N1), through the normal follow path. */
-  function armRetry(): void {
+  /**
+   * One trailing re-place after a failed re-anchor (N1), through the normal follow path. `continued`: the
+   * failure was a retry's own, so the wait doubles, and after RETRIES of them nothing more is armed (M-d).
+   */
+  function armRetry(continued: boolean): void {
     cancelRetry();
+    if (!continued) retriesRun = 0;
+    if (retriesRun >= RETRIES) return;
+    const wait = REANCHOR_RETRY_MS * 2 ** retriesRun;
+    retriesRun++;
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      placeAgain('scroll');
-    }, REANCHOR_RETRY_MS);
+      inRetry = true;
+      try {
+        placeAgain('scroll');
+      } finally {
+        inRetry = false;
+      }
+    }, wait);
   }
 
   function cancelRetry(): void {

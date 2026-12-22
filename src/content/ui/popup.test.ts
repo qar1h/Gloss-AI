@@ -3678,15 +3678,65 @@ describe('popup — following the highlight on scroll (Task 10)', () => {
     it('no retry loop faster than REANCHOR_RETRY_MS while the highlight stays lost; it re-arms only after another failure', () => {
       keptLost();
       const read = reads;
-      for (let i = 1; i <= 3; i++) {
-        vi.advanceTimersByTime(249);
-        runFrames();
-        expect(reads).toBe(read + i - 1);
-        vi.advanceTimersByTime(1);
+      vi.advanceTimersByTime(249);
+      runFrames();
+      expect(reads).toBe(read);
+      vi.advanceTimersByTime(1);
+      runFrames();
+      expect(reads).toBe(read + 1);
+      expect(closed).toBe(0);
+    });
+
+    // Task 15 (M-d, Task 10 N3): each retry's own failure re-armed it, so a kept popup whose highlight
+    // stayed lost read every message 4 times a second for as long as it was open. Now the wait doubles
+    // after each failed retry, and after RETRIES of them it stops until the page scrolls, resizes or zooms.
+    it('backs off while the highlight stays lost (250, 500, 1000, 2000, 4000 ms) and then stops', () => {
+      keptLost();
+      const read = reads;
+      let waited = 0;
+      [250, 500, 1000, 2000, 4000].forEach((wait, i) => {
+        vi.advanceTimersByTime(wait - 1);
         runFrames();
         expect(reads).toBe(read + i);
-      }
+        vi.advanceTimersByTime(1);
+        runFrames();
+        expect(reads).toBe(read + i + 1);
+        waited += wait;
+      });
+      expect(waited).toBe(7750);
+      vi.advanceTimersByTime(60_000);
+      runFrames();
+      expect(reads).toBe(read + 5); // stopped: no reads for as long as nothing happens
       expect(closed).toBe(0);
+    });
+
+    it('after it stops, a scroll looks again and, still lost, starts the retries afresh', () => {
+      keptLost();
+      vi.advanceTimersByTime(60_000);
+      runFrames();
+      const read = reads;
+      scroll();
+      runFrames();
+      expect(reads).toBe(read + 1);
+      vi.advanceTimersByTime(250);
+      runFrames();
+      expect(reads).toBe(read + 2); // the first retry again, 250 ms after the scroll's failure
+    });
+
+    it('found on a later retry: it follows again, and nothing more is scheduled', () => {
+      keptLost();
+      const read = reads;
+      vi.advanceTimersByTime(250 + 500);
+      runFrames();
+      expect(reads).toBe(read + 2);
+      now = at(200, 220);
+      vi.advanceTimersByTime(1000);
+      runFrames();
+      expect(reads).toBe(read + 3);
+      expect(position()).toEqual({ left: '50px', top: '226px', bottom: '' });
+      vi.advanceTimersByTime(60_000);
+      runFrames();
+      expect(reads).toBe(read + 3);
     });
 
     it('close cancels the timer', () => {
