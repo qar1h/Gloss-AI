@@ -24,7 +24,12 @@
 // line and pushed down just enough to keep 6 px from the selected line above. The words are the
 // selection's line rects (getClientRects) wherever they are given, for every spot: the spots above all
 // lie 6 px outside the selection's box, so for them this changes nothing.
+// Fix round 5 (live check B5, item 2): a site draws its composer and header OVER the chat, so a spot can lie
+// inside the band and still be on them. `coveredAt` (coverage.ts, the browser's hit test) says what is
+// covered: a spot with a covered corner or centre is blocked like one outside the band, today's spot and
+// the spots beside the last line included. When none is free there is no spot: it hides, never covers.
 
+import { boxCovered, type CoveredAt } from './coverage';
 import { VIEWPORT_MARGIN, type Rect } from './placement';
 
 /** Between the selection and the button (today's 6 px). */
@@ -62,6 +67,7 @@ export function placeExplainButton(
   viewport: { width: number; height: number },
   button: { width: number; height: number },
   band: Band | readonly Band[] | null = null,
+  coveredAt?: CoveredAt,
 ): ButtonSpot | null {
   const { rect, lastLine } = selection;
   const words = selection.lines?.length ? selection.lines : [rect];
@@ -100,10 +106,11 @@ export function placeExplainButton(
     return (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
   };
   const clearOfChips = (spot: ButtonSpot): boolean => !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP));
+  const onSite = (spot: ButtonSpot): boolean => !coveredAt || !boxCovered(boxOf(spot), coveredAt);
   const firstFree = (spots: readonly ButtonSpot[]): ButtonSpot | null => {
     for (const b of bands) {
       const fits = fitsIn(b);
-      const free = spots.find((spot) => fits(spot) && clearOfWords(spot) && clearOfChips(spot));
+      const free = spots.find((spot) => fits(spot) && clearOfWords(spot) && clearOfChips(spot) && onSite(spot));
       if (free) return free;
     }
     return null;
@@ -113,7 +120,7 @@ export function placeExplainButton(
   // Every spot blocked by a chip or out of what shows: today's spot (the spec's last resort), where it
   // fits in the widest band.
   const widest = fitsIn(bands[bands.length - 1] ?? null);
-  if (widest(today) && clearOfWords(today)) return today;
+  if (widest(today) && clearOfWords(today) && onSite(today)) return today;
   // M8: beside the end of the last line, in its row (unclamped: a clamp could only move it onto the words).
   const row = words.filter((w) => w.top < lastLine.bottom && w.bottom > lastLine.top);
   const rowLeft = Math.min(lastLine.left, ...row.map((w) => w.left));

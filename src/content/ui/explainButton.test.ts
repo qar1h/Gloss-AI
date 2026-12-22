@@ -68,7 +68,7 @@ const runFrames = () => {
 let chipRects: { top: number; bottom: number; left: number; right: number }[] = [];
 
 beforeAll(async () => {
-  const { window, document } = parseHTML('<!doctype html><html><body><p id="chat">chat text</p></body></html>');
+  const { window, document } = parseHTML('<!doctype html><html><body><div id="conversation"><p id="chat">chat text</p></div><div id="composer"><textarea id="box"></textarea></div></body></html>');
   win = window as unknown as Window & Record<string, unknown>;
   doc = document as unknown as Document;
   const g = globalThis as unknown as Record<string, unknown>;
@@ -96,7 +96,7 @@ beforeAll(async () => {
     cancelAnimationFrame: () => undefined,
   });
   const { createExplainButton } = await import('./explainButton');
-  button = await createExplainButton({} as never, () => undefined, { chips: () => chipRects });
+  button = await createExplainButton({} as never, () => undefined, { chips: () => chipRects, container: () => doc.getElementById('conversation') });
 });
 
 const visible = () => container.querySelector('.explain-button')!.classList.contains('visible');
@@ -696,6 +696,115 @@ describe('the button keeps clear of the site chip and follows the selection (v12
       g.getComputedStyle = before;
       chat.remove();
     }
+  });
+
+  describe('fix round 5 (live check B5, item 2): the site composer and header are drawn over the chat', () => {
+    // Stands in for the browser's hit test: a y at or past composerTop is the composer, a y above headerBottom the header.
+    let composerTop = Infinity;
+    let headerBottom = -Infinity;
+    const at = (x: number, y: number) => {
+      void x;
+      if (y >= composerTop) return [doc.getElementById('box')!, doc.getElementById('composer')!];
+      if (y < headerBottom) return [doc.getElementById('composer')!]; // any element outside the conversation
+      return [doc.getElementById('chat')!, doc.getElementById('conversation')!, doc.body];
+    };
+    const stub = () => {
+      (doc as unknown as { elementsFromPoint: unknown }).elementsFromPoint = (x: number, y: number) => at(x, y);
+    };
+    const unstub = () => {
+      composerTop = Infinity;
+      headerBottom = -Infinity;
+      delete (doc as unknown as { elementsFromPoint?: unknown }).elementsFromPoint;
+    };
+    const overlap = () => {
+      const t = parseFloat(top());
+      return Math.max(0, t + 28 - composerTop);
+    };
+
+    it('(a) words behind the composer: hidden', () => {
+      reset();
+      stub();
+      composerTop = 555;
+      fake.container = doc.getElementById('chat')!;
+      fake.at = { top: 567, bottom: 587, left: 300, right: 500 };
+      button.show(sel(), 'light');
+      expect(visible()).toBe(false);
+      unstub();
+    });
+
+    it('(b) words under the header: hidden', () => {
+      reset();
+      stub();
+      headerBottom = 45;
+      fake.container = doc.getElementById('chat')!;
+      fake.at = { top: 3, bottom: 23, left: 300, right: 500 };
+      button.show(sel(), 'light');
+      expect(visible()).toBe(false);
+      unstub();
+    });
+
+    it('(c) just above the composer with a chip above: never on the composer', () => {
+      reset();
+      stub();
+      composerTop = 526;
+      fake.container = doc.getElementById('chat')!;
+      fake.at = { top: 496, bottom: 516, left: 300, right: 500 };
+      chipRects = [{ left: 300, top: 458, right: 420, bottom: 492 }];
+      button.show(sel(), 'light');
+      if (visible()) expect(overlap()).toBe(0);
+      unstub();
+    });
+
+    it('(d) an ordinary selection mid-chat is placed as before', () => {
+      reset();
+      stub();
+      composerTop = 555;
+      headerBottom = 45;
+      fake.container = doc.getElementById('chat')!;
+      button.show(sel(), 'light');
+      expect([top(), left()]).toEqual(['226px', '300px']);
+      unstub();
+    });
+
+    it('(e) two lines visible, one behind the composer: placed against the visible lines', () => {
+      reset();
+      stub();
+      composerTop = 540;
+      fake.container = doc.getElementById('chat')!;
+      fake.lines = [
+        { top: 500, bottom: 520, left: 300, right: 600 },
+        { top: 520, bottom: 538, left: 100, right: 600 },
+        { top: 542, bottom: 560, left: 100, right: 400 },
+      ];
+      fake.at = { top: 500, bottom: 560, left: 100, right: 600 };
+      button.show(sel(), 'light');
+      // The covered third line does not count: no spot below it, and none on the composer.
+      expect(visible()).toBe(true);
+      expect(overlap()).toBe(0);
+      expect(parseFloat(top())).toBeLessThan(500);
+      unstub();
+    });
+
+    it('a lookup that is missing (no elementsFromPoint) behaves as before', () => {
+      reset();
+      unstub();
+      fake.container = doc.getElementById('chat')!;
+      button.show(sel(), 'light');
+      expect([top(), left()]).toEqual(['226px', '300px']);
+    });
+
+    it('its own host on top of a point is ignored, and a follow-up on scroll re-asks', () => {
+      reset();
+      stub();
+      fake.container = doc.getElementById('chat')!;
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      composerTop = 205; // the composer slides over the words
+      scroll();
+      runFrames();
+      expect(visible()).toBe(false);
+      unstub();
+    });
   });
 
   it('a resize or zoom places it again (V12-B6)', () => {

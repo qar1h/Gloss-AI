@@ -15,6 +15,10 @@
 // what the selection's vertically scrolling containers show (the intersection of their areas; fix rounds
 // 1 and 2, M2, M5: words scrolled under a site's header or composer, or out of an inner code block). A range that collapsed or whose words left the page (a re-render, a chat
 // switch, which fire no selectionchange) can never come back, so that is a full hide (fix round 1, M1).
+// Fix round 5 (live check B5): a site's composer and header are drawn OVER the chat, inside every scroll
+// band. coverage.ts asks the browser what is on top (elementsFromPoint) at a few points of each selected
+// line and of each candidate spot, against the conversation container the adapter gives (looked up once per
+// selection). Covered lines count as not there (all covered: hidden); covered spots are blocked.
 // Everything is let go when it hides. It never scrolls the page or touches the selection.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
@@ -22,6 +26,7 @@ import { glossMark } from './mark';
 import { themeCss, type ThemeName } from './theme';
 import { readAnchor, selectedLines } from './anchorRects';
 import { placeExplainButton } from './buttonPlacement';
+import { createCoveredAt, lineCovered } from './coverage';
 import { whereIs } from './follow';
 import { viewportSize, type Rect } from './placement';
 import { nestedBands, outsideBand, scrollingAncestors, windowScrolls } from './scrollClip';
@@ -79,6 +84,8 @@ export interface ExplainButtonHandle {
 export interface ExplainButtonOptions {
   /** The site's selection chips on screen now (the adapter's reader, made safe by createChipReader). */
   chips?: () => readonly Rect[];
+  /** The conversation the selection is in (the adapter's transcript root): what is NOT the site's composer or header. */
+  container?: () => Element | null;
 }
 
 /** The button's size before it was ever measured (28 px tall; the mark, a gap and "Explain"). */
@@ -92,6 +99,7 @@ export async function createExplainButton(
   let buttonEl: HTMLButtonElement | null = null;
   let hostEl: HTMLElement | null = null;
   const chips = options.chips ?? (() => []);
+  const conversation = options.container ?? (() => null);
 
   const ui = await createShadowRootUi(ctx, {
     name: 'highlight-explainer-button',
@@ -123,8 +131,19 @@ export async function createExplainButton(
   });
   ui.mount();
 
+  /** The conversation holding the range: the adapter's root if it does, else the nearest scroller. */
+  function containerFor(range: Range): Element | null {
+    try {
+      const root = conversation();
+      if (root?.contains(range.startContainer)) return root;
+      return scrollingAncestors(range.startContainer)[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The selection shown for, while the button is shown (also while it waits off screen). */
-  let kept: { range: Range; rect: Rect; scrollers: Element[]; windowScrolls: boolean } | null = null;
+  let kept: { range: Range; rect: Rect; scrollers: Element[]; windowScrolls: boolean; container: Element | null } | null = null;
   let size = FALLBACK_SIZE;
   let frame: number | null = null;
   let stopWatching: (() => void) | null = null;
@@ -149,6 +168,16 @@ export async function createExplainButton(
       buttonEl.classList.remove('visible');
       return;
     }
+    // Fix round 5: lines hidden behind the site's composer or header are not there; none left: hidden.
+    const lines = read ? selectedLines(kept.range) : [];
+    const container = kept.container?.isConnected ? kept.container : null;
+    const coveredAt = createCoveredAt({ container, viewport, ownHosts: [hostEl] });
+    const shown = (lines.length ? lines : [anchor.rect]).filter((l) => !lineCovered(l, coveredAt, viewport));
+    if (!shown.length) {
+      buttonEl.classList.remove('visible');
+      return;
+    }
+    const hasHidden = shown.length < Math.max(lines.length, 1);
     buttonEl.classList.add('visible');
     // Its real size: offsetWidth rounds a fractional width (Chromium: 90.25 → 90), which put the spot left
     // of the last row 0.25 px inside the gap to the words (fix round 4).
@@ -156,9 +185,21 @@ export async function createExplainButton(
     const width = measured?.width || buttonEl.offsetWidth;
     const height = measured?.height || buttonEl.offsetHeight;
     if (typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0) size = { width, height };
-    // Fix round 4 (M8): the words as line rects, so a spot beside the last line can be judged.
-    const lines = read ? selectedLines(kept.range) : [];
-    const spot = placeExplainButton({ ...anchor, lines }, chips(), viewport, size, bands);
+    // Fix round 4 (M8): the words as line rects, so a spot beside the last line can be judged. Fix round 5:
+    // only the lines that show; the box and last line then follow them.
+    const words = hasHidden
+      ? {
+          rect: {
+            top: Math.min(...shown.map((l) => l.top)),
+            bottom: Math.max(...shown.map((l) => l.bottom)),
+            left: Math.min(...shown.map((l) => l.left)),
+            right: Math.max(...shown.map((l) => l.right)),
+          },
+          lastLine: shown[shown.length - 1]!,
+          lines: shown,
+        }
+      : { ...anchor, lines };
+    const spot = placeExplainButton(words, chips(), viewport, size, bands, coveredAt);
     if (!spot) {
       buttonEl.classList.remove('visible'); // no room for it in what shows (M6): hidden, not drawn over the site
       return;
@@ -230,6 +271,7 @@ export async function createExplainButton(
         rect: { top, bottom, left, right },
         scrollers: scrollingAncestors(range.startContainer),
         windowScrolls: windowScrolls(document, undefined, size.height),
+        container: containerFor(range),
       };
       stopWatching ??= watch();
       place(true);

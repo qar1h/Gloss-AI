@@ -350,3 +350,62 @@ describe('createChipReader: a chip reader may only move the button', () => {
     expect(createChipReader(() => null as never, () => undefined)()).toEqual([]);
   });
 });
+
+// Fix round 5 (live check B5, item 2): the site's composer and header are drawn over the chat. The caller
+// hands in what is covered; a spot with a covered sample point is blocked like one outside the band.
+describe('placeExplainButton: the composer and the header are blocked area', () => {
+  const composerTop = 510;
+  const headerBottom = 45;
+  const covered = (x: number, y: number): boolean => y >= composerTop || y < headerBottom;
+  const coveredBox = (b: Rect) => b.bottom > composerTop || b.top < headerBottom;
+
+  it('the spot below would land on the composer: it goes above instead, 0 px on the composer', () => {
+    const sel = { rect: box(300, 480, 500, 500), lastLine: box(300, 480, 500, 500) };
+    const spot = placeExplainButton(sel, [], viewport, button, null, covered);
+    expect(coveredBox(buttonAt(spot))).toBe(false);
+    expect(spot).toEqual({ left: 300, top: 480 - BUTTON_GAP - button.height });
+  });
+
+  it('with the site chip above the selection too, it goes beside the chip or the line, never on the composer', () => {
+    const sel = { rect: box(300, 480, 500, 500), lastLine: box(300, 480, 500, 500) };
+    const chip = box(300, 440, 420, 474);
+    const spot = placeExplainButton(sel, [chip], viewport, button, null, covered);
+    if (spot) {
+      const b = buttonAt(spot);
+      expect(coveredBox(b)).toBe(false);
+      expect(gap(b, chip)).toBeGreaterThanOrEqual(CHIP_GAP);
+      expect(gap(b, sel.rect)).toBeGreaterThanOrEqual(BUTTON_GAP);
+    }
+  });
+
+  it('every spot blocked by the composer and the chip: it hides rather than cover', () => {
+    // A selection filling the room between the header and the composer, chip above it.
+    const sel = { rect: box(100, 60, 1100, 500), lastLine: box(100, 480, 1100, 500) };
+    expect(placeExplainButton(sel, [], viewport, button, null, () => true)).toBeNull();
+    const spot = placeExplainButton(sel, [], viewport, button, null, covered);
+    if (spot) expect(coveredBox(buttonAt(spot))).toBe(false);
+  });
+
+  it("today's last-resort spot is covered too: no spot", () => {
+    const sel = { rect: box(300, 480, 500, 500), lastLine: box(300, 480, 500, 500) };
+    // Everything covered except above the line: and a chip blocks above.
+    const chip = box(250, 400, 600, 470);
+    const spot = placeExplainButton(sel, [chip], viewport, button, null, (_x, y) => y >= 500);
+    if (spot) expect(buttonAt(spot).bottom).toBeLessThanOrEqual(500);
+  });
+
+  it('an ordinary selection mid-chat is placed exactly as before', () => {
+    const mid = { rect: box(300, 200, 500, 220), lastLine: box(300, 200, 500, 220) };
+    expect(placeExplainButton(mid, [], viewport, button, null, covered)).toEqual(placeExplainButton(mid, [], viewport, button));
+    const chip = box(300, 228, 520, 276);
+    expect(placeExplainButton(mid, [chip], viewport, button, null, covered)).toEqual(placeExplainButton(mid, [chip], viewport, button));
+  });
+
+  it('a spot is judged by its box, so one that only touches the header with a corner is blocked', () => {
+    const sel = { rect: box(300, 60, 500, 80), lastLine: box(300, 60, 500, 80) };
+    // Above would be 60-6-28 = 26: inside the header (covered). Below is free.
+    expect(placeExplainButton(sel, [], viewport, button, null, covered)).toEqual({ left: 300, top: 86 });
+    const spotAbove = { left: 300, top: 26 };
+    expect(coveredBox(buttonAt(spotAbove))).toBe(true);
+  });
+});

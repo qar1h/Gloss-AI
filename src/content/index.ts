@@ -93,7 +93,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
         console.warn('[gloss-ai] could not start an explanation:', error);
       });
     },
-    { chips },
+    { chips, container: () => adapter.getTranscriptRoot() },
   );
   // v12 Task 9: the popup size set with its corner is remembered for every later popup (local:popupSize),
   // read once and followed by a storage watch like the theme, so an open never waits for storage. A
