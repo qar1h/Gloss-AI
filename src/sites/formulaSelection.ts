@@ -150,6 +150,8 @@ export interface MixedOptions {
 
 const NON_TEXT = 'style, script, noscript, template';
 const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, tr, div, br';
+const ROW = 'tr';
+const CELL = 'td, th';
 
 /**
  * The selected text with each WHOLE formula written once as its source (`formulaSource`, the way the
@@ -160,9 +162,11 @@ const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, tr, div,
  * leaves a word boundary.
  *
  * It keeps the selection's lines, as claude.ai's and the Gemini app's cleaning do: one line per block,
- * and the whitespace of code (`verbatim`) untouched; only prose whitespace runs become one space. So
- * apart from the pill text and the formulas, a selection reads as it did. Null when no whole formula was
- * written and nothing was left out: the selection's own text is then right.
+ * and the whitespace of code (`verbatim`) untouched; only prose whitespace runs become one space. A table
+ * row is one line, its cells joined with ' | ' as the readers write a row. Left-out text never starts or
+ * ends a line (a pill can be a <div> in the middle of a sentence). So apart from the pill text and the
+ * formulas, a selection reads as it did. Null when no whole formula was written and nothing was left
+ * out: the selection's own text is then right.
  */
 export function highlightWithFormulas(
   range: SelectionBoundaries,
@@ -201,10 +205,14 @@ export function highlightWithFormulas(
   let code = false; // the current line is code: its whitespace is kept
   let changed = false;
   let block: Element | null | undefined;
+  let row: Element | null = null; // the table row the current line is, if any
+  let cell: Element | null = null; // and the cell its last text came from
   const endLine = () => {
     const text = code ? line.replace(/\s+$/, '') : line.replace(/\s+/g, ' ').trim();
     if (text.trim() || code) lines.push(text);
     line = '';
+    row = null;
+    cell = null;
   };
   for (const [k, { node, text }] of pieces.entries()) {
     const blanks = blanksAfter.get(k - 1) ?? [];
@@ -217,27 +225,38 @@ export function highlightWithFormulas(
       block = undefined; // the next piece starts a line without closing another
     }
     if (node.parentElement?.closest(NON_TEXT)) continue;
-    const here = node.parentElement?.closest(BLOCKS) ?? null;
-    if (block !== undefined && here !== block) endLine();
-    block = here;
-    const inCode = options.verbatim ? node.parentElement?.closest(options.verbatim) != null : false;
-    if (inCode !== code && line.trim()) endLine();
-    code = inCode;
+    // Left out before any line is judged: a pill (a <div> mid-sentence) or a code header is no line of its own.
     if (options.leaveOut?.(node)) {
       if (text.trim()) changed = true;
       line += ' ';
       continue;
     }
+    const here = node.parentElement?.closest(BLOCKS) ?? null;
+    const hereRow = node.parentElement?.closest(ROW) ?? null;
+    // Another block ends the line, except another cell (or the space between cells) of the same row.
+    if (block !== undefined && here !== block && !(hereRow && hereRow === row)) endLine();
+    block = here;
+    const inCode = options.verbatim ? node.parentElement?.closest(options.verbatim) != null : false;
+    if (inCode !== code) {
+      if (line.trim()) endLine();
+      else line = ''; // only the space a left-out part leaves: not the start of a code line
+    }
+    code = inCode;
+    row = hereRow;
+    let piece = text;
     const formula = formulaOf(node);
     if (formula && fullyCovered(formula)) {
       changed = true;
-      if (!written.has(formula)) {
-        written.add(formula);
-        line += formulaSource(formula);
-      }
-      continue;
+      if (written.has(formula)) continue;
+      written.add(formula);
+      piece = formulaSource(formula);
     }
-    line += text;
+    if (hereRow && piece.trim()) {
+      const hereCell = node.parentElement?.closest(CELL) ?? null;
+      if (cell && hereCell && hereCell !== cell) line += ' | ';
+      if (hereCell) cell = hereCell;
+    }
+    line += piece;
   }
   endLine();
   const cleaned = lines.join('\n').trim();

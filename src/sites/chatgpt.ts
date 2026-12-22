@@ -24,6 +24,7 @@ import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable 
 import { LOCAL_CHAT_PREFIX, NAMESPACE_SEPARATOR } from '../rag/namespace';
 import {
   assistantBlocks,
+  CODE_AREAS,
   CODE_BETWEEN_NOT_ON_PAGE,
   blockElementFor,
   blockElementText,
@@ -47,7 +48,8 @@ const MIXED = {
   // out; its own formula is read. No widget marker is written: it is the reader's note for a message, not
   // words the user selected.
   leaveOut: (node: Text) => inCitation(node) || inExcludedChrome(node) || widgetPartAt(node) === 'unread',
-  verbatim: '.cm-content, pre, code',
+  // Code blocks only, as the reader decides them: an inline `code` in a sentence stays in its line (Task 15, I1).
+  verbatim: CODE_AREAS,
   blankLines: '.cm-content .cm-line',
   gaps: { selector: '.cm-content .cm-gap', marker: CODE_BETWEEN_NOT_ON_PAGE },
 };

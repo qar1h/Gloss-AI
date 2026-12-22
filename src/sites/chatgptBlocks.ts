@@ -27,6 +27,13 @@ import { withListMarker } from './listMarkers';
 import { isNonText, readableText, stripNonText } from './nonText';
 
 const CODE_BLOCK = '[data-code-block]';
+/**
+ * What this reader reads as CODE, whitespace and all: a code block (any of its shapes: CodeMirror lines,
+ * a <pre>, a bare <code> in its source wrapper) and a <pre> anywhere (visit, visitNested). An inline
+ * `<code>` in a sentence is NOT code here: it is part of its line, like <b> (INLINE_TAGS, isInline). For
+ * the cleaned selection (chatgpt.ts, MIXED.verbatim), so it keeps whitespace exactly where the reader does.
+ */
+export const CODE_AREAS = `${CODE_BLOCK}, pre`;
 const EXCLUDE = '[data-markdown-copy="exclude"]';
 const TEX = 'annotation[encoding="application/x-tex"]';
 const MATH_DISPLAY = '[data-d-component="math"]';
