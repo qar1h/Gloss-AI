@@ -228,3 +228,16 @@
   - The cleaned text puts one newline between blocks where a live selection has a blank line (structure equal otherwise).
   - Whitespace-only code lines are kept as empty lines on ChatGPT (harmless).
 - Live: V12-M1 to V12-M6 (M6 with a code selection confirms ChatGPT indentation on the real site; the fixtures' code was pretty-printed).
+
+## Task 14 (v10 leftovers M1, M8; T6-1; the user's resize note; Batch C): approved (2026-12-22)
+
+- Commit d204887 (plus a comment correction in `resizeTo`, with this note). Implementer and reviewer on Sonnet. Review: spec and quality approved, no Critical or Important findings.
+- Delivered: an IME Escape (isComposing / keyCode 229) never closes the popup or the box (M1); one keydown and one keyup listener on the popup root keep Space, Enter and Escape on the popup's buttons, grip and corner from the page (M8); Escape on a popup button still closes the popup (section 11's box rules and the sticky rule unchanged); after a send, focus goes to the box (T6-1).
+- **The user's resize note was built** (cheap: inside the resize move handler). An unmoved popup above its highlight, made shorter, keeps its bottom edge; its top comes down. Below, beside, moved and growing: unchanged. Remembered-size logic untouched. Two P13 tests changed their expected bottom (166/208 px to 116 px), intent kept.
+- **Deviation from the spec to confirm live:** the spec says the box follows the pointer exactly while the corner is dragged; while shortening above, the corner now drifts from the pointer (the bottom stays). The user's note asked for this. If it feels wrong, the alternative is to follow the pointer while dragging and slide the popup back down to its highlight on release. The spec's resize section (the user's uncommitted edit) should record whichever is kept; the controller does not edit it.
+- Behaviour change: any Escape pressed inside the popup is stopped at the popup root, so page bubble-phase handlers no longer see it (reviewer found nothing relying on it).
+- Minor, deferred:
+  - `keypress` for Space/Enter on popup buttons still reaches the page (the brief named keydown/keyup only; keypress is deprecated and not seen used by the three sites, unverified).
+  - Escape on a non-box control closes the popup even with a draft in the box (unchanged since v10).
+  - The T6-1 test calls `beginFollowUp` directly, not through a Send click.
+  - Not verified in a real browser: the IME Escape, focus after a mouse send, the corner feel.

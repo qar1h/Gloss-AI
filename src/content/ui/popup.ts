@@ -971,7 +971,9 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
 
   /**
    * The reader is resizing it to `box`: while the corner is dragged the box follows the pointer exactly
-   * (its top left stays, its height fixed). A resize alone neither moves it nor keeps it (conflict 12);
+   * (its top left stays, its height fixed), except that an unmoved popup above its highlight, made
+   * shorter, keeps its bottom edge and its top comes down (Task 14, the user's note; the caller builds
+   * that box). A resize alone neither moves it nor keeps it (conflict 12);
    * a moved popup stays moved, at the box's top left. The size is settled and saved when the resize
    * ends (endResize), never here.
    */
