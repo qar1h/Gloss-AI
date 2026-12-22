@@ -14,14 +14,18 @@ const one = { rect: line, lastLine: line };
 const three = { rect: box(100, 200, 700, 260), lastLine: box(100, 240, 420, 260) };
 
 const todaysSpot = (s: { rect: Rect }) => ({ left: s.rect.left, top: s.rect.bottom + BUTTON_GAP });
-const buttonAt = (spot: { left: number; top: number }): Rect => box(spot.left, spot.top, spot.left + button.width, spot.top + button.height);
+const buttonAt = (spot: { left: number; top: number } | null): Rect => {
+  expect(spot).not.toBeNull();
+  return box(spot!.left, spot!.top, spot!.left + button.width, spot!.top + button.height);
+};
 /** The gap between two boxes that do not overlap (the larger of the two axis gaps), or -1 if they overlap. */
 function gap(a: Rect, b: Rect): number {
   const dx = Math.max(b.left - a.right, a.left - b.right);
   const dy = Math.max(b.top - a.bottom, a.top - b.bottom);
   return dx < 0 && dy < 0 ? -1 : Math.max(dx, dy);
 }
-function onScreen(spot: { left: number; top: number }): boolean {
+function onScreen(spot: { left: number; top: number } | null): boolean {
+  if (!spot) return false;
   return (
     spot.left >= 0 && spot.top >= 0 && spot.left + button.width <= viewport.width && spot.top + button.height <= viewport.height
   );
@@ -107,7 +111,52 @@ describe('placeExplainButton', () => {
     expect(placeExplainButton({ rect: lastLine, lastLine }, [], viewport, button)).toEqual({ left: 300, top: 724 });
     // Under a header above the box: below, not above.
     const first = box(300, 82, 500, 103);
-    expect(placeExplainButton({ rect: first, lastLine: first }, [box(300, 109, 400, 140)], viewport, button, band).top).toBe(109);
+    expect(placeExplainButton({ rect: first, lastLine: first }, [box(300, 109, 400, 140)], viewport, button, band)!.top).toBe(109);
+  });
+
+  it("fix round 2 (M6): the last resort is kept inside the band too", () => {
+    // A selection about as tall as the chat box (80..720): no spot fits; today's spot is moved into the band.
+    const tall = box(300, 90, 500, 715);
+    const band = { top: 80, bottom: 720 };
+    const spot = placeExplainButton({ rect: tall, lastLine: box(300, 694, 400, 715) }, [], viewport, button, band);
+    expect(spot).toEqual({ left: 300, top: 720 - button.height });
+  });
+
+  it('fix round 2 (M6): a band too small for the button hides it (null)', () => {
+    const word = box(300, 100, 340, 110);
+    expect(placeExplainButton({ rect: word, lastLine: word }, [], viewport, button, { top: 95, bottom: 115 })).toBeNull();
+  });
+
+  it('fix round 2: nested bands, tightest first: a spot in the tightest band that has one, never covering the words', () => {
+    // A code box (max-height) clipped by the chat box's bottom: what shows of it is 663..720. The word is
+    // at 690..708: no spot fits in 663..720, so the chat box alone (80..720) is tried: above the word.
+    const word = box(300, 690, 360, 708);
+    const bands = [
+      { top: 663, bottom: 720 },
+      { top: 80, bottom: 720 },
+    ];
+    expect(placeExplainButton({ rect: word, lastLine: word }, [], viewport, button, bands)).toEqual({ left: 300, top: 690 - 6 - 28 });
+    // A small code box (300..372) in the middle of the chat: below the word, outside the code box, as on a page with none.
+    const inCode = box(300, 327, 360, 345);
+    const inner = [
+      { top: 300, bottom: 372 },
+      { top: 80, bottom: 720 },
+    ];
+    expect(placeExplainButton({ rect: inCode, lastLine: inCode }, [], viewport, button, inner)).toEqual({ left: 300, top: 351 });
+    // The tightest band wins when it has room.
+    expect(placeExplainButton({ rect: inCode, lastLine: inCode }, [], viewport, button, [{ top: 300, bottom: 400 }, { top: 80, bottom: 720 }])).toEqual({
+      left: 300,
+      top: 351,
+    });
+  });
+
+  it('fix round 2: with nested bands the last resort is clamped into the widest one', () => {
+    const tall = box(300, 90, 500, 715);
+    const bands = [
+      { top: 300, bottom: 372 },
+      { top: 80, bottom: 720 },
+    ];
+    expect(placeExplainButton({ rect: tall, lastLine: box(300, 694, 400, 715) }, [], viewport, button, bands)).toEqual({ left: 300, top: 692 });
   });
 
   it("all blocked → today's spot", () => {
@@ -130,9 +179,9 @@ describe('placeExplainButton', () => {
     expect(placeExplainButton({ rect: top, lastLine: top }, [], viewport, button)).toEqual({ left: 300, top: 18 + BUTTON_GAP });
     // Left and right edges: kept inside the window's margin.
     const left = box(-40, 200, 60, 220);
-    expect(placeExplainButton({ rect: left, lastLine: left }, [], viewport, button).left).toBe(VIEWPORT_MARGIN);
+    expect(placeExplainButton({ rect: left, lastLine: left }, [], viewport, button)!.left).toBe(VIEWPORT_MARGIN);
     const right = box(1150, 200, 1195, 220);
-    expect(placeExplainButton({ rect: right, lastLine: right }, [], viewport, button).left).toBe(
+    expect(placeExplainButton({ rect: right, lastLine: right }, [], viewport, button)!.left).toBe(
       viewport.width - VIEWPORT_MARGIN - button.width,
     );
     // A chip as well, at each edge: every result is on screen.
@@ -146,7 +195,7 @@ describe('placeExplainButton', () => {
     const tall = box(300, -50, 500, 900);
     const spot = placeExplainButton({ rect: tall, lastLine: box(300, 880, 400, 900) }, [], viewport, button);
     expect(onScreen(spot)).toBe(true);
-    expect(spot.left).toBe(300);
+    expect(spot!.left).toBe(300);
   });
 });
 

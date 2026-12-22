@@ -12,8 +12,8 @@
 // flips), on a scroll anywhere (one capture, passive listener on `document`, the popup's pattern from
 // Task 10), and on a window or visualViewport resize (a zoom fires `resize`). It hides while the
 // selection is off screen and comes back when it returns. Off screen is outside the window OR outside
-// the visible area of the selection's nearest scrolling container (fix round 1, M2: words scrolled under
-// a site's header or composer). A range that collapsed or whose words left the page (a re-render, a chat
+// what the selection's vertically scrolling containers show (the intersection of their areas; fix rounds
+// 1 and 2, M2, M5: words scrolled under a site's header or composer, or out of an inner code block). A range that collapsed or whose words left the page (a re-render, a chat
 // switch, which fire no selectionchange) can never come back, so that is a full hide (fix round 1, M1).
 // Everything is let go when it hides. It never scrolls the page or touches the selection.
 
@@ -24,7 +24,7 @@ import { readAnchor } from './anchorRects';
 import { placeExplainButton } from './buttonPlacement';
 import { whereIs } from './follow';
 import { viewportSize, type Rect } from './placement';
-import { nearestScroller, outsideScroller, scrollerArea } from './scrollClip';
+import { nestedBands, outsideBand, scrollingAncestors } from './scrollClip';
 
 const STYLE = `
   .explain-button {
@@ -124,7 +124,7 @@ export async function createExplainButton(
   ui.mount();
 
   /** The selection shown for, while the button is shown (also while it waits off screen). */
-  let kept: { range: Range; rect: Rect; scroller: Element | null } | null = null;
+  let kept: { range: Range; rect: Rect; scrollers: Element[] } | null = null;
   let size = FALLBACK_SIZE;
   let frame: number | null = null;
   let stopWatching: (() => void) | null = null;
@@ -138,8 +138,10 @@ export async function createExplainButton(
     }
     const anchor = readAnchor(kept.range, null) ?? (first ? { rect: kept.rect, lastLine: kept.rect } : null);
     const viewport = viewportSize(document, window);
-    const area = scrollerArea(kept.scroller);
-    if (!anchor || whereIs(anchor.rect, viewport) !== 'on' || outsideScroller(anchor.rect, area)) {
+    // What all the scrollers show (bands[0]), then wider ones for placing the button (M5, fix round 2).
+    const bands = nestedBands(kept.scrollers);
+    const band = bands[0] ?? null;
+    if (!anchor || whereIs(anchor.rect, viewport) !== 'on' || outsideBand(anchor.rect, band)) {
       // Off screen (the window or its scroller's visible area) or no size: hidden, back when it can be placed.
       buttonEl.classList.remove('visible');
       return;
@@ -148,7 +150,11 @@ export async function createExplainButton(
     const width = buttonEl.offsetWidth;
     const height = buttonEl.offsetHeight;
     if (typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0) size = { width, height };
-    const spot = placeExplainButton(anchor, chips(), viewport, size, area);
+    const spot = placeExplainButton(anchor, chips(), viewport, size, bands);
+    if (!spot) {
+      buttonEl.classList.remove('visible'); // no room for it in what shows (M6): hidden, not drawn over the site
+      return;
+    }
     buttonEl.style.top = `${spot.top}px`;
     buttonEl.style.left = `${spot.left}px`;
   }
@@ -210,7 +216,7 @@ export async function createExplainButton(
       const { top, bottom, left, right } = selection.rect;
       const range = selection.range.cloneRange();
       // Looked up once per selection (M2), not per frame.
-      kept = { range, rect: { top, bottom, left, right }, scroller: nearestScroller(range.startContainer) };
+      kept = { range, rect: { top, bottom, left, right }, scrollers: scrollingAncestors(range.startContainer) };
       stopWatching ??= watch();
       place(true);
     },

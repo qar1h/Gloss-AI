@@ -9,8 +9,12 @@
 // where the Gemini app's chip flips), it tries beside each chip in the same two rows, below first:
 // right of it, then left of it. When still none is, or the site shows no chip, it goes to today's spot.
 // Sideways it is always kept inside the window's margin. A chip can only ever move the button: nothing
-// else reads it. Fix round 1 (M2): given the visible area of the selection's scroller (`band`), a spot must
-// also lie inside it, so the button is not drawn over a header or composer outside that box.
+// else reads it. Fix round 1 (M2): given what the selection's scrollers show (`band`), a spot must also lie
+// inside it, so the button is not drawn over a header or composer outside that box. Fix round 2 (M6): the
+// last resort is kept inside the band too, and when the band (or the window) is too short to hold the
+// button at all there is no spot (null): the button hides rather than cover the site. Nested scrollers
+// give a list of bands, tightest first (scrollClip.ts, nestedBands): the spots are tried in each band in
+// turn, and the last resort is kept inside the widest.
 
 import { VIEWPORT_MARGIN, type Rect } from './placement';
 
@@ -18,6 +22,12 @@ import { VIEWPORT_MARGIN, type Rect } from './placement';
 export const BUTTON_GAP = 6;
 /** The least room left between the button and a site's chip. */
 export const CHIP_GAP = 4;
+
+/** A vertical stretch of the window (a scroller's visible area). */
+export interface Band {
+  top: number;
+  bottom: number;
+}
 
 export interface ButtonSpot {
   left: number;
@@ -41,8 +51,8 @@ export function placeExplainButton(
   chips: readonly Rect[],
   viewport: { width: number; height: number },
   button: { width: number; height: number },
-  band: { top: number; bottom: number } | null = null,
-): ButtonSpot {
+  band: Band | readonly Band[] | null = null,
+): ButtonSpot | null {
   const { rect, lastLine } = selection;
   const clampLeft = (left: number): number =>
     Math.max(VIEWPORT_MARGIN, Math.min(left, viewport.width - VIEWPORT_MARGIN - button.width));
@@ -67,13 +77,21 @@ export function placeExplainButton(
     right: spot.left + button.width,
     bottom: spot.top + button.height,
   });
-  const lowest = Math.max(0, band?.top ?? 0);
-  const highest = Math.min(viewport.height, band?.bottom ?? viewport.height);
-  const inWindow = (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
-  const free = candidates.find((spot) => inWindow(spot) && !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP)));
-  if (free) return free;
-  // Every spot blocked or off screen: today's spot, kept inside the window.
-  return { left: today.left, top: Math.max(0, Math.min(today.top, viewport.height - button.height)) };
+  const bands: readonly (Band | null)[] = band === null ? [null] : 'top' in band ? [band] : band.length ? band : [null];
+  const limits = (b: Band | null) => ({
+    lowest: Math.max(0, b?.top ?? 0),
+    highest: Math.min(viewport.height, b?.bottom ?? viewport.height),
+  });
+  for (const b of bands) {
+    const { lowest, highest } = limits(b);
+    const fits = (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
+    const free = candidates.find((spot) => fits(spot) && !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP)));
+    if (free) return free;
+  }
+  // Every spot blocked or off screen: today's spot, kept inside the window and the widest band.
+  const { lowest, highest } = limits(bands[bands.length - 1] ?? null);
+  if (highest - lowest < button.height) return null;
+  return { left: today.left, top: Math.max(lowest, Math.min(today.top, highest - button.height)) };
 }
 
 /**

@@ -428,6 +428,106 @@ describe('the button keeps clear of the site chip and follows the selection (v12
     }
   });
 
+  it('fix round 2 (I1, M5): a 1 px sideways-only block is skipped, and an inner code scroller is clipped by the chat box', () => {
+    reset();
+    const chat = doc.createElement('div');
+    const pre = doc.createElement('pre'); // sideways only: overflow-y computes to auto, 1 px of rounding
+    const code = doc.createElement('div'); // a real vertical scroller (max-height)
+    const p = doc.createElement('p');
+    p.textContent = 'words';
+    const q = doc.createElement('span');
+    q.textContent = 'code words';
+    pre.append(p);
+    code.append(q);
+    chat.append(pre, code);
+    doc.body.append(chat);
+    const area = (top: number, height: number) => ({
+      clientHeight: { value: height },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top, bottom: top + height, left: 0, right: 800, width: 800, height }) },
+    });
+    Object.defineProperties(chat, { scrollHeight: { value: 3000 }, ...area(80, 640) });
+    Object.defineProperties(pre, { scrollHeight: { value: 77 }, ...area(300, 76) });
+    const codeTop = { value: 400 };
+    Object.defineProperties(code, {
+      scrollHeight: { value: 900 },
+      clientHeight: { value: 200 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: codeTop.value, bottom: codeTop.value + 200, left: 0, right: 800, width: 800, height: 200 }) },
+    });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const before = g.getComputedStyle;
+    const scrolling = new Set<unknown>([chat, pre, code]);
+    g.getComputedStyle = (e: Element) => ({ overflowY: scrolling.has(e) ? 'auto' : 'visible' });
+    try {
+      // The last line of the sideways block (300..376): below the word, as on a page with no band.
+      fake.container = p.firstChild;
+      fake.at = { top: 350, bottom: 371, left: 300, right: 500 };
+      button.show(sel(), 'light');
+      expect(top()).toBe('377px');
+      // Scrolled under the composer (the chat box ends at 720): hidden.
+      fake.at = { top: 730, bottom: 751, left: 300, right: 500 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(false);
+
+      // Words in the inner code scroller; it has moved partly under the composer (only 600..720 shows).
+      fake.container = q.firstChild;
+      codeTop.value = 600;
+      fake.at = { top: 680, bottom: 701, left: 300, right: 500 };
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      // Below (707..735) would be over the composer (the band is 600..720): above, inside the band.
+      expect(top()).toBe(`${680 - 6 - 28}px`);
+      // The code box at 600..800 now clipped to 690..720 by the chat box: no room in it, so the chat box
+      // alone decides: above the words (over the code line above), never on the words themselves.
+      codeTop.value = 690;
+      fake.at = { top: 700, bottom: 718, left: 300, right: 500 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(true);
+      expect(top()).toBe(`${700 - 6 - 28}px`);
+    } finally {
+      g.getComputedStyle = before;
+      chat.remove();
+    }
+  });
+
+  it('fix round 2 (M5): words still inside an inner scroller but under the composer are hidden', () => {
+    reset();
+    const chat = doc.createElement('div');
+    const code = doc.createElement('div');
+    const q = doc.createElement('span');
+    q.textContent = 'code words';
+    code.append(q);
+    chat.append(code);
+    doc.body.append(chat);
+    Object.defineProperties(chat, {
+      scrollHeight: { value: 3000 },
+      clientHeight: { value: 640 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: 80, bottom: 720, left: 0, right: 800, width: 800, height: 640 }) },
+    });
+    Object.defineProperties(code, {
+      scrollHeight: { value: 900 },
+      clientHeight: { value: 200 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: 650, bottom: 850, left: 0, right: 800, width: 800, height: 200 }) },
+    });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const before = g.getComputedStyle;
+    g.getComputedStyle = (e: Element) => ({ overflowY: e === (chat as unknown) || e === (code as unknown) ? 'auto' : 'visible' });
+    try {
+      fake.container = q.firstChild;
+      fake.at = { top: 760, bottom: 781, left: 300, right: 500 }; // inside the code block's area, under the composer
+      button.show(sel(), 'light');
+      expect(visible()).toBe(false);
+    } finally {
+      g.getComputedStyle = before;
+      chat.remove();
+    }
+  });
+
   it('a resize or zoom places it again (V12-B6)', () => {
     reset();
     button.show(sel(), 'light');
