@@ -1152,7 +1152,16 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       // Down to the chrome with its context line in full, or what is left of the window under its top.
       const limits = resizeLimits(viewport, measureChrome().chrome);
       const minHeight = Math.max(limits.minHeight, Math.min(limits.fullHeight, viewport.height - EDGE_MARGIN - from.top));
-      resizeTo(resizeBox(from, from.right - from.left + dx, from.bottom - from.top + dy, viewport, minHeight));
+      const resized = resizeBox(from, from.right - from.left + dx, from.bottom - from.top + dy, viewport, minHeight);
+      // Shortened while above its highlight (and not moved): the bottom edge stays where it was and the
+      // top follows the height, so no gap opens between it and the highlight (the reader's resize note).
+      // Taller, below, beside, or moved: the top stays, as before.
+      const shorter = resized.bottom - resized.top < from.bottom - from.top;
+      resizeTo(
+        shorter && placement?.mode === 'above' && !moved
+          ? { ...resized, top: from.bottom - (resized.bottom - resized.top), bottom: from.bottom }
+          : resized,
+      );
     }
   }
 
@@ -1504,8 +1513,37 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     // With text: nothing, the draft is kept.
   }
 
-  /** "/" while focus is in the popup (a key event's target is the focused element) opens the box or moves into it. */
+  /** A key of an input method's composition (an Escape that cancels it, an Enter that commits it) is never ours (M1). */
+  function composing(event: KeyboardEvent): boolean {
+    return event.isComposing || event.keyCode === 229;
+  }
+
+  /**
+   * One keydown listener on the popup root (M1, M8). Escape from anywhere in the popup (the box and the
+   * Send arrow handle their own first, per section 11) closes it, and the page never sees it; Space and
+   * Enter on a popup button are for the popup only. The buttons' own behaviour is untouched: nothing is
+   * prevented here, only stopped from going on to the page.
+   */
   function onPopupKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      if (!composing(event)) close();
+      return;
+    }
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.stopPropagation();
+      return;
+    }
+    onSlash(event);
+  }
+
+  /** The key's release: the page's shortcuts listen for it too (M8). */
+  function onPopupKeyUp(event: KeyboardEvent): void {
+    if (event.key === ' ' || event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
+  }
+
+  /** "/" while focus is in the popup (a key event's target is the focused element) opens the box or moves into it. */
+  function onSlash(event: KeyboardEvent): void {
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     if (!askEl || !composerEl || !inputEl || event.target === inputEl) return;
     if (askEl.hidden && composerEl.hidden) return; // nothing to open yet
@@ -1536,7 +1574,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || composing(event)) return;
     if (isKept() && !escapeIsForPopup(event)) return;
     close();
   }
@@ -1615,6 +1653,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       popup.setAttribute('tabindex', '-1');
       popup.addEventListener('focusin', onFocusIn);
       popup.addEventListener('keydown', onPopupKeyDown);
+      popup.addEventListener('keyup', onPopupKeyUp);
       popup.addEventListener('click', onPopupClick);
       // Task 9: the pointer is captured by the header (or the corner) during a press, so its moves and
       // its end bubble here. The click that ends a drag lands on the capturing element, and is swallowed
@@ -1769,7 +1808,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       input.setAttribute('aria-label', 'Ask a follow-up question');
       input.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
-          onBoxEscape();
+          if (!composing(event)) onBoxEscape();
         } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
           submit();
@@ -1796,7 +1835,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       sendButton.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
         event.stopPropagation();
-        onBoxEscape();
+        if (!composing(event)) onBoxEscape();
       });
 
       composer.append(input, sendButton);
@@ -2081,6 +2120,9 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       sentAny = true; // the box stays for the rest of this popup
       if (inputEl && (!options?.retry || inputEl.value.trim() === question.trim())) inputEl.value = '';
       updateSend();
+      // The Send arrow just went disabled and may have held focus (a mouse send): the box has it, so the
+      // next keys are not the page's (T6-1). The box stays open after a send.
+      if (inputEl && composerEl && !composerEl.hidden) inputEl.focus({ preventScroll: true });
       const questionEl = document.createElement('div');
       questionEl.className = 'popup-question';
       questionEl.textContent = question;

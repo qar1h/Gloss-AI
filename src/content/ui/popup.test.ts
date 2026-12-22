@@ -3038,9 +3038,40 @@ describe('popup — moving and resizing (Task 9)', () => {
 
     it('made shorter: its bottom edge stays where it was let go', () => {
       openAbove();
-      drag(handle(), 468, 682, 0, -50); // the box is 384-634
-      expect(position()).toEqual({ left: '50px', top: '', bottom: '166px' });
+      drag(handle(), 468, 682, 0, -50); // the box is 384-684 and 50 shorter
+      // Shortened above its highlight: the bottom edge stays at 684, the top follows (the reader's resize note).
+      expect(position()).toEqual({ left: '50px', top: '', bottom: '116px' });
       expect(popupEl().style.maxHeight).toBe('250px');
+    });
+
+    it('while shortening above, the bottom edge stays at 684 to the px, the top follows', () => {
+      openAbove();
+      pointer(handle(), 'pointerdown', 468, 682);
+      pointer(handle(), 'pointermove', 468, 632); // 50 up
+      expect(popupEl().style.height).toBe('250px');
+      expect(popupEl().style.top).toBe('434px'); // 684 - 250
+      pointer(handle(), 'pointerup', 468, 632);
+    });
+
+    it('shortened below its highlight, the top stays', () => {
+      popupHeight(300);
+      popup.open({ anchor: at(100, 120) }, handlers(), view());
+      expect(popupEl().getAttribute('data-placement')).toBe('below');
+      pointer(handle(), 'pointerdown', 468, 424);
+      pointer(handle(), 'pointermove', 468, 374);
+      expect(popupEl().style.top).toBe('126px');
+      expect(popupEl().style.height).toBe('250px');
+      pointer(handle(), 'pointerup', 468, 374);
+    });
+
+    it('shortened after being moved, the top stays', () => {
+      openAbove();
+      drag(header(), 100, 400, 100, 20);
+      pointer(handle(), 'pointerdown', 568, 702);
+      pointer(handle(), 'pointermove', 568, 652);
+      expect(popupEl().style.top).toBe('404px');
+      expect(popupEl().style.height).toBe('250px');
+      pointer(handle(), 'pointerup', 568, 652);
     });
 
     it('never past the window\'s top: its height is what is left above its bottom edge', () => {
@@ -3105,7 +3136,7 @@ describe('popup — moving and resizing (Task 9)', () => {
     pointer(handle(), 'pointerup', 400, 590);
     expect(popupEl().getAttribute('data-placement')).toBe('above');
     expect(Number.parseFloat(popupEl().style.maxHeight)).toBe(2 + 240 + 80); // the thread's minimum
-    expect(position()).toEqual({ left: '50px', top: '', bottom: '208px' }); // where it was let go: 800 - 592
+    expect(position()).toEqual({ left: '50px', top: '', bottom: '116px' }); // shortened above: the bottom edge stays at 684 (800 - 684)
   });
 
   // G3 fix round 1 (I1, M1). linkedom has no layout, so this is the footer as Chromium draws it in a 280 px
@@ -3851,5 +3882,141 @@ describe('popup — following the highlight on scroll (Task 10)', () => {
     runFrames();
     expect(popupEl().getAttribute('data-placement')).toBe('below');
     expect(reads).toBe(1);
+  });
+});
+
+// ---- v12 Task 14: v10 leftovers M1 (IME Escape), M8 (keys on the popup's buttons), T6-1 ------------
+
+describe('popup — keys (v12 Task 14)', () => {
+  const simplifyButton = () => container.querySelector('.popup-simpler') as HTMLElement;
+  const closeX = () => container.querySelector('.popup-close') as HTMLElement;
+  const gripEl = () => container.querySelector('.popup-grip') as HTMLElement;
+  const cornerEl = () => container.querySelector('.popup-resize') as HTMLElement;
+
+  /** The page's listeners on `type`, for the keys of one test. */
+  function onPage(type: 'keydown' | 'keyup', act: () => void): string[] {
+    const heard: string[] = [];
+    const listener = (event: Event) => void heard.push((event as KeyboardEvent).key);
+    doc.addEventListener(type, listener);
+    try {
+      act();
+    } finally {
+      doc.removeEventListener(type, listener);
+    }
+    return heard;
+  }
+
+  it('Escape during IME composition does not close the popup or the box', () => {
+    explained(); // box open, empty, nothing sent: a plain Escape would close the box
+    fire(input(), 'keydown', { key: 'Escape', isComposing: true });
+    expect(footerMode()).toBe('box');
+    fire(input(), 'keydown', { key: 'Escape', keyCode: 229 });
+    expect(footerMode()).toBe('box');
+    expect(closed).toBe(0);
+    // With a draft, and on the Send arrow, and on a header button, and on the page.
+    type('why?');
+    fire(input(), 'keydown', { key: 'Escape', isComposing: true });
+    fire(send(), 'keydown', { key: 'Escape', isComposing: true });
+    fire(simplifyButton(), 'keydown', { key: 'Escape', isComposing: true });
+    fire(doc.body, 'keydown', { key: 'Escape', isComposing: true });
+    expect(closed).toBe(0);
+    expect(popupEl().classList.contains('visible')).toBe(true);
+    expect(input().value).toBe('why?');
+    // An empty box that was sent from (Escape would close the popup): composing still does not.
+    popup.beginFollowUp('why?');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+    fire(input(), 'keydown', { key: 'Escape', isComposing: true });
+    expect(closed).toBe(0);
+  });
+
+  it('Space and Enter on Simplify, Send, ×, Ask a follow-up, the grip and the corner do not reach the page', () => {
+    explained(undefined, false);
+    type('');
+    for (const type of ['keydown', 'keyup'] as const) {
+      const heard = onPage(type, () => {
+        for (const key of [' ', 'Enter']) {
+          for (const el of [simplifyButton(), send(), closeX(), askButton(), gripEl(), cornerEl()]) fire(el, type, { key });
+        }
+      });
+      expect(heard).toEqual([]);
+    }
+    expect(popupEl().classList.contains('visible')).toBe(true); // a bare key event activates nothing here
+  });
+
+  it('keys outside the popup are still the page\'s', () => {
+    explained(undefined, false);
+    const heard = onPage('keydown', () => fire(doc.body, 'keydown', { key: 'Enter' }));
+    expect(heard).toEqual(['Enter']);
+  });
+
+  it('a button still activates on its own click, and Enter in the box still sends, Shift+Enter does not', () => {
+    explained(undefined, false);
+    simplifyButton().click();
+    askButton().click();
+    type('why?');
+    fire(input(), 'keydown', { key: 'Enter', shiftKey: true });
+    expect(asked).toEqual([]);
+    fire(input(), 'keydown', { key: 'Enter' });
+    expect(asked).toEqual(['why?']);
+  });
+
+  it('keyup of Escape on the popup does not reach the page either', () => {
+    explained(undefined, false);
+    const heard = onPage('keyup', () => fire(simplifyButton(), 'keyup', { key: 'Escape' }));
+    expect(heard).toEqual([]);
+  });
+
+  it('Escape on a popup button still closes the popup, and the page never sees it', () => {
+    explained(undefined, false);
+    const heard = onPage('keydown', () => fire(simplifyButton(), 'keydown', { key: 'Escape' }));
+    expect(closed).toBe(1);
+    expect(heard).toEqual([]);
+  });
+
+  it('Escape on Ask a follow-up, the grip and × closes the popup', () => {
+    for (const el of [askButton, gripEl, closeX]) {
+      explained(undefined, false);
+      fire(el(), 'keydown', { key: 'Escape' });
+      expect(popupEl().classList.contains('visible')).toBe(false);
+    }
+  });
+
+  it('Escape in an empty never-sent box closes only the box; with text it stays', () => {
+    explained();
+    fire(input(), 'keydown', { key: 'Escape' });
+    expect(closed).toBe(0);
+    expect(footerMode()).toBe('button');
+    askButton().click();
+    type('draft');
+    fire(input(), 'keydown', { key: 'Escape' });
+    expect(footerMode()).toBe('box');
+    expect(closed).toBe(0);
+  });
+
+  it('a kept popup ignores a page Escape but an Escape on its button still closes it', () => {
+    explained();
+    type('draft'); // typed: kept
+    const pageBox = doc.createElement('input');
+    doc.body.append(pageBox as never);
+    fire(pageBox, 'keydown', { key: 'Escape' });
+    fire(doc.body, 'keydown', { key: 'Escape', defaultPrevented: true });
+    expect(closed).toBe(0);
+    fire(simplifyButton(), 'keydown', { key: 'Escape' });
+    expect(closed).toBe(1);
+    pageBox.remove();
+  });
+
+  it('T6-1: after a click on Send the box has focus (the arrow just went disabled)', () => {
+    explained();
+    type('why?');
+    const calls = focusCalls(() => {
+      send().click();
+      popup.beginFollowUp('why?'); // what onAsk's caller does
+    });
+    expect(asked).toEqual(['why?']);
+    expect(calls).toContain('popup-input');
+    expect(calls[calls.length - 1]).toBe('popup-input');
+    expect(footerMode()).toBe('box'); // the box stays open after a send
   });
 });
