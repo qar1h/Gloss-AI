@@ -170,7 +170,7 @@ describe('predictSelectionChipRects (round P)', () => {
     const last = line(100, 240, 420, 260);
     expect(chatgpt.predictSelectionChipRects!({ firstLine: first, lastLine: last })).toEqual([
       line(276, 162, 494, 192),
-      line(276, 268, 494, 298),
+      line(276, 269, 494, 299),
     ]);
   });
 
@@ -198,7 +198,7 @@ describe('ChatGPT late chip, placed through the real prediction (fix round 3)', 
         current,
       });
     const realChip = (where: 'above' | 'below', dx: number) => {
-      const top = where === 'above' ? lines[0]!.top - 38 : lines[2]!.bottom + 8;
+      const top = where === 'above' ? lines[0]!.top - 38 : lines[2]!.bottom + 9;
       return box(400 + dx, top, 400 + dx + 170, top + 30);
     };
 

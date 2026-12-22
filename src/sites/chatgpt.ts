@@ -68,13 +68,14 @@ const DOM_CONVERSATION_ID = '[data-chatgpt-selection-conversation-id]';
  */
 const SELECTION_CHIP = '.z-floating-chat-annotation [role="presentation"]';
 /**
- * Where that chip may show up, measured live (plan, Task P2: about 170 x 30, left-aligned to the selection
- * start, about 38 px above the first selected line, appearing ~320 ms after mouseup) and seen again in the
- * round P re-test, 1-2 s late and BELOW the selection. Only a prediction, so the Explain button can be placed
- * where the chip will not come; a wrong guess only moves the button.
+ * Where that chip shows up. All three numbers were measured live on 2026-12-23 (1536x695): its left edge is
+ * exactly the selection's start x; by default it sits ABOVE, 8 px above the first selected line (38 px for
+ * its top, 30 tall, about 170 wide); it flips BELOW only when there is no room above, 9 px under the last
+ * line. It arrives 1-2 s after the selection. Only a prediction, so the Explain button can be placed where
+ * the chip will not come; a wrong guess only moves the button.
  */
-const CHIP_PREDICTION = { width: 170, height: 30, above: 38, below: 8 };
-/** Each predicted area is this much wider on BOTH sides: whether the chip is exactly left-aligned to the selection start is unmeasured. */
+const CHIP_PREDICTION = { width: 170, height: 30, above: 38, below: 9 };
+/** Each predicted area is this much wider on BOTH sides, kept on purpose as slack for sub-pixel and font differences. */
 const CHIP_X_MARGIN = 24;
 // A brand-new chat, until the page is reloaded (fixtures/chatgpt-new-chat.html, 2026-12-08): every id
 // in its tree is `local-chatgpt:<uuid>`, made up by the page, while the URL already shows the real
