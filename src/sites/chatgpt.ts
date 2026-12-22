@@ -546,7 +546,7 @@ export const chatgptAdapter: SiteAdapter = {
     let why: string;
     if (isWriting(turnEl)) why = 'This message is still being written. Try again when it has finished.';
     else if (!view) why = "The messages above this one are still being written, so it can't be placed yet. Try again when they have finished.";
-    else if (!view.recognized) why = "I can't read this message: it has more than one answer body, a layout I don't understand yet.";
+    else if (!view.recognized) why = 'This turn shows more than one ChatGPT answer to choose from. Pick one first, then try again.';
     else why = "I can't read this part of the chat (an unfamiliar message layout). It may be an answer in a layout I haven't seen yet.";
 
     // Structure only, never text: enough to capture the layout as a fixture and teach the adapter.

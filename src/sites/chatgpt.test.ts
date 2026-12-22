@@ -462,7 +462,9 @@ describe('chatgptAdapter.explainBlockedReason: a selection the adapter cannot re
 
   it('says so for a turn with more than one answer body, which it will not guess between', () => {
     show(nextChat(), [turn('b', { assistantRenderers: 2 })]);
-    expect(reason(q('[data-dil-message-id] p'))).toMatch(/more than one answer/);
+    expect(reason(q('[data-dil-message-id] p'))).toBe(
+      'This turn shows more than one ChatGPT answer to choose from. Pick one first, then try again.',
+    );
   });
 
   it('says a message is still being written, and that messages after it have to wait', () => {
