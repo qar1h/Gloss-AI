@@ -1103,3 +1103,23 @@ describe('chatgptAdapter: a selection across blocks (v12 Task 13, fix round 2)',
     expect(adapter.getParagraphAround(range)).toBe('Intro words');
   });
 });
+
+describe('chatgptAdapter: the learning widget in a cross-block selection (fix round 3)', () => {
+  const mathHtml = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-code-math-table.html'), 'utf8');
+  it('no caption, slider or button text reaches <paragraph> or <highlight>; the widget formula stays as TeX', () => {
+    const doc = loadDom(mathHtml, '/c/6b17db6d-5608-83e8-b1ce-e12641164693');
+    const answer = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const all: Text[] = [];
+    const walker = doc.createTreeWalker(answer, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) all.push(n as Text);
+    const range = { startContainer: all[0]!, startOffset: 0, endContainer: all.at(-1)!, endOffset: all.at(-1)!.data.length, commonAncestorContainer: answer, toString: () => '' } as unknown as Range;
+    for (const out of [adapter.getParagraphAround(range), adapter.getFormulaHighlight!(range)!]) {
+      expect(out).not.toContain('Positive discriminant');
+      expect(out).not.toContain('Give feedback');
+      expect(out).not.toContain('b^2-4ac=1>0');
+      expect(out).not.toContain('x_1=1');
+      expect(out).not.toMatch(/^\$\$[abc]\$\$$/m);
+      expect(out).toContain('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
+    }
+  });
+});

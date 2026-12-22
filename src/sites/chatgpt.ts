@@ -42,7 +42,10 @@ import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequ
 const MIXED = {
   glyphs: '.katex-html',
   // A citation pill, and a code block's header (language label, Run, Copy): the reader leaves both out.
-  leaveOut: (node: Text) => inCitation(node) || inExcludedChrome(node),
+  // The learning widget's live parts (captions, sliders, buttons) are left out as the reader leaves them
+  // out; its own formula is read. No widget marker is written: it is the reader's note for a message, not
+  // words the user selected.
+  leaveOut: (node: Text) => inCitation(node) || inExcludedChrome(node) || widgetPartAt(node) === 'unread',
   verbatim: '.cm-content, pre, code',
   blankLines: '.cm-content .cm-line',
 };
