@@ -45,16 +45,20 @@ const COPY: Record<Exclude<GeminiErrorKind, 'quota'>, ErrorCopy> = {
   },
   'bad-model': { sentence: "The Gemini API doesn't know the model set in settings. Pick a current one.", action: 'open-settings' },
   'bad-request': { sentence: "The Gemini API couldn't handle this request. Details are in the console.", action: 'retry' },
-  server: { sentence: 'The Gemini API is having trouble right now. Try again in a moment.', action: 'retry' },
+  // Round S: the sentence names it as temporary (a 5xx before or inside the stream).
+  server: { sentence: 'The Gemini API had a temporary problem. Try again in a moment.', action: 'retry' },
   blocked: { sentence: 'The Gemini API declined to explain this passage (its safety filter).', action: null },
   offline: { sentence: "Couldn't reach the Gemini API. Check your internet connection.", action: 'retry' },
-  timeout: { sentence: 'The Gemini API took too long to answer.', action: 'retry' },
+  timeout: { sentence: 'The Gemini API took too long to answer (a temporary problem). Try again.', action: 'retry' },
   'connection-lost': { sentence: 'Lost the connection to the extension. Reload this tab and try again.', action: null },
   // The extension context is gone: nothing that needs the background (Open settings) can work.
   'extension-updated': { sentence: 'Gloss-AI was updated. Reload this tab to keep using it.', action: null },
   'no-text': { sentence: 'The Gemini API sent back an empty answer.', action: 'retry' },
   // Batch A fix: an answer that ended without the API's STOP is never shown as finished (item 1).
   'cut-short': { sentence: 'The answer was cut short.', action: 'retry' },
+  // Round S: no finishReason and no error payload, or a body read that failed while online: most likely
+  // a connection or temporary problem (the model itself stopping early always sends a finishReason).
+  'stream-dropped': { sentence: 'The answer stopped early (a connection or temporary problem). Try again.', action: 'retry' },
   // Batch A fix, item 6: a local failure before the Gemini API was called (settings, prepare, the index).
   'prepare-failed': { sentence: 'Something went wrong while preparing the explanation.', action: 'retry' },
   unknown: { sentence: 'Something went wrong calling the Gemini API. Details are in the console.', action: 'retry' },

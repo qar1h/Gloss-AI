@@ -329,7 +329,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const TIMEOUT_SENTENCE = 'The Gemini API took too long to answer.';
+const TIMEOUT_SENTENCE = 'The Gemini API took too long to answer (a temporary problem). Try again.';
+const SERVER_SENTENCE = 'The Gemini API had a temporary problem. Try again in a moment.';
+const DROPPED_SENTENCE = 'The answer stopped early (a connection or temporary problem). Try again.';
 const QUOTA_SENTENCE =
   "Too many requests to the Gemini API. Try again in a minute; if it keeps happening, today's free quota may be used up.";
 const UPDATED_SENTENCE = 'Gloss-AI was updated. Reload this tab to keep using it.';
@@ -859,6 +861,25 @@ describe('startExplainSession — raw details never reach the popup (ruling 5)',
 
 
 // ---- Batch A fix round -----------------------------------------------------------------------------
+
+describe('startExplainSession — an error inside the stream (round S)', () => {
+  it('a server error after some text shows the temporary-problem banner with Try again, and nothing is marked finished', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.chunk('Some text. ');
+    harness.ports[0]!.fail('server');
+    expect(after('appendChunk:Some text. ')).toContain(`banner:top:${SERVER_SENTENCE}|Try again`);
+    expect(log).not.toContain('markDone');
+  });
+
+  it('a dropped stream shows its own sentence with Try again', async () => {
+    harness = start();
+    await flush();
+    harness.ports[0]!.chunk('Some text. ');
+    harness.ports[0]!.fail('stream-dropped');
+    expect(after('appendChunk:Some text. ')).toContain(`banner:top:${DROPPED_SENTENCE}|Try again`);
+  });
+});
 
 describe('startExplainSession — an answer cut short (batch A fix, item 1)', () => {
   it('a fresh Explain: the banner with Try again replaces the partial text; nothing is marked finished', async () => {

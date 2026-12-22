@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createGeminiProvider } from './gemini';
+import { createGeminiProvider, emptyStreamStats, streamEndLine, streamVerdict } from './gemini';
 import { GeminiApiError } from './geminiErrors';
 
 const BODY_400_KEY = readFileSync(
@@ -208,11 +208,11 @@ describe('createGeminiProvider — a stream is complete only on STOP (batch A fi
     expect(expectKind(error, 'cut-short').detail).toContain('MAX_TOKENS');
   });
 
-  it('text, then the body ends with no finishReason: cut-short', async () => {
+  it('text, then the body ends with no finishReason: stream-dropped (round S)', async () => {
     stubFetch(sse(text('The highlighted fragment—')));
     const { chunks, error } = await collect();
     expect(chunks).toEqual(['The highlighted fragment—']);
-    expect(expectKind(error, 'cut-short').detail).toMatch(/no finishReason/i);
+    expect(expectKind(error, 'stream-dropped').detail).toMatch(/no finishReason/i);
   });
 
   it('the stream cut mid-chunk (the last event is half a JSON line, then the end): cut-short', async () => {
@@ -221,12 +221,12 @@ describe('createGeminiProvider — a stream is complete only on STOP (batch A fi
     stubFetch(() => rawBody(whole, half));
     const { chunks, error } = await collect();
     expect(chunks).toEqual(['First part. ']);
-    expectKind(error, 'cut-short');
+    expectKind(error, 'stream-dropped');
   });
 
   it('an unparsable event in the middle is cut-short even when STOP came later (text may be missing)', async () => {
     stubFetch(() => rawBody(`data: ${JSON.stringify(text('A '))}\n\n`, 'data: {"candidates": [\n\n', `data: ${JSON.stringify(last('B'))}\n\n`));
-    expectKind((await collect()).error, 'cut-short');
+    expectKind((await collect()).error, 'cut-short'); // a reason (STOP) was seen, so not a drop
   });
 
   it('STOP on the same payload as the last text: complete', async () => {
@@ -260,11 +260,11 @@ describe('createGeminiProvider — a stream is complete only on STOP (batch A fi
     expectKind((await collect()).error, 'no-text');
   });
 
-  it('the newer delta shape has no end marker: a delta stream without STOP is cut-short (no invented end)', async () => {
+  it('the newer delta shape has no end marker: a delta stream without STOP is stream-dropped (no invented end)', async () => {
     stubFetch(sse({ delta: { type: 'text', text: 'Hi' } }));
     const { chunks, error } = await collect();
     expect(chunks).toEqual(['Hi']);
-    expectKind(error, 'cut-short');
+    expectKind(error, 'stream-dropped');
   });
 
   it('SSE events separated by \\r\\n\\r\\n are parsed, and each streams as it arrives', async () => {
@@ -343,7 +343,7 @@ describe('createGeminiProvider — the stream-end line (batch A fix, item 1)', (
   it('a cut stream: the line says cut-short and finishReason none', async () => {
     const { lines } = await run(sse(text(ANSWER_TEXT)));
     const line = lines.find((l) => l.includes('stream ended'))!;
-    expect(line).toContain('cut-short');
+    expect(line).toContain('stream-dropped');
     expect(line).toContain('finishReason none');
     expect(line).toContain('usage none');
   });
@@ -351,7 +351,7 @@ describe('createGeminiProvider — the stream-end line (batch A fix, item 1)', (
   it('a partial last event: the line says the body did not end cleanly', async () => {
     const { lines } = await run(() => rawBody(`data: ${JSON.stringify(text(ANSWER_TEXT))}\n\n`, `data: {"candidates":[{"content":{"parts":[{"text":"${ANSWER_TEXT}`));
     const line = lines.find((l) => l.includes('stream ended'))!;
-    expect(line).toContain('cut-short');
+    expect(line).toContain('stream-dropped');
     expect(line).toMatch(/body ended with 1 unparsed event/);
   });
 
@@ -369,9 +369,9 @@ describe('createGeminiProvider — the stream-end line (batch A fix, item 1)', (
           { status: 200 },
         ),
     );
-    expectKind(error, 'offline');
+    expectKind(error, 'stream-dropped'); // online, the read failed: a dropped connection, not "offline" (round S)
     const line = lines.find((l) => l.includes('stream ended'))!;
-    expect(line).toContain('offline');
+    expect(line).toContain('stream-dropped');
     expect(line).toMatch(/body read failed/);
   });
 
@@ -548,5 +548,135 @@ describe('createGeminiProvider — a multi-line data field (fix round 2, M6)', (
     const { chunks, error } = await collect();
     expect(error).toBeNull();
     expect(chunks).toEqual(['one ', 'two']);
+  });
+});
+
+
+// Round S (the live "answer was cut short" x4): every early end names its finishReason (or none) in one
+// service-worker line, an error INSIDE an open stream is classified like an HTTP error, and a dropped
+// stream is its own temporary kind.
+const bodyThenError = (error: unknown) => () =>
+  new Response(
+    new ReadableStream({
+      pulls: 0,
+      pull(this: { pulls: number }, controller: ReadableStreamDefaultController<Uint8Array>) {
+        if (this.pulls++ === 0) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(text('Some text. '))}\n\n`));
+        else controller.error(error);
+      },
+    } as UnderlyingDefaultSource<Uint8Array> & { pulls: number }),
+    { status: 200 },
+  );
+
+describe('streamVerdict — an error payload inside the stream (round S)', () => {
+  const withError = (code: number | null, status: string | null, chunks = 0) => ({
+    ...emptyStreamStats(),
+    body: 'ended' as const,
+    chunks,
+    chars: chunks * 10,
+    streamError: { code, status },
+  });
+  it('503 UNAVAILABLE is server; 500 INTERNAL is server', () => {
+    expect(streamVerdict(withError(503, 'UNAVAILABLE'))?.kind).toBe('server');
+    expect(streamVerdict(withError(500, 'INTERNAL'))?.kind).toBe('server');
+    expect(streamVerdict(withError(503, null))?.kind).toBe('server');
+    expect(streamVerdict(withError(null, 'UNAVAILABLE'))?.kind).toBe('server');
+  });
+  it('504 DEADLINE_EXCEEDED is timeout', () => {
+    expect(streamVerdict(withError(504, 'DEADLINE_EXCEEDED'))?.kind).toBe('timeout');
+    expect(streamVerdict(withError(null, 'DEADLINE_EXCEEDED'))?.kind).toBe('timeout');
+  });
+  it('429 RESOURCE_EXHAUSTED is quota', () => {
+    expect(streamVerdict(withError(429, 'RESOURCE_EXHAUSTED'))?.kind).toBe('quota');
+  });
+  it('400 / 404 / 401 go as the HTTP mapping does; an unknown error is unknown', () => {
+    expect(streamVerdict(withError(401, 'UNAUTHENTICATED'))?.kind).toBe('bad-key');
+    expect(streamVerdict(withError(400, 'INVALID_ARGUMENT'))?.kind).toBe('bad-request');
+    expect(streamVerdict(withError(null, null))?.kind).toBe('unknown');
+  });
+  it('text before the error still gives the error kind, never cut-short, even with STOP seen', () => {
+    const stats = { ...withError(503, 'UNAVAILABLE', 4), finishReason: 'STOP' };
+    expect(streamVerdict(stats)?.kind).toBe('server');
+  });
+});
+
+describe('createGeminiProvider — an error payload inside an open stream (round S)', () => {
+  const errorPayload = (code: number, status: string, extra: Record<string, unknown> = {}) => ({
+    error: { code, status, message: 'SECRET-API-MESSAGE', ...extra },
+  });
+  it('HTTP 200 then {"error":{"code":503}} is server, after the text was yielded', async () => {
+    stubFetch(sse(text('Part one. '), errorPayload(503, 'UNAVAILABLE')));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual(['Part one. ']);
+    expectKind(error, 'server');
+  });
+  it('504 DEADLINE_EXCEEDED is timeout; 429 is quota with its scope from the payload', async () => {
+    stubFetch(sse(errorPayload(504, 'DEADLINE_EXCEEDED')));
+    expectKind((await collect()).error, 'timeout');
+    stubFetch(
+      sse(
+        errorPayload(429, 'RESOURCE_EXHAUSTED', {
+          details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }],
+        }),
+      ),
+    );
+    const quota = expectKind((await collect()).error, 'quota');
+    expect(quota.quotaScope).toBe('day');
+    stubFetch(sse(errorPayload(429, 'RESOURCE_EXHAUSTED')));
+    expect(expectKind((await collect()).error, 'quota').quotaScope).toBeNull();
+  });
+  it('a body read that fails while online is stream-dropped; while offline it is offline', async () => {
+    stubFetch(bodyThenError(new TypeError('terminated')));
+    expectKind((await collect()).error, 'stream-dropped');
+    stubFetch(bodyThenError(new TypeError('terminated')));
+    expectKind((await collect({ online: false })).error, 'offline');
+  });
+});
+
+describe('streamEndLine — every early end names its finishReason and, for an error, its code and status (round S)', () => {
+  const base = { ...emptyStreamStats(), body: 'ended' as const, chunks: 3, chars: 90 };
+  const cases: { name: string; stats: ReturnType<typeof emptyStreamStats>; outcome: string; expect: string[] }[] = [
+    { name: 'complete', stats: { ...base, finishReason: 'STOP' }, outcome: 'complete', expect: ['finishReason STOP'] },
+    { name: 'MAX_TOKENS', stats: { ...base, finishReason: 'MAX_TOKENS' }, outcome: 'cut-short', expect: ['cut-short', 'finishReason MAX_TOKENS'] },
+    { name: 'OTHER', stats: { ...base, finishReason: 'OTHER' }, outcome: 'cut-short', expect: ['finishReason OTHER'] },
+    { name: 'a safety reason', stats: { ...base, finishReason: 'SAFETY' }, outcome: 'blocked', expect: ['blocked', 'finishReason SAFETY'] },
+    { name: 'RECITATION', stats: { ...base, finishReason: 'RECITATION' }, outcome: 'blocked', expect: ['finishReason RECITATION'] },
+    { name: 'no finishReason', stats: base, outcome: 'stream-dropped', expect: ['stream-dropped', 'finishReason none'] },
+    {
+      name: 'an in-stream error',
+      stats: { ...base, streamError: { code: 503, status: 'UNAVAILABLE' } },
+      outcome: 'server',
+      expect: ['server', 'finishReason none', 'error code 503 status UNAVAILABLE'],
+    },
+    {
+      name: 'an in-stream error with a finishReason',
+      stats: { ...base, finishReason: 'STOP', streamError: { code: 504, status: 'DEADLINE_EXCEEDED' } },
+      outcome: 'timeout',
+      expect: ['timeout', 'finishReason STOP', 'error code 504 status DEADLINE_EXCEEDED'],
+    },
+    { name: 'an error with no code or status', stats: { ...base, streamError: { code: null, status: null } }, outcome: 'unknown', expect: ['error code none status none'] },
+    { name: 'a body read failure', stats: { ...base, body: 'read-failed' as const }, outcome: 'stream-dropped', expect: ['body read failed', 'finishReason none'] },
+    { name: 'unparsed events', stats: { ...base, unparsedEvents: 2 }, outcome: 'stream-dropped', expect: ['2 unparsed events', 'finishReason none'] },
+    { name: 'a cancel', stats: { ...base, body: 'open' as const }, outcome: 'cancelled by the reader', expect: ['cancelled by the reader', 'finishReason none'] },
+  ];
+  for (const c of cases) {
+    it(c.name, () => {
+      const line = streamEndLine('m', c.stats, c.outcome);
+      for (const part of c.expect) expect(line, part).toContain(part);
+      expect(line).toMatch(/^\[gloss-ai\] Gemini API stream ended \(model m\): /);
+    });
+  }
+  it('an in-stream error line holds no message text, through the provider', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    stubFetch(sse(text('Some text. '), { error: { code: 503, status: 'UNAVAILABLE', message: 'SECRET-API-MESSAGE overloaded' } }));
+    await collect();
+    const lines = [...info.mock.calls, ...warn.mock.calls].map((call) => call.map(String).join(' '));
+    info.mockRestore();
+    warn.mockRestore();
+    const ends = lines.filter((l) => l.includes('stream ended'));
+    expect(ends).toHaveLength(1);
+    expect(ends[0]).toContain('server');
+    expect(ends[0]).toContain('error code 503 status UNAVAILABLE');
+    for (const l of lines) expect(l).not.toContain('SECRET-API-MESSAGE');
   });
 });

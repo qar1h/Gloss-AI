@@ -14,6 +14,10 @@
 //
 // Batch A fix: `cut-short` is a stream that ended without `finishReason: "STOP"` (gemini.ts,
 // streamVerdict), after whatever text it sent; it is never shown as a finished answer.
+// Round S: `stream-dropped` is a stream that ended with no finishReason and no error payload, or whose
+// body read failed while the browser was online: most likely a connection or temporary problem, so the
+// sentence says so and offers Try again. An error INSIDE an open stream (HTTP 200, then an `error`
+// payload) is classified like an HTTP error (classifyStreamError).
 // `prepare-failed` is a local failure before the Gemini API was called (the settings read, the
 // prompt's preparation, the chat index); the content session sets it, never the background.
 
@@ -31,6 +35,7 @@ export type GeminiErrorKind =
   | 'extension-updated'
   | 'no-text'
   | 'cut-short'
+  | 'stream-dropped'
   | 'prepare-failed'
   | 'unknown';
 
@@ -125,6 +130,36 @@ export function classifyHttpError(status: number, body: string): { kind: GeminiE
   if (status === 403) return kind(reasons.includes('ACCESS_DENIED') ? 'bad-key' : 'unknown');
   if (status === 404) return kind(typeof error.message === 'string' && error.message.includes('models/') ? 'bad-model' : 'unknown');
   return kind('unknown');
+}
+
+const STATUS_TO_HTTP: Record<string, number> = {
+  INVALID_ARGUMENT: 400,
+  UNAUTHENTICATED: 401,
+  PERMISSION_DENIED: 403,
+  NOT_FOUND: 404,
+  RESOURCE_EXHAUSTED: 429,
+  INTERNAL: 500,
+  UNAVAILABLE: 503,
+  DEADLINE_EXCEEDED: 504,
+};
+
+/**
+ * An error payload that came INSIDE an open stream (HTTP 200, then `{"error":{"code":503,"status":
+ * "UNAVAILABLE",...}}`), classified by the same rules as an HTTP error: Google's status word decides
+ * when it is a known one, else the numeric code. Pure.
+ */
+export function classifyStreamError(error: unknown): { kind: GeminiErrorKind; quotaScope: QuotaScope } {
+  const e = (error && typeof error === 'object' ? error : {}) as { code?: unknown; status?: unknown };
+  const fromStatus = typeof e.status === 'string' ? STATUS_TO_HTTP[e.status] : undefined;
+  const http = fromStatus ?? (typeof e.code === 'number' && Number.isInteger(e.code) ? e.code : 0);
+  if (http === 0) return { kind: 'unknown', quotaScope: null };
+  let body = '';
+  try {
+    body = JSON.stringify({ error });
+  } catch {
+    // not serialisable: classify by the status alone
+  }
+  return classifyHttpError(http, body);
 }
 
 /** The message of anything thrown, for matching and for the console. */

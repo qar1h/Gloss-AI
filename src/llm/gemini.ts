@@ -11,8 +11,10 @@
 //
 // Batch A fix (item 1, seen live twice: an answer cut mid-sentence shown as finished): a stream is
 // complete ONLY when a payload said `finishReason: "STOP"`. Every other ending is `cut-short`, after
-// whatever text arrived: MAX_TOKENS, OTHER, an unknown reason, no reason at all (the body simply
-// ended), or an event that could not be parsed (half a JSON line at a cut). The safety reasons and
+// whatever text arrived: MAX_TOKENS, OTHER, an unknown reason, or an event that could not be parsed
+// while a reason was seen. Round S: no reason at all (the body simply ended, or its read failed while
+// online) is `stream-dropped`, a connection or temporary problem; an `error` payload INSIDE the stream
+// is classified like an HTTP error (server / timeout / quota ...) and wins over everything. The safety reasons and
 // `promptFeedback.blockReason` stay `blocked`, also after some text; a stream with no text and no
 // reason stays `no-text`. The finishReason is read from EVERY payload, also the ones carrying text
 // (Gemini puts it on the last text chunk). At every stream end, one [gloss-ai] line goes to the
@@ -23,10 +25,12 @@ import type { LLMProvider } from './provider';
 import {
   browserOnline,
   classifyHttpError,
+  classifyStreamError,
   classifyThrown,
   GeminiApiError,
   thrownMessage,
   type GeminiErrorKind,
+  type QuotaScope,
 } from './geminiErrors';
 
 /** Single place to change the model id. Verify current free-tier Flash model ids in Google AI Studio. */
@@ -99,19 +103,30 @@ export interface StreamStats {
   body: 'ended' | 'read-failed' | 'open';
   /** The last usageMetadata seen. */
   usage: StreamUsage | null;
+  /** An `error` payload inside the stream (HTTP 200, then an error): its code and status word only, never its message. */
+  streamError: { code: number | null; status: string | null; details?: unknown } | null;
   /** The body used CR line ends (CRLF): before the fix these events were only split at the body's end. */
   crlf: boolean;
 }
 
 export function emptyStreamStats(): StreamStats {
-  return { finishReason: null, blockReason: null, chunks: 0, chars: 0, unparsedEvents: 0, body: 'open', usage: null, crlf: false };
+  return { finishReason: null, blockReason: null, chunks: 0, chars: 0, unparsedEvents: 0, body: 'open', usage: null, streamError: null, crlf: false };
 }
 
 /**
  * How a stream that was read to its end came out: null when it is complete (STOP, every event parsed,
  * and some text), else the failure. Pure.
  */
-export function streamVerdict(stats: StreamStats): { kind: GeminiErrorKind; detail: string } | null {
+export function streamVerdict(stats: StreamStats): { kind: GeminiErrorKind; detail: string; quotaScope?: QuotaScope } | null {
+  // Round S: an error inside the stream wins over everything else, whatever text came before it.
+  if (stats.streamError) {
+    const { kind, quotaScope } = classifyStreamError(stats.streamError); // code, status and details only: never the message
+    return {
+      kind,
+      quotaScope,
+      detail: `The Gemini API sent an error inside the stream (code ${stats.streamError.code ?? 'none'}, status ${stats.streamError.status ?? 'none'}), after ${stats.chunks} text chunks.`,
+    };
+  }
   if (stats.blockReason) {
     return { kind: 'blocked', detail: `The Gemini API blocked the request before answering (${stats.blockReason}).` };
   }
@@ -128,12 +143,19 @@ export function streamVerdict(stats: StreamStats): { kind: GeminiErrorKind; deta
   if (reason === null && stats.chunks === 0 && stats.unparsedEvents === 0) {
     return { kind: 'no-text', detail: 'The Gemini API returned no text and no finishReason.' };
   }
+  if (reason === null) {
+    // Round S decision: no finishReason and no error payload. A model that really stops early always
+    // sends its reason (MAX_TOKENS, OTHER, ...), so a body that just ends is a connection that dropped
+    // or a temporary problem, not the answer being short.
+    return {
+      kind: 'stream-dropped',
+      detail: `The Gemini API stream ended with no finishReason${stats.unparsedEvents > 0 ? `, and ${stats.unparsedEvents} event(s) could not be parsed` : ''}, after ${stats.chunks} text chunks (${stats.chars} characters).`,
+    };
+  }
   const why =
     stats.unparsedEvents > 0
       ? `${stats.unparsedEvents} event(s) could not be parsed (finishReason ${reason ?? 'none'})`
-      : reason === null
-        ? 'the body ended with no finishReason'
-        : `finishReason ${reason}`;
+      : `finishReason ${reason}`;
   return { kind: 'cut-short', detail: `The Gemini API answer was cut short: ${why}, after ${stats.chunks} text chunks (${stats.chars} characters).` };
 }
 
@@ -174,7 +196,8 @@ export function streamEndLine(modelId: string, stats: StreamStats, outcome: stri
     : 'none';
   return (
     `[gloss-ai] Gemini API stream ended (model ${modelId}): ${outcome}; ` +
-    `finishReason ${stats.finishReason ?? 'none'}${stats.blockReason ? `, blockReason ${stats.blockReason}` : ''}; ` +
+    `finishReason ${stats.finishReason ?? 'none'}${stats.blockReason ? `, blockReason ${stats.blockReason}` : ''}` +
+    `${stats.streamError ? `, error code ${stats.streamError.code ?? 'none'} status ${stats.streamError.status ?? 'none'}` : ''}; ` +
     `${body}${stats.crlf ? ' (CRLF line ends)' : ''}; ${stats.chunks} text chunks, ${stats.chars} characters; usage ${usage}`
   );
 }
@@ -212,6 +235,16 @@ function recordEndSignals(payload: unknown, stats: StreamStats): boolean {
   const finishReason = candidates?.[0]?.finishReason;
   if (typeof finishReason === 'string') {
     stats.finishReason = finishReason;
+    any = true;
+  }
+  // An error INSIDE the stream: the code and the status word only (the status must look like an enum
+  // name, so no free text reaches a log); the message is never kept.
+  const streamError = obj.error as Record<string, unknown> | undefined;
+  if (streamError && typeof streamError === 'object') {
+    const status = typeof streamError.status === 'string' && /^[A-Z_]{1,40}$/.test(streamError.status) ? streamError.status : null;
+    const code = typeof streamError.code === 'number' && Number.isInteger(streamError.code) ? streamError.code : null;
+    // `details` is kept only to read the quota scope of a 429; it is never logged.
+    stats.streamError = { code, status, details: streamError.details };
     any = true;
   }
   const usage = obj.usageMetadata as Record<string, unknown> | undefined;
@@ -397,10 +430,17 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
       const verdict = streamVerdict(stats);
       if (verdict) {
         outcome = verdict.kind;
-        throw new GeminiApiError(verdict.kind, verdict.detail);
+        throw new GeminiApiError(verdict.kind, verdict.detail, verdict.quotaScope ?? null);
       }
       outcome = 'complete';
     } catch (error) {
+      // Round S: a body read that failed. Offline if the browser says so, else a dropped stream (a
+      // temporary problem), never a bare "unknown". An extension reload keeps its own kind.
+      if (stats.body === 'read-failed' && !signal.aborted && !(error instanceof GeminiApiError) && !/Extension context invalidated/i.test(thrownMessage(error))) {
+        const kind: GeminiErrorKind = online() ? 'stream-dropped' : 'offline';
+        outcome = kind;
+        throw new GeminiApiError(kind, `The Gemini API stream could not be read: ${thrownMessage(error)}`);
+      }
       if (outcome === null) {
         outcome = signal.aborted
           ? CANCELLED_OUTCOME
