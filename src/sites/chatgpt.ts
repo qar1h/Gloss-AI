@@ -24,6 +24,7 @@ import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable 
 import { LOCAL_CHAT_PREFIX, NAMESPACE_SEPARATOR } from '../rag/namespace';
 import {
   assistantBlocks,
+  CODE_BETWEEN_NOT_ON_PAGE,
   blockElementFor,
   blockElementText,
   formulaRootAt,
@@ -48,6 +49,7 @@ const MIXED = {
   leaveOut: (node: Text) => inCitation(node) || inExcludedChrome(node) || widgetPartAt(node) === 'unread',
   verbatim: '.cm-content, pre, code',
   blankLines: '.cm-content .cm-line',
+  gaps: { selector: '.cm-content .cm-gap', marker: CODE_BETWEEN_NOT_ON_PAGE },
 };
 
 const TURN = '[data-turn-key]';

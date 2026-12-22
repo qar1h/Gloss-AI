@@ -1123,3 +1123,35 @@ describe('chatgptAdapter: the learning widget in a cross-block selection (fix ro
     }
   });
 });
+
+describe('chatgptAdapter: plain multi-block selections and code gaps (fix round 3)', () => {
+  const textsOf = (el: Node): Text[] => {
+    const out: Text[] = [];
+    const walker = (el.ownerDocument ?? (el as Document)).createTreeWalker(el, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) out.push(n as Text);
+    return out;
+  };
+  const span = (first: Text, last: Text, common: Node) =>
+    ({ startContainer: first, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: common, toString: () => 'RAW TEXT' }) as unknown as Range;
+
+  it('two plain paragraphs (no pill, no formula): the paragraph keeps one line each', () => {
+    const doc = loadDom('<div data-markdown-text-style="assistant-message"><p>First para</p><p>Second para</p></div>', '/c/abc');
+    const a = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const t = textsOf(a);
+    expect(adapter.getParagraphAround(span(t[0]!, t[1]!, a))).toBe('First para\nSecond para');
+  });
+
+  it('a gap between selected code lines is marked, in the highlight and the paragraph', () => {
+    const doc = loadDom(
+      '<div data-markdown-text-style="assistant-message"><p>Intro</p><div data-code-block="true"><div data-markdown-copy="exclude"><div>Python</div></div>' +
+        '<div class="cm-content"><div class="cm-line">line1</div><div class="cm-line">line2</div><div class="cm-gap" style="height: 10340px"></div><div class="cm-line">line900</div></div></div><p>After</p></div>',
+      '/c/abc',
+    );
+    const a = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const t = textsOf(a);
+    const range = span(t.find((x) => x.data === 'Intro')!, t.find((x) => x.data === 'After')!, a);
+    const want = 'Intro\nline1\nline2\n[… code not on the page …]\nline900\nAfter';
+    expect(adapter.getFormulaHighlight!(range)).toBe(want);
+    expect(adapter.getParagraphAround(range)).toBe(want);
+  });
+});

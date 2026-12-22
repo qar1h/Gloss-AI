@@ -139,6 +139,11 @@ export interface MixedOptions {
    * of text, is kept as a blank line. Blank lines between ordinary blocks stay collapsed.
    */
   blankLines?: string;
+  /**
+   * A selector for a spacer that stands where code is not on the page (CodeMirror's `.cm-gap`), and the
+   * marker line written where one lies between two selected pieces, so partial code never reads as whole.
+   */
+  gaps?: { selector: string; marker: string };
   /** Return the cleaned text even when nothing was dropped or rewritten (for a paragraph, not a highlight). */
   force?: boolean;
 }
@@ -174,19 +179,20 @@ export function highlightWithFormulas(
     for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? '').trim() && !whole.has(n)) return false;
     return true;
   };
-  const blanksAfter = new Map<number, number>();
-  if (options.blankLines) {
+  const blanksAfter = new Map<number, string[]>();
+  if (options.blankLines || options.gaps) {
     const root = range.commonAncestorContainer;
     const scope = root.nodeType === 1 ? (root as Element) : root.parentElement;
     const piecePaths = pieces.map((p) => pathTo(p.node));
-    for (const el of Array.from(scope?.querySelectorAll(options.blankLines) ?? [])) {
+    for (const el of Array.from(scope?.querySelectorAll([options.blankLines, options.gaps?.selector].filter(Boolean).join(', ')) ?? [])) {
       if ((el.textContent ?? '').trim() || el.closest(NON_TEXT)) continue;
+      const isGap = options.gaps ? el.matches(options.gaps.selector) : false;
       const at = pathTo(el);
       let last = -1;
       piecePaths.forEach((pp, k) => {
         if (precedes(pp, at)) last = k;
       });
-      if (last >= 0 && last < pieces.length - 1) blanksAfter.set(last, (blanksAfter.get(last) ?? 0) + 1);
+      if (last >= 0 && last < pieces.length - 1) blanksAfter.set(last, [...(blanksAfter.get(last) ?? []), isGap ? options.gaps!.marker : '']);
     }
   }
   const written = new Set<Element>();
@@ -201,10 +207,10 @@ export function highlightWithFormulas(
     line = '';
   };
   for (const [k, { node, text }] of pieces.entries()) {
-    const blanks = blanksAfter.get(k - 1) ?? 0;
-    if (blanks > 0) {
+    const blanks = blanksAfter.get(k - 1) ?? [];
+    if (blanks.length > 0) {
       endLine();
-      for (let b = 0; b < blanks; b++) lines.push('');
+      for (const b of blanks) lines.push(b);
       block = undefined; // the next piece starts a line without closing another
     }
     if (node.parentElement?.closest(NON_TEXT)) continue;
