@@ -151,8 +151,10 @@ The Gemini app's "Ask Gemini", ChatGPT's "Ask ChatGPT" / "Comment" and claude.ai
 - `SiteAdapter.getSelectionChipRects?()` on all three sites, though only the Gemini app was seen overlapping, because the other chips may flip below near the top of the window the way the Gemini app's does. Each returns the visible chip's rect, and a rect with zero size is ignored:
   - claude.ai: `[data-selection-tooltip] [role="toolbar"]`;
   - ChatGPT: `.z-floating-chat-annotation [role="presentation"]`. This is the weakest anchor, a named styling class, since the chip has no data attribute; if it stops matching, the button falls back to today's spot;
-  - the Gemini app: `highlight-to-ask-menu button`, a custom element (the OLD layout; the 2026-12 layout's chip is a portal, see Task 12 step 1).
+  - the Gemini app: `highlight-to-ask-menu button`, a custom element (the OLD layout; the 2026-12 layout's chip is a portal, see Task 12 step 1);
+  - the Gemini app, 2026-12 layout (built in Task 12): `[data-base-ui-portal] > [role="presentation"][data-side] > [role="toolbar"]`. The whole path is required, because such portals also hold tooltips and source popovers. Both Gemini selectors are read on every page (a page shows one).
 - Pure `placeExplainButton` tries, in order: below the start, below the end, above the start, above the end. It takes the first spot that overlaps no chip (with a 4 px gap) and stays on screen. If every spot is blocked, or no chip is found, it uses today's spot.
+  - **Added in Task 12 (2026-12-22):** when all four are blocked, it tries beside each chip in the same two rows (below first; right of the chip, then left), before today's spot. Near the window's top or bottom only one side has room, and a centred chip on that side blocked all four spots there (checked in Chromium: the button ended up on the chip). Sideways the button is always kept 8 px inside the window.
 - **No guessed delays:** while our button is visible, a `MutationObserver` on `<body>` (child list and subtree, plus `style`/`class` attributes) places it again, at most once per frame. It disconnects when the button hides. That covers ChatGPT's chip arriving about 320 ms late and any chip that flips.
 - **On scroll (D13 A, from P3):** today the button stays at a fixed screen spot and ends up over unrelated text (all three sites). Now it follows the selection's kept `Range`, placed again at most once per frame by the same capture-phase scroll listener as section 4. It hides while the selection is off screen (or its range has collapsed) and comes back when it returns.
 - **On zoom and resize (from the Task 3 live run, 2026-12-14):** the button is also placed again when the window resizes or the page zoom changes (a zoom change fires `resize`). Seen live: after 100 % → 200 % with a selection showing, the button stayed at its old screen spot, over the Gemini app's composer. Live V12-B6; the popup's own re-place on zoom is Task 8 (V12-P9).
@@ -1128,10 +1130,10 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
   - `SiteAdapter.getSelectionChipRects?(): DOMRect[]` (its doc says it may only move our button);
   - `placeExplainButton(selection: { rect: Rect; lastLine: Rect }, chips: Rect[], viewport, button: { width: number; height: number }): { left: number; top: number }`.
 
-- [ ] **Step 1:** The P2 fixtures were scanned on 2026-12-13 (clean; the Gemini app's trimmed to the chip). You look at them once; then they are tracked.
+- [x] **Step 1:** The P2 fixtures were scanned on 2026-12-13 (clean; the Gemini app's trimmed to the chip). You look at them once; then they are tracked.
   - **The Gemini app changed its layout (Task G, 2026-12-20).** In the 2026-12 layout its chip is a portal at the end of `<body>`: `body > div[data-base-ui-portal] > div[role="presentation"][data-side] > div[role="toolbar"]` (132 × 48, 8 px under the selection, about 0.44 s after mouseup; one size, dark theme, wide window probed). Its fixture is `gemini-app-chip-2026-12.html`, untracked until your decision after the scan. `gemini-app-chip.html` (`highlight-to-ask-menu`) is the OLD layout's chip; keep both, as the adapter keeps both layouts. Classes there are generated: select by the attributes above, never by class or by the English `aria-label`.
-- [ ] **Step 2: Failing tests:** section 2's list.
-- [ ] **Step 3:** Implement the chip readers, `placeExplainButton`, the mutation-observer re-placing while the button shows, and the D13 scroll behaviour. Suite (golden unchanged), compile, build. Commit.
+- [x] **Step 2: Failing tests:** section 2's list.
+- [x] **Step 3:** Implement the chip readers, `placeExplainButton`, the mutation-observer re-placing while the button shows, and the D13 scroll behaviour. Suite (golden unchanged), compile, build. Commit.
 
 ### Task 13: Mixed formula selection (item 6; D12 A)
 
@@ -1190,6 +1192,8 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-B3: near the top and the bottom of the window: both visible.
 - V12-B4: after the chip appears late (ChatGPT, about 320 ms), our button is not under it.
 - V12-B4a: (A) a one-word and a three-line selection higher up, where the Ask Gemini chip shows **below**: our button is clear of it.
+- V12-B4b (Task 12): on the Gemini app (2026-12 layout), a selection where Ask Gemini shows below: our button is clear of it, with a visible gap, not touching.
+- V12-B4c (Task 12): the same near the bottom of the window, if the chip flips above there (not captured): our button is clear of it, with a visible gap.
 - V12-B6 (Task 12, from the Task 3 live run 2026-12-14): change the page zoom (100 % → 200 %) with the Explain button showing: it is placed again under the selection. Seen before the fix: it stayed at its old screen spot and ended up over the Gemini app's composer.
 - V12-B5: scroll with the Explain button showing: it moves with the selection, hides when the selection leaves the screen, and comes back with it (D13 A); it is never left over unrelated text.
 

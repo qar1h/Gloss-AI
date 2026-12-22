@@ -4,9 +4,23 @@
 // v12: its colours are `var(--gl-*)` from theme.ts; `show` sets its `data-theme`, read at every
 // show, so it follows the site's theme like the popup. Task 5: a 2 px Strong focus ring, at least 24 × 24.
 
+//
+// v12 Task 12 (plan section 2, D5 A and D13 A): it is placed by placeExplainButton (buttonPlacement.ts),
+// clear of the site's own selection chip (the adapter's chip reader, handed in as `chips`). While it
+// shows it is placed again, at most once per frame, from the selection's kept range: on any page
+// mutation (a chip that arrives late, ~320 ms on ChatGPT, ~0.44 s on the Gemini app, or one that
+// flips), on a scroll anywhere (one capture, passive listener on `document`, the popup's pattern from
+// Task 10), and on a window or visualViewport resize (a zoom fires `resize`). It hides while the
+// selection is off screen or its range can't be placed (collapsed, gone) and comes back when it can.
+// Everything is let go when it hides. It never scrolls the page or touches the selection.
+
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { glossMark } from './mark';
 import { themeCss, type ThemeName } from './theme';
+import { readAnchor } from './anchorRects';
+import { placeExplainButton } from './buttonPlacement';
+import { whereIs } from './follow';
+import { viewportSize, type Rect } from './placement';
 
 const STYLE = `
   .explain-button {
@@ -45,19 +59,35 @@ const STYLE = `
   }
 `;
 
+/** The selection the button is shown for: its range (kept as a copy) and its rect when it was read. */
+export interface ButtonSelection {
+  range: Range;
+  rect: Rect;
+}
+
 export interface ExplainButtonHandle {
-  show(rect: DOMRect, theme: ThemeName): void;
+  show(selection: ButtonSelection, theme: ThemeName): void;
   hide(): void;
   /** The shadow host, so selections inside our own UI can be ignored. */
   hostElement(): HTMLElement | null;
 }
 
+export interface ExplainButtonOptions {
+  /** The site's selection chips on screen now (the adapter's reader, made safe by createChipReader). */
+  chips?: () => readonly Rect[];
+}
+
+/** The button's size before it was ever measured (28 px tall; the mark, a gap and "Explain"). */
+const FALLBACK_SIZE = { width: 92, height: 28 };
+
 export async function createExplainButton(
   ctx: ContentScriptContext,
   onClick: () => void,
+  options: ExplainButtonOptions = {},
 ): Promise<ExplainButtonHandle> {
   let buttonEl: HTMLButtonElement | null = null;
   let hostEl: HTMLElement | null = null;
+  const chips = options.chips ?? (() => []);
 
   const ui = await createShadowRootUi(ctx, {
     name: 'highlight-explainer-button',
@@ -89,28 +119,91 @@ export async function createExplainButton(
   });
   ui.mount();
 
+  /** The selection shown for, while the button is shown (also while it waits off screen). */
+  let kept: { range: Range; rect: Rect } | null = null;
+  let size = FALLBACK_SIZE;
+  let frame: number | null = null;
+  let stopWatching: (() => void) | null = null;
+
+  /** Places it from the kept range now; `first` (a show) may fall back to the rect the selection had. */
+  function place(first: boolean): void {
+    if (!buttonEl || !kept) return;
+    const anchor = readAnchor(kept.range, null) ?? (first ? { rect: kept.rect, lastLine: kept.rect } : null);
+    const viewport = viewportSize(document, window);
+    if (!anchor || whereIs(anchor.rect, viewport) !== 'on') {
+      // Off screen, collapsed or gone: hidden, and back once it can be placed again.
+      buttonEl.classList.remove('visible');
+      return;
+    }
+    buttonEl.classList.add('visible');
+    const width = buttonEl.offsetWidth;
+    const height = buttonEl.offsetHeight;
+    if (typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0) size = { width, height };
+    const spot = placeExplainButton(anchor, chips(), viewport, size);
+    buttonEl.style.top = `${spot.top}px`;
+    buttonEl.style.left = `${spot.left}px`;
+  }
+
+  /** At most once per frame. */
+  function schedule(): void {
+    if (frame !== null) return;
+    frame = window.requestAnimationFrame(() => {
+      frame = null;
+      place(false);
+    });
+  }
+
+  /** While it is shown: a page mutation, a scroll anywhere, a resize or a zoom places it again. */
+  function watch(): () => void {
+    const observer = new MutationObserver(schedule);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+    // A zoom change fires the window's resize; a pinch zoom only the visual viewport's.
+    const viewport = window.visualViewport ?? null;
+    window.addEventListener('resize', schedule);
+    viewport?.addEventListener('resize', schedule);
+    document.addEventListener('scroll', schedule, { capture: true, passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', schedule);
+      viewport?.removeEventListener('resize', schedule);
+      document.removeEventListener('scroll', schedule, { capture: true });
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = null;
+    };
+  }
+
+  function hide(): void {
+    kept = null;
+    stopWatching?.();
+    stopWatching = null;
+    buttonEl?.classList.remove('visible');
+  }
+
   // Escape hides the button (live check B10: on the Gemini app it did not). Listened for on window in
   // the CAPTURE phase, which runs before every page listener except a window-capture one the page
   // registered before us (we load at document_idle), so a site that stops Escape on its way down
   // can't hide it from us. Only hides: no preventDefault, no stopPropagation, the selection is left alone, and the
   // page still gets its Escape. Skipped while an IME is composing (Escape cancels the composition).
+  // Task 12: a hide, so no scroll or mutation brings it back; the next selection change or reshow does.
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && !event.isComposing) buttonEl?.classList.remove('visible');
+    if (event.key === 'Escape' && !event.isComposing) hide();
   };
   window.addEventListener('keydown', onKeyDown, true);
-  ctx.onInvalidated?.(() => window.removeEventListener('keydown', onKeyDown, true));
+  ctx.onInvalidated?.(() => {
+    window.removeEventListener('keydown', onKeyDown, true);
+    hide();
+  });
 
   return {
-    show(rect: DOMRect, theme: ThemeName) {
+    show(selection: ButtonSelection, theme: ThemeName) {
       if (!buttonEl) return;
       buttonEl.setAttribute('data-theme', theme);
-      buttonEl.style.top = `${rect.bottom + 6}px`;
-      buttonEl.style.left = `${rect.left}px`;
-      buttonEl.classList.add('visible');
+      const { top, bottom, left, right } = selection.rect;
+      kept = { range: selection.range.cloneRange(), rect: { top, bottom, left, right } };
+      stopWatching ??= watch();
+      place(true);
     },
-    hide() {
-      buttonEl?.classList.remove('visible');
-    },
+    hide,
     hostElement: () => hostEl,
   };
 }

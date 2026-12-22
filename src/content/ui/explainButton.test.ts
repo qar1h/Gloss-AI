@@ -16,6 +16,47 @@ let buttonCss = '';
 
 const rect = { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect;
 
+/** A stand-in for the selection's Range: where it is on screen now (`at`), and whether it collapsed. */
+const fake = { at: { ...rect } as { top: number; bottom: number; left: number; right: number }, collapsed: false };
+const fakeRange = (): Range => {
+  const r = {
+    get collapsed() {
+      return fake.collapsed;
+    },
+    startContainer: { isConnected: true },
+    getBoundingClientRect: () => ({ ...fake.at, width: fake.at.right - fake.at.left, height: fake.at.bottom - fake.at.top }),
+    getClientRects: () => [r.getBoundingClientRect()],
+    cloneRange: () => r,
+  };
+  return r as unknown as Range;
+};
+const sel = () => ({ range: fakeRange(), rect });
+
+/** The page's MutationObservers (a stand-in; linkedom's would run on a microtask). */
+const observers: { callback: () => void; target: unknown; options: unknown; connected: boolean }[] = [];
+class FakeMutationObserver {
+  private readonly entry: (typeof observers)[number];
+  constructor(callback: () => void) {
+    this.entry = { callback, target: null, options: null, connected: false };
+    observers.push(this.entry);
+  }
+  observe(target: unknown, options: unknown) {
+    Object.assign(this.entry, { target, options, connected: true });
+  }
+  disconnect() {
+    this.entry.connected = false;
+  }
+}
+const connected = () => observers.filter((o) => o.connected);
+/** Frames asked for and not run yet. */
+let frames: (() => void)[] = [];
+const runFrames = () => {
+  const now = frames;
+  frames = [];
+  for (const f of now) f();
+};
+let chipRects: { top: number; bottom: number; left: number; right: number }[] = [];
+
 beforeAll(async () => {
   const { window, document } = parseHTML('<!doctype html><html><body><p id="chat">chat text</p></body></html>');
   win = window as unknown as Window & Record<string, unknown>;
@@ -37,8 +78,15 @@ beforeAll(async () => {
     windowListeners.push({ type, capture: options === true || (typeof options === 'object' && !!(options as { capture?: boolean })?.capture) });
     return add(type, listener, options as never);
   };
+  g.MutationObserver = FakeMutationObserver;
+  Object.assign(window, {
+    innerWidth: 1200,
+    innerHeight: 800,
+    requestAnimationFrame: (f: () => void) => frames.push(f),
+    cancelAnimationFrame: () => undefined,
+  });
   const { createExplainButton } = await import('./explainButton');
-  button = await createExplainButton({} as never, () => undefined);
+  button = await createExplainButton({} as never, () => undefined, { chips: () => chipRects });
 });
 
 const visible = () => container.querySelector('.explain-button')!.classList.contains('visible');
@@ -57,14 +105,14 @@ describe('Escape hides the floating button', () => {
   });
 
   it('hides it, and leaves the Escape to the page', () => {
-    button.show(rect, 'light');
+    button.show(sel(), 'light');
     const event = key(doc.getElementById('chat')!, { key: 'Escape' });
     expect(visible()).toBe(false);
     expect(event.defaultPrevented).toBe(false);
   });
 
   it('leaves it for other keys, and while an IME is composing', () => {
-    button.show(rect, 'light');
+    button.show(sel(), 'light');
     key(doc.body, { key: 'a' });
     expect(visible()).toBe(true);
     key(doc.body, { key: 'Escape', isComposing: true });
@@ -79,9 +127,9 @@ describe('the button follows the theme (v12, plan section 9)', () => {
     const { themeCss } = await import('./theme');
     expect(buttonCss).toContain(themeCss());
     const el = container.querySelector('.explain-button')!;
-    button.show(rect, 'dark');
+    button.show(sel(), 'dark');
     expect(el.getAttribute('data-theme')).toBe('dark');
-    button.show(rect, 'light');
+    button.show(sel(), 'light');
     expect(el.getAttribute('data-theme')).toBe('light');
   });
 });
@@ -122,7 +170,7 @@ describe('the button look (v12, plan section 13, spec item 2)', () => {
   it('the button takes the dark look on a dark page', async () => {
     const { TOKENS } = await import('./theme');
     const el = container.querySelector('.explain-button')!;
-    button.show(rect, 'dark');
+    button.show(sel(), 'dark');
     expect(el.getAttribute('data-theme')).toBe('dark');
     // Same rule, different variables: the dark block makes the pill light with dark words.
     const dark = new RegExp('\\[data-theme="dark"\\]\\s*\\{([^}]*)\\}').exec(buttonCss)![1]!;
@@ -155,5 +203,152 @@ describe('the button look (v12, plan section 13, spec item 2)', () => {
     expect(rule('.explain-button')).toMatch(/display:\s*none;/);
     expect(rule('.explain-button.visible')).toMatch(/display:\s*inline-flex;/);
     expect(rule('.explain-button.visible')).toMatch(/align-items:\s*center;/);
+  });
+});
+
+describe('the button keeps clear of the site chip and follows the selection (v12 Task 12, D5 A, D13 A)', () => {
+  const el = () => container.querySelector('.explain-button') as HTMLElement;
+  const top = () => el().style.top;
+  const left = () => el().style.left;
+  const scroll = () => doc.dispatchEvent(new (win.Event as unknown as typeof Event)('scroll'));
+  const resize = () => win.dispatchEvent(new (win.Event as unknown as typeof Event)('resize'));
+  const reset = () => {
+    button.hide();
+    frames = [];
+    chipRects = [];
+    fake.at = { top: 200, bottom: 220, left: 300, right: 500 };
+    fake.collapsed = false;
+  };
+
+  it("shows at today's spot with no chip", () => {
+    reset();
+    button.show(sel(), 'light');
+    expect(visible()).toBe(true);
+    expect([top(), left()]).toEqual(['226px', '300px']);
+  });
+
+  it('a chip already there moves it at once', () => {
+    reset();
+    chipRects = [{ left: 300, top: 228, right: 520, bottom: 276 }];
+    button.show(sel(), 'light');
+    expect([top(), left()]).toEqual([`${200 - 6 - 28}px`, '300px']);
+  });
+
+  it('a chip added after the button shows moves the button (mutation observer)', () => {
+    reset();
+    button.show(sel(), 'light');
+    expect(top()).toBe('226px');
+    const [observer] = connected();
+    expect(connected()).toHaveLength(1);
+    expect(observer!.target).toBe(doc.body);
+    expect(observer!.options).toMatchObject({ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+    // The chip arrives late (ChatGPT ~320 ms, the Gemini app ~0.44 s), under the selection.
+    chipRects = [{ left: 300, top: 228, right: 520, bottom: 276 }];
+    observer!.callback();
+    observer!.callback(); // two mutations, one frame
+    expect(frames).toHaveLength(1);
+    runFrames();
+    expect(top()).toBe(`${200 - 6 - 28}px`);
+  });
+
+  it('the observer disconnects when the button hides, and the page listeners go too', () => {
+    reset();
+    const docRemoved: string[] = [];
+    const winRemoved: string[] = [];
+    const docRemove = doc.removeEventListener.bind(doc);
+    const winRemove = win.removeEventListener.bind(win);
+    (doc as unknown as Record<string, unknown>).removeEventListener = (type: string, l: never, o?: never) => {
+      docRemoved.push(type);
+      return docRemove(type, l, o);
+    };
+    (win as unknown as Record<string, unknown>).removeEventListener = (type: string, l: never, o?: never) => {
+      winRemoved.push(type);
+      return winRemove(type, l, o);
+    };
+    try {
+      button.show(sel(), 'light');
+      expect(connected()).toHaveLength(1);
+      button.hide();
+      expect(connected()).toHaveLength(0);
+      expect(docRemoved).toContain('scroll');
+      expect(winRemoved).toContain('resize');
+      // Nothing places it again: a scroll does not bring it back.
+      scroll();
+      runFrames();
+      expect(visible()).toBe(false);
+    } finally {
+      (doc as unknown as Record<string, unknown>).removeEventListener = docRemove;
+      (win as unknown as Record<string, unknown>).removeEventListener = winRemove;
+    }
+  });
+
+  it('a second show while shown keeps one observer', () => {
+    reset();
+    button.show(sel(), 'light');
+    button.show(sel(), 'light');
+    expect(connected()).toHaveLength(1);
+  });
+
+  it('follows the selection on scroll, at most once per frame', () => {
+    reset();
+    button.show(sel(), 'light');
+    fake.at = { top: 100, bottom: 120, left: 300, right: 500 };
+    scroll();
+    scroll();
+    expect(frames).toHaveLength(1);
+    expect(top()).toBe('226px'); // not before the frame
+    runFrames();
+    expect(top()).toBe('126px');
+  });
+
+  it('hides while the selection is off screen and comes back', () => {
+    reset();
+    button.show(sel(), 'light');
+    fake.at = { top: -80, bottom: -60, left: 300, right: 500 };
+    scroll();
+    runFrames();
+    expect(visible()).toBe(false);
+    fake.at = { top: 900, bottom: 920, left: 300, right: 500 };
+    scroll();
+    runFrames();
+    expect(visible()).toBe(false);
+    fake.at = { top: 300, bottom: 320, left: 300, right: 500 };
+    scroll();
+    runFrames();
+    expect(visible()).toBe(true);
+    expect(top()).toBe('326px');
+  });
+
+  it('a collapsed range hides it', () => {
+    reset();
+    button.show(sel(), 'light');
+    fake.collapsed = true;
+    scroll();
+    runFrames();
+    expect(visible()).toBe(false);
+  });
+
+  it('a resize or zoom places it again (V12-B6)', () => {
+    reset();
+    button.show(sel(), 'light');
+    // A zoom from 100 % to 200 %: the selection is now somewhere else in CSS px.
+    fake.at = { top: 400, bottom: 440, left: 150, right: 350 };
+    resize();
+    runFrames();
+    expect([top(), left()]).toEqual(['446px', '150px']);
+  });
+
+  it('Escape hides it for good: a scroll or a mutation afterwards does not bring it back', () => {
+    reset();
+    button.show(sel(), 'light');
+    key(doc.body, { key: 'Escape' });
+    expect(visible()).toBe(false);
+    expect(connected()).toHaveLength(0);
+    scroll();
+    runFrames();
+    expect(visible()).toBe(false);
+    // The next show (a selection change or a reshow) brings it back.
+    button.show(sel(), 'light');
+    expect(visible()).toBe(true);
   });
 });

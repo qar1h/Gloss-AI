@@ -33,6 +33,7 @@ import {
   widgetPartAt,
 } from './chatgptBlocks';
 import { formulaSelected } from './formulaSelection';
+import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
 const TURN = '[data-turn-key]';
@@ -43,6 +44,13 @@ const ASSISTANT = '[data-markdown-text-style="assistant-message"]';
 const TURN_STATE = '[data-talvt-turn-state]';
 const CONVERSATION_ROOT = '[data-thread-find-target="conversation"]';
 const DOM_CONVERSATION_ID = '[data-chatgpt-selection-conversation-id]';
+/**
+ * The site's own chip on a selection ("Ask ChatGPT", "Comment"; fixture chatgpt-chip.html, P2
+ * 2026-12-13): `div[role="presentation"]` inside a fixed `div.z-floating-chat-annotation`. The weakest
+ * anchor here, a named styling class (the chip has no data attribute); if it stops matching, our button
+ * only goes back to its usual spot. Only ever moves our Explain button (getSelectionChipRects).
+ */
+const SELECTION_CHIP = '.z-floating-chat-annotation [role="presentation"]';
 // A brand-new chat, until the page is reloaded (fixtures/chatgpt-new-chat.html, 2026-12-08): every id
 // in its tree is `local-chatgpt:<uuid>`, made up by the page, while the URL already shows the real
 // id. Nothing on the page links the two (probed live: the tree, the composer and its wrapper all carry
@@ -536,6 +544,10 @@ export const chatgptAdapter: SiteAdapter = {
   getFormulaHighlight(range: Range): string | null {
     const formula = formulaSelected(range, formulaRootAt);
     return formula ? formulaSource(formula) : null;
+  },
+
+  getSelectionChipRects(): DOMRect[] {
+    return chipRects(SELECTION_CHIP);
   },
 
   getUnrecognizedRowIds(): string[] {

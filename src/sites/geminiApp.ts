@@ -68,6 +68,7 @@ import {
   type TextAccount,
 } from './geminiAppBlocks';
 import { formulaSelected } from './formulaSelection';
+import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
 // The old layout (v11).
@@ -88,6 +89,17 @@ const STATUS_NOTICE = '[data-suppress-highlight-to-ask][role="status"]';
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(['pending', 'streaming', 'settled']);
 /** Attribute changes that can finish a turn: the old layout's classes, the 2026-12 layout's status and id. */
 const OBSERVED_ATTRIBUTES = ['class', TURN_STATUS, ANSWER_ID];
+/**
+ * The site's own "Ask Gemini" chip on a selection, in either layout (a page shows one). Only ever moves
+ * our Explain button (getSelectionChipRects); its `data-side` decides nothing else.
+ * - The old layout (fixture gemini-app-chip.html, P2 2026-12-13): the button in `highlight-to-ask-menu`.
+ * - The 2026-12 layout (fixture gemini-app-chip-2026-12.html, the toolbar; where it lives from the Task G
+ *   probe, 2026-12-19): a portal at the end of <body>, `div[data-base-ui-portal] >
+ *   div[role="presentation"][data-side] > div[role="toolbar"]`. Such portals also hold tooltips and
+ *   source popovers, so the whole path is required: a positioned presentation layer whose child is a
+ *   toolbar. Its classes are generated and its label is English, so neither is used.
+ */
+const SELECTION_CHIP = 'highlight-to-ask-menu button, [data-base-ui-portal] > [role="presentation"][data-side] > [role="toolbar"]';
 // Either layout.
 const USER = `${OLD_USER}, ${QUESTION_SECTION}`;
 const ASSISTANT = `${OLD_ASSISTANT}, ${ANSWER_SECTION}`;
@@ -822,6 +834,10 @@ export const geminiAppAdapter: SiteAdapter = {
 
   adjustSelection(range: Range): Range {
     return adjustSelectionAroundChips(range);
+  },
+
+  getSelectionChipRects(): DOMRect[] {
+    return chipRects(SELECTION_CHIP);
   },
 
   getUnrecognizedRowIds(): string[] {

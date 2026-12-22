@@ -46,6 +46,7 @@ import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, 
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
+import { chipRects } from './selectionChips';
 import type { Block, BlockType } from '@/rag/types';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: keeps this file loadable under vitest, which has no `@/` alias
 
@@ -79,6 +80,12 @@ const FORMULA = '.katex';
 const TEX_SOURCE = 'annotation[encoding="application/x-tex"]';
 const FORMULA_GLYPHS = '.katex-html';
 const BLOCK_SELECTOR = `p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, ${DISPLAY_MATH}`;
+/**
+ * The site's own chip on a selection ("Reply", "Read aloud"; fixture claude-chip.html, P2 2026-12-13):
+ * a fixed `div[data-selection-tooltip]`, the last child of <body>, holding the toolbar. Only ever moves
+ * our Explain button (getSelectionChipRects).
+ */
+const SELECTION_CHIP = '[data-selection-tooltip] [role="toolbar"]';
 
 type Role = 'user' | 'assistant';
 
@@ -625,6 +632,10 @@ export const claudeAdapter: SiteAdapter = {
     // Not one formula: the selection's own text, unless it touches an excluded part (a source chip,
     // a tool row), whose text is then dropped from the highlight (null when it touches none).
     return selectionWithoutExcluded(range);
+  },
+
+  getSelectionChipRects(): DOMRect[] {
+    return chipRects(SELECTION_CHIP);
   },
 
   getUnrecognizedRowIds(): string[] {

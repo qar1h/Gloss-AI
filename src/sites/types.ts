@@ -188,6 +188,15 @@ export interface SiteAdapter {
    */
   adjustSelection?(range: Range): Range;
 
+  /**
+   * Optional (v12 Task 12). The screen rects of the site's own chip that shows on a selection
+   * (claude.ai's "Reply", ChatGPT's "Ask ChatGPT", the Gemini app's "Ask Gemini"), as the page shows
+   * them now; a rect with no size is left out, and none is an empty list. It may ONLY move our Explain
+   * button out of the chip's way: nothing read, sent, stored or noted ever depends on it, so a selector
+   * that stops matching only puts the button back at its usual spot. Omit it and nothing is avoided.
+   */
+  getSelectionChipRects?(): DOMRect[];
+
   /** Debug only: ids (or a placeholder) of DOM rows getAllMessages() couldn't recognize
    * (missing role or id) — lets the indexer log what it's silently not indexing. */
   getUnrecognizedRowIds(): string[];

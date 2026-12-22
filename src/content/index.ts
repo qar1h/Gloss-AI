@@ -12,6 +12,7 @@
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { isInsideHosts, onSelectionChange, onSelectionReshow, type SelectionInfo } from './ui/selection';
 import { createExplainButton } from './ui/explainButton';
+import { createChipReader } from './ui/buttonPlacement';
 import { createButtonGate } from './ui/buttonGate';
 import { createPopup, type PopupAnchorSource } from './ui/popup';
 import { besideElement, readAnchor } from './ui/anchorRects';
@@ -81,12 +82,19 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   const themeAt = (node: Node): ThemeName =>
     pickTheme(themeSetting === 'auto' ? readBackgroundLayers(node) : [], themeSetting);
 
-  const button = await createExplainButton(ctx, () => {
-    handleExplainClick().catch((error: unknown) => {
-      // Only reachable if reading the page itself throws, before the popup is open.
-      console.warn('[gloss-ai] could not start an explanation:', error);
-    });
-  });
+  // v12 Task 12: the site's own selection chip, read by its adapter, may only move the button.
+  const adapter = requireAdapter();
+  const chips = createChipReader(adapter.getSelectionChipRects ? () => adapter.getSelectionChipRects!() : undefined);
+  const button = await createExplainButton(
+    ctx,
+    () => {
+      handleExplainClick().catch((error: unknown) => {
+        // Only reachable if reading the page itself throws, before the popup is open.
+        console.warn('[gloss-ai] could not start an explanation:', error);
+      });
+    },
+    { chips },
+  );
   // v12 Task 9: the popup size set with its corner is remembered for every later popup (local:popupSize),
   // read once and followed by a storage watch like the theme, so an open never waits for storage. A
   // resize in another tab applies here from the next open; an open popup does not change.
@@ -130,7 +138,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
   const gate = createButtonGate(() => popup.isOpen());
   const showButton = (info: SelectionInfo): void => {
     lastSelection = info;
-    button.show(info.rect, themeAt(info.range.startContainer));
+    button.show(info, themeAt(info.range.startContainer));
   };
   ctx.onInvalidated(
     onSelectionChange((info) => {
