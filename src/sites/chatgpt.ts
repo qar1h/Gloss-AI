@@ -74,6 +74,8 @@ const SELECTION_CHIP = '.z-floating-chat-annotation [role="presentation"]';
  * where the chip will not come; a wrong guess only moves the button.
  */
 const CHIP_PREDICTION = { width: 170, height: 30, above: 38, below: 8 };
+/** Each predicted area is this much wider on BOTH sides: whether the chip is exactly left-aligned to the selection start is unmeasured. */
+const CHIP_X_MARGIN = 24;
 // A brand-new chat, until the page is reloaded (fixtures/chatgpt-new-chat.html, 2026-12-08): every id
 // in its tree is `local-chatgpt:<uuid>`, made up by the page, while the URL already shows the real
 // id. Nothing on the page links the two (probed live: the tree, the composer and its wrapper all carry
@@ -590,10 +592,11 @@ export const chatgptAdapter: SiteAdapter = {
 
   predictSelectionChipRects({ firstLine, lastLine }) {
     const { width, height, above, below } = CHIP_PREDICTION;
-    const left = firstLine.left;
+    const left = firstLine.left - CHIP_X_MARGIN;
+    const right = firstLine.left + width + CHIP_X_MARGIN;
     return [
-      { left, top: firstLine.top - above, right: left + width, bottom: firstLine.top - above + height },
-      { left, top: lastLine.bottom + below, right: left + width, bottom: lastLine.bottom + below + height },
+      { left, top: firstLine.top - above, right, bottom: firstLine.top - above + height },
+      { left, top: lastLine.bottom + below, right, bottom: lastLine.bottom + below + height },
     ];
   },
 
