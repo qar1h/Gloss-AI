@@ -53,6 +53,10 @@ export function inCitation(node: Node): boolean {
   }
   return false;
 }
+/** True for a text node in a code block's header chrome (language label, Run, Copy): the reader leaves it out. */
+export function inExcludedChrome(node: Node): boolean {
+  return node.parentElement?.closest(EXCLUDE) != null;
+}
 const INLINE_TAGS = /^(span|a|strong|b|em|i|u|s|code|sub|sup|mark|small|abbr|kbd|del|ins|time|label|font)$/i;
 
 // An interactive widget in an answer (fixtures/chatgpt-code-math-table.html, 2026-12-08: a "learning

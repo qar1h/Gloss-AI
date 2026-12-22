@@ -133,6 +133,14 @@ export interface MixedOptions {
    * it, whitespace runs become one space.
    */
   verbatim?: string;
+  /**
+   * A selector for the lines of code that are lines even when empty (CodeMirror's `.cm-line`, whose blank
+   * line holds a `<br>` and no text node): each one lying wholly inside the selection, between two pieces
+   * of text, is kept as a blank line. Blank lines between ordinary blocks stay collapsed.
+   */
+  blankLines?: string;
+  /** Return the cleaned text even when nothing was dropped or rewritten (for a paragraph, not a highlight). */
+  force?: boolean;
 }
 
 const NON_TEXT = 'style, script, noscript, template';
@@ -166,6 +174,21 @@ export function highlightWithFormulas(
     for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? '').trim() && !whole.has(n)) return false;
     return true;
   };
+  const blanksAfter = new Map<number, number>();
+  if (options.blankLines) {
+    const root = range.commonAncestorContainer;
+    const scope = root.nodeType === 1 ? (root as Element) : root.parentElement;
+    const piecePaths = pieces.map((p) => pathTo(p.node));
+    for (const el of Array.from(scope?.querySelectorAll(options.blankLines) ?? [])) {
+      if ((el.textContent ?? '').trim() || el.closest(NON_TEXT)) continue;
+      const at = pathTo(el);
+      let last = -1;
+      piecePaths.forEach((pp, k) => {
+        if (precedes(pp, at)) last = k;
+      });
+      if (last >= 0 && last < pieces.length - 1) blanksAfter.set(last, (blanksAfter.get(last) ?? 0) + 1);
+    }
+  }
   const written = new Set<Element>();
   const lines: string[] = [];
   let line = '';
@@ -177,7 +200,13 @@ export function highlightWithFormulas(
     if (text.trim() || code) lines.push(text);
     line = '';
   };
-  for (const { node, text } of pieces) {
+  for (const [k, { node, text }] of pieces.entries()) {
+    const blanks = blanksAfter.get(k - 1) ?? 0;
+    if (blanks > 0) {
+      endLine();
+      for (let b = 0; b < blanks; b++) lines.push('');
+      block = undefined; // the next piece starts a line without closing another
+    }
     if (node.parentElement?.closest(NON_TEXT)) continue;
     const here = node.parentElement?.closest(BLOCKS) ?? null;
     if (block !== undefined && here !== block) endLine();
@@ -203,7 +232,7 @@ export function highlightWithFormulas(
   }
   endLine();
   const cleaned = lines.join('\n').trim();
-  return changed && cleaned ? cleaned : null;
+  return (changed || options.force) && cleaned ? cleaned : null;
 }
 
 /** The one formula that holds all of the selection's non-whitespace text, or null. */

@@ -1028,3 +1028,78 @@ describe('chatgptAdapter: the cleaned selection keeps its lines (v12 Task 13, fi
   });
 });
 
+
+// v12 Task 13, fix round 2 (Batch C live, 2026-12-22): a selection across blocks gave a raw-text
+// <paragraph>; a code block's header (Python, Run) came into the highlight; a blank code line was lost.
+describe('chatgptAdapter: a selection across blocks (v12 Task 13, fix round 2)', () => {
+  const pillHtml = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-citations.html'), 'utf8');
+  const mathHtml = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-code-math-table.html'), 'utf8');
+  const textsOf = (el: Node): Text[] => {
+    const out: Text[] = [];
+    const walker = (el.ownerDocument ?? (el as Document)).createTreeWalker(el, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) out.push(n as Text);
+    return out;
+  };
+  const span = (first: Text, last: Text, common: Node) =>
+    ({ startContainer: first, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: common, toString: () => 'RAW\nTEXT' }) as unknown as Range;
+
+  // The real CodeMirror shape: a header (excluded chrome), then lines; a blank line is `<div class="cm-line"><br></div>`.
+  const CODE =
+    '<div data-markdown-text-style="assistant-message"><p>Intro words</p>' +
+    '<div data-code-block="true"><div data-markdown-copy="exclude"><div>Python</div><button>Run</button></div>' +
+    '<div class="cm-content"><div class="cm-line">def f(x):</div><div class="cm-line">    a = 1</div><div class="cm-line"><br></div><div class="cm-line">    return a</div></div></div>' +
+    '<p>After the code</p></div>';
+
+  it('<paragraph> across a pill into the next paragraph: no pill text, a line break between', () => {
+    const doc = loadDom(pillHtml, '/c/6b144b75-c254-83ec-b650-d8e87847e6da');
+    const p = doc.querySelector('[data-pill]')!.closest('p')!;
+    const next = p.nextElementSibling!;
+    const nt = textsOf(next);
+    const range = span(textsOf(p)[0]!, nt[nt.length - 1]!, p.parentElement!);
+    const para = adapter.getParagraphAround(range);
+    expect(para).not.toContain('ceng.tu.edu.iq');
+    expect(para).not.toContain('RAW');
+    expect(para.split('\n').length).toBeGreaterThanOrEqual(2);
+    expect(para).toBe(adapter.getSelectionText!(range));
+  });
+
+  it('<paragraph> from a formula through a code block: the formula as TeX, the code on its own lines', () => {
+    const doc = loadDom(mathHtml, '/c/6b17db6d-5608-83e8-b1ce-e12641164693');
+    const answer = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const all = textsOf(answer);
+    const codeBlock = answer.querySelector('[data-code-block]')!;
+    const codeTexts = textsOf(codeBlock);
+    const first = all.find((n) => n.parentElement!.closest('.katex') && all.indexOf(n) < all.indexOf(codeTexts[0]!))!;
+    const range = span(first, codeTexts[codeTexts.length - 1]!, answer);
+    const para = adapter.getParagraphAround(range);
+    expect(para).toContain('$');
+    expect(para).not.toMatch(/^(Python|Run)$/m);
+    expect(para.split('\n').length).toBeGreaterThan(3);
+  });
+
+  it('highlight and paragraph over a code block leave out the header and keep the blank line', () => {
+    const doc = loadDom(CODE, '/c/abc');
+    const answer = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const all = textsOf(answer);
+    const range = span(all.find((t) => t.data === 'Intro words')!, all.find((t) => t.data === 'After the code')!, answer);
+    const want = 'Intro words\ndef f(x):\n    a = 1\n\n    return a\nAfter the code';
+    expect(adapter.getFormulaHighlight!(range)).toBe(want);
+    expect(adapter.getParagraphAround(range)).toBe(want);
+  });
+
+  it('a selection that starts inside the header drops the label and the Run button', () => {
+    const doc = loadDom(CODE, '/c/abc');
+    const answer = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const all = textsOf(answer);
+    const range = span(all.find((t) => t.data === 'Python')!, all.find((t) => t.data === '    return a')!, answer);
+    expect(adapter.getFormulaHighlight!(range)).toBe('def f(x):\n    a = 1\n\n    return a');
+  });
+
+  it('a selection inside one block keeps its paragraph exactly as before', () => {
+    const doc = loadDom(CODE, '/c/abc');
+    const p = doc.querySelector('p')!;
+    const t = textsOf(p)[0]!;
+    const range = { startContainer: t, startOffset: 0, endContainer: t, endOffset: 5, commonAncestorContainer: t, toString: () => 'Intro' } as unknown as Range;
+    expect(adapter.getParagraphAround(range)).toBe('Intro words');
+  });
+});

@@ -28,6 +28,7 @@ import {
   blockElementText,
   formulaRootAt,
   inCitation,
+  inExcludedChrome,
   formulaSource,
   hasUnreadCode,
   userBlocks,
@@ -38,7 +39,13 @@ import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
 /** What the mixed-selection rule needs from this site: KaTeX's drawn part, and the pills its reader drops. */
-const MIXED = { glyphs: '.katex-html', leaveOut: inCitation, verbatim: '.cm-content, pre, code' };
+const MIXED = {
+  glyphs: '.katex-html',
+  // A citation pill, and a code block's header (language label, Run, Copy): the reader leaves both out.
+  leaveOut: (node: Text) => inCitation(node) || inExcludedChrome(node),
+  verbatim: '.cm-content, pre, code',
+  blankLines: '.cm-content .cm-line',
+};
 
 const TURN = '[data-turn-key]';
 const USER = '[data-user-message-bubble]';
@@ -357,7 +364,16 @@ export const chatgptAdapter: SiteAdapter = {
   getParagraphAround(range: Range): string {
     const anchor = range.commonAncestorContainer;
     const block = blockElementFor(anchor);
-    if (block?.closest(ASSISTANT)) return blockElementText(block, range.startContainer);
+    // (A partial stand-in range with no boundaries counts as one block: the old path.)
+    const oneBlock = block && (!range.startContainer || !range.endContainer || (block.contains(range.startContainer) && block.contains(range.endContainer)));
+    if (block?.closest(ASSISTANT) && oneBlock) return blockElementText(block, range.startContainer);
+    // A selection across blocks has no block of its own: its paragraph is the same cleaned, line-keeping
+    // text as the highlight (pills and code chrome left out, whole formulas as TeX), never raw textContent.
+    const startEl = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
+    if (startEl?.closest(ASSISTANT)) {
+      const cleaned = highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true });
+      if (cleaned) return cleaned;
+    }
     const start = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
     const bubble = start?.closest(USER);
     if (bubble) {
