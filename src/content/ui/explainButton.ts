@@ -19,13 +19,18 @@
 // band. coverage.ts asks the browser what is on top (elementsFromPoint) at a few points of each selected
 // line and of each candidate spot, against the conversation container the adapter gives (looked up once per
 // selection). Covered lines count as not there (all covered: hidden); covered spots are blocked.
+// Round P (live re-test, item 2): ChatGPT's chip arrives 1-2 s late, above or below the selection, so the
+// button placed where it will not come (the adapter's `predictChips`, which also asks for the selection's own
+// row first) and, on every site, a button that is shown KEEPS its spot while that spot is still free (its
+// offset from the selection is remembered, so a scroll still carries it along). It moves only when that very
+// spot becomes blocked.
 // Everything is let go when it hides. It never scrolls the page or touches the selection.
 
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { glossMark } from './mark';
 import { themeCss, type ThemeName } from './theme';
 import { readAnchor, selectedLines } from './anchorRects';
-import { placeExplainButton, type ButtonSpot } from './buttonPlacement';
+import { placeExplainButton, type ButtonSpot, type PlacementExtras } from './buttonPlacement';
 import { createCoverage, lineCovered, type CoverVerdict } from './coverage';
 import { whereIs } from './follow';
 import { viewportSize, type Rect } from './placement';
@@ -88,6 +93,15 @@ export interface ExplainButtonOptions {
   chips?: () => readonly Rect[];
   /** The conversation the selection is in (the adapter's transcript root): what is NOT the site's composer or header. */
   container?: () => Element | null;
+  /**
+   * Round P: for a site whose chip arrives late, the areas it may take (from the selection's first and last
+   * line). Its presence also asks for the selection's own row first. Read at every placement. A reader that
+   * throws gives no areas.
+   */
+  predictChips?: (selection: {
+    firstLine: Rect;
+    lastLine: Rect;
+  }) => readonly Rect[];
   /** Once per page load, the first time a root is used: a lazy structure-only hint (called at once; the caller decides whether to print it, behind the debug toggle). */
   rootHint?: (describe: () => string) => void;
 }
@@ -143,6 +157,36 @@ export function describeRoot(root: Element): string {
   }
   const attrs = [...root.attributes].map((a) => a.name).join(' ');
   return `[gloss-ai] button coverage root: <${root.localName}> attributes [${attrs}]; ${tall} fixed or sticky element(s) taller than 40 px inside it${tall ? ' (a composer may live in the root)' : ''}.`;
+}
+
+/**
+ * Where the button is, relative to the nearer side of the selection's box (so a scroll carries it along and a
+ * box that changes height by a pixel does not move it): below the box it is `dy` under the bottom, else `dy`
+ * from the top; `dx` from the left edge, or from the right edge when the spot is on the box's right half.
+ */
+interface KeptOffset {
+  x: 'left' | 'right';
+  y: 'top' | 'bottom';
+  dx: number;
+  dy: number;
+}
+function offsetOf(spot: ButtonSpot, rect: Rect): KeptOffset {
+  const x = spot.left > (rect.left + rect.right) / 2 ? 'right' : 'left';
+  const y = spot.top >= rect.bottom ? 'bottom' : 'top';
+  return { x, y, dx: spot.left - rect[x], dy: spot.top - rect[y] };
+}
+
+/** Two ranges over exactly the same boundaries (false when it cannot tell). */
+function sameRange(a: Range, b: Range): boolean {
+  try {
+    return (
+      typeof a.compareBoundaryPoints === 'function' &&
+      a.compareBoundaryPoints(Range.START_TO_START, b) === 0 &&
+      a.compareBoundaryPoints(Range.END_TO_END, b) === 0
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** The button's size before it was ever measured (28 px tall; the mark, a gap and "Explain"). */
@@ -205,7 +249,7 @@ export async function createExplainButton(
   }
 
   /** The selection shown for, while the button is shown (also while it waits off screen). */
-  let kept: { range: Range; rect: Rect; scrollers: Element[]; windowScrolls: boolean; container: Element | null; containerSource: 'transcript root' | 'scroller fallback' | 'none' } | null = null;
+  let kept: { range: Range; rect: Rect; offset: KeptOffset | null; scrollers: Element[]; windowScrolls: boolean; container: Element | null; containerSource: 'transcript root' | 'scroller fallback' | 'none' } | null = null;
   let size = FALLBACK_SIZE;
   let hinted = false;
   let frame: number | null = null;
@@ -251,13 +295,31 @@ export async function createExplainButton(
     // Fix round 4 (M8): the words as line rects, so a spot beside the last line can be judged. Fix round 5:
     // only the lines that show; the box and last line then follow them.
     const words = visibleWords(anchor, lines, shown, hasHidden);
-    const spot = placeExplainButton(words, chips(), viewport, size, bands, coveredAt);
+    const spot = placeExplainButton(words, chips(), viewport, size, bands, coveredAt, undefined, extrasFor(anchor.rect, words));
     if (!spot) {
+      kept.offset = null;
       buttonEl.classList.remove('visible'); // no room for it in what shows (M6): hidden, not drawn over the site
       return;
     }
+    kept.offset = offsetOf(spot, anchor.rect);
     buttonEl.style.top = `${spot.top}px`;
     buttonEl.style.left = `${spot.left}px`;
+  }
+
+  /** The adapter's predicted chip areas, the row preference and the spot to keep (its offset moved with the selection). */
+  function extrasFor(reference: Rect, words: { rect: Rect; lastLine: Rect; lines: Rect[] }): PlacementExtras {
+    const extras: PlacementExtras = {};
+    if (options.predictChips) {
+      extras.preferRow = true;
+      try {
+        const predicted = options.predictChips({ firstLine: words.lines[0] ?? words.rect, lastLine: words.lastLine });
+        if (Array.isArray(predicted)) extras.predicted = predicted;
+      } catch {
+        /* a prediction only moves the button */
+      }
+    }
+    if (kept?.offset) extras.current = { left: reference[kept.offset.x] + kept.offset.dx, top: reference[kept.offset.y] + kept.offset.dy };
+    return extras;
   }
 
   /** The words the button is placed against: all of them, or (some hidden) the visible lines and their box. */
@@ -320,7 +382,7 @@ export async function createExplainButton(
             ].map(([x, y]) => sampleAt(x!, y!));
           }
           spotsTried.push(entry);
-        }) ?? 'hidden';
+        }, extrasFor(anchor.rect, words)) ?? 'hidden';
     }
     return {
       root: { source: kept.containerSource, element: shapeOf(kept.container) },
@@ -390,9 +452,11 @@ export async function createExplainButton(
       const found = containerFor(range); // once per selection: an adapter's root lookup is not a pure getter
       // Looked up once per selection (M2), not per frame.
       // M9 (fix round 4): the window counts as a scroller only with more room to scroll than the button is tall.
+      const same = kept !== null && sameRange(kept.range, range); // the same words again: keep its spot
       kept = {
         range,
         rect: { top, bottom, left, right },
+        offset: same ? kept!.offset : null,
         scrollers: scrollingAncestors(range.startContainer),
         windowScrolls: windowScrolls(document, undefined, size.height),
         container: found.element,

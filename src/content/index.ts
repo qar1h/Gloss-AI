@@ -95,6 +95,7 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
     },
     {
       chips,
+      predictChips: adapter.predictSelectionChipRects ? (selection) => adapter.predictSelectionChipRects!(selection) : undefined,
       container: () => adapter.getTranscriptRoot(),
       // Debug toggle on: one structure-only line per page load about the root (is a composer inside it?).
       rootHint: (describe) => {

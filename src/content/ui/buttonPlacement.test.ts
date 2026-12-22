@@ -406,3 +406,90 @@ describe('placeExplainButton: the composer and the header are blocked area', () 
     expect(coveredBox(buttonAt(spotAbove))).toBe(true);
   });
 });
+
+// Round P (live re-test, item 2): ChatGPT's chip arrives ~1 s late, above OR below the selection. A site that
+// says so hands in the areas its chip may take (`predicted`) and asks for the selection's own row first
+// (`preferRow`); a spot that is already free is kept (`current`), so a late chip never makes the button jump.
+describe('placeExplainButton with a late chip (round P)', () => {
+  /** The areas a 170 × 30 chip may take: 38 px above the first line's top, or mirrored under the last line. */
+  const predictedFor = (s: { rect: Rect; lastLine: Rect }): Rect[] => [
+    box(s.rect.left, s.rect.top - 38, s.rect.left + 170, s.rect.top - 8),
+    box(s.rect.left, s.lastLine.bottom + 8, s.rect.left + 170, s.lastLine.bottom + 38),
+  ];
+  const rowEnd = (s: { rect: Rect; lastLine: Rect }) => ({ left: s.lastLine.right + BUTTON_GAP, top: s.lastLine.top + (s.lastLine.bottom - s.lastLine.top - button.height) / 2 });
+  const rowOptions = (s: { rect: Rect; lastLine: Rect }) => ({ preferRow: true, predicted: predictedFor(s) });
+
+  it('a one-line selection: the first spot is beside the end of the row, not below or above', () => {
+    expect(placeExplainButton(one, [], viewport, button, null, undefined, undefined, rowOptions(one))).toEqual(rowEnd(one));
+  });
+
+  it('a three-line selection: beside the end of the last line (the line above ends before it)', () => {
+    const lines = [box(300, 200, 700, 220), box(100, 220, 400, 240), box(100, 240, 420, 260)];
+    const sel3 = { rect: box(100, 200, 700, 260), lastLine: lines[2]!, lines };
+    const spot = placeExplainButton(sel3, [], viewport, button, null, undefined, undefined, rowOptions(sel3));
+    expect(spot).toEqual(rowEnd(sel3));
+  });
+
+  it('a three-line selection whose row end would sit in the chip area below: left of the first line instead', () => {
+    // The line above the last runs past its end, so the row-end spot is pushed down into the predicted chip below.
+    const lines = [box(300, 200, 600, 220), box(100, 220, 700, 240), box(100, 240, 420, 260)];
+    const sel3 = { rect: box(100, 200, 700, 260), lastLine: lines[2]!, lines };
+    const spot = placeExplainButton(sel3, [], viewport, button, null, undefined, undefined, { preferRow: true, predicted: [box(300, 162, 470, 192), box(300, 268, 470, 298)] });
+    expect(spot).toEqual({ left: 300 - BUTTON_GAP - button.width, top: 186 });
+    for (const area of [box(300, 162, 470, 192), box(300, 268, 470, 298)]) expect(gap(buttonAt(spot), area)).toBeGreaterThanOrEqual(CHIP_GAP);
+  });
+
+  it('a chip that then lands above or below leaves that spot alone, and the spot is clear of it', () => {
+    const spot = placeExplainButton(one, [], viewport, button, null, undefined, undefined, rowOptions(one));
+    for (const area of predictedFor(one)) {
+      expect(gap(buttonAt(spot), area)).toBeGreaterThanOrEqual(CHIP_GAP);
+      expect(placeExplainButton(one, [area], viewport, button, null, undefined, undefined, rowOptions(one))).toEqual(spot);
+    }
+  });
+
+  it('the row end has no room: beside the start of the row, to its left', () => {
+    const wide = { rect: box(1000, 200, 1190, 220), lastLine: box(1000, 200, 1190, 220) };
+    expect(placeExplainButton(wide, [], viewport, button, null, undefined, undefined, rowOptions(wide))).toEqual({
+      left: 1000 - BUTTON_GAP - button.width,
+      top: 196,
+    });
+  });
+
+  it('neither row spot has room: the normal spots, never in a predicted chip area', () => {
+    const full = { rect: box(10, 200, 1190, 220), lastLine: box(10, 200, 1190, 220) };
+    const areas = predictedFor(full);
+    const spot = placeExplainButton(full, [], viewport, button, null, undefined, undefined, { preferRow: true, predicted: areas });
+    if (spot) for (const area of areas) expect(gap(buttonAt(spot), area)).toBeGreaterThanOrEqual(CHIP_GAP);
+  });
+
+  it('predicted areas alone block spots (no preferRow): today\'s spot moves off the predicted chip below', () => {
+    const spot = placeExplainButton(one, [], viewport, button, null, undefined, undefined, { predicted: predictedFor(one) });
+    expect(spot).not.toEqual(todaysSpot(one));
+    for (const area of predictedFor(one)) expect(gap(buttonAt(spot), area)).toBeGreaterThanOrEqual(CHIP_GAP);
+  });
+
+  it("with nothing predicted and no preferRow the answer is exactly today's", () => {
+    expect(placeExplainButton(one, [], viewport, button, null, undefined, undefined, {})).toEqual(todaysSpot(one));
+    expect(placeExplainButton(one, [], viewport, button, null, undefined, undefined, undefined)).toEqual(todaysSpot(one));
+  });
+
+  it('a current spot that is still free is kept, even when the usual first choice is different', () => {
+    const current = { left: 300, top: 226 }; // today's spot
+    const spot = placeExplainButton(one, [], viewport, button, null, undefined, undefined, { preferRow: true, current });
+    expect(spot).toEqual(current);
+  });
+
+  it('a current spot a chip now covers is not kept: the button moves', () => {
+    const current = { left: 300, top: 226 };
+    const chip = box(300, 228, 470, 258);
+    const spot = placeExplainButton(one, [chip], viewport, button, null, undefined, undefined, { current });
+    expect(spot).not.toEqual(current);
+    expect(gap(buttonAt(spot), chip)).toBeGreaterThanOrEqual(CHIP_GAP);
+  });
+
+  it('a current spot on the words, outside the band or covered is not kept', () => {
+    expect(placeExplainButton(one, [], viewport, button, null, undefined, undefined, { current: { left: 320, top: 200 } })).toEqual(todaysSpot(one));
+    expect(placeExplainButton(one, [], viewport, button, { top: 0, bottom: 240 }, undefined, undefined, { current: { left: 300, top: 226 } })).not.toEqual({ left: 300, top: 226 });
+    expect(placeExplainButton(one, [], viewport, button, null, (_x, y) => y >= 226 && y < 254, undefined, { current: { left: 300, top: 226 } })).not.toEqual({ left: 300, top: 226 });
+  });
+});

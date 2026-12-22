@@ -68,6 +68,11 @@ const runFrames = () => {
 /** The test's conversation root: undefined = #conversation, null = the adapter has none. */
 let rootOverride: Element | null | undefined;
 let chipRects: { top: number; bottom: number; left: number; right: number }[] = [];
+/** The options the button was made with; a test may set `predictChips` (it is read at every placement). */
+const buttonOptions: import('./explainButton').ExplainButtonOptions = {
+  chips: () => chipRects,
+  container: () => (rootOverride === undefined ? doc.getElementById('conversation') : rootOverride),
+};
 
 beforeAll(async () => {
   const { window, document } = parseHTML('<!doctype html><html><body><div id="conversation"><p id="chat">chat text</p><div id="bar"><textarea id="field"></textarea></div></div><div id="composer"><textarea id="box"></textarea></div></body></html>');
@@ -98,7 +103,7 @@ beforeAll(async () => {
     cancelAnimationFrame: () => undefined,
   });
   const { createExplainButton } = await import('./explainButton');
-  button = await createExplainButton({} as never, () => undefined, { chips: () => chipRects, container: () => (rootOverride === undefined ? doc.getElementById('conversation') : rootOverride) });
+  button = await createExplainButton({} as never, () => undefined, buttonOptions);
 });
 
 const visible = () => container.querySelector('.explain-button')!.classList.contains('visible');
@@ -945,5 +950,116 @@ describe('the button keeps clear of the site chip and follows the selection (v12
     // The next show (a selection change or a reshow) brings it back.
     button.show(sel(), 'light');
     expect(visible()).toBe(true);
+  });
+});
+
+describe('a chip that arrives late does not make the button jump (round P, live re-test item 2)', () => {
+  const el = () => container.querySelector('.explain-button') as HTMLElement;
+  const spot = () => [el().style.left, el().style.top];
+  const scroll = () => doc.dispatchEvent(new (win.Event as unknown as typeof Event)('scroll'));
+  /** ChatGPT's chip, as measured: 170 × 30, 38 px above the first line's top, or the same under the last line. */
+  const predict = (s: { firstLine: { left: number; top: number }; lastLine: { bottom: number } }) => [
+    { left: s.firstLine.left, top: s.firstLine.top - 38, right: s.firstLine.left + 170, bottom: s.firstLine.top - 8 },
+    { left: s.firstLine.left, top: s.lastLine.bottom + 8, right: s.firstLine.left + 170, bottom: s.lastLine.bottom + 38 },
+  ];
+  const reset = (late: boolean) => {
+    button.hide();
+    frames = [];
+    chipRects = [];
+    fake.at = { top: 200, bottom: 220, left: 300, right: 500 };
+    fake.collapsed = false;
+    fake.container = { isConnected: true };
+    fake.lines = null;
+    if (late) buttonOptions.predictChips = predict;
+    else delete buttonOptions.predictChips;
+  };
+  const mutate = () => {
+    connected()[0]!.callback();
+    runFrames();
+  };
+
+  it('first placed beside the end of the row (a site that says its chip comes late)', () => {
+    reset(true);
+    button.show(sel(), 'light');
+    expect(spot()).toEqual(['506px', '196px']);
+  });
+
+  it('a chip added above at the measured offset, a second later: the button does not move', () => {
+    reset(true);
+    button.show(sel(), 'light');
+    const before = spot();
+    chipRects = [{ left: 300, top: 162, right: 470, bottom: 192 }];
+    mutate();
+    expect(spot()).toEqual(before);
+    expect(visible()).toBe(true);
+  });
+
+  it('the same with the chip below the selection', () => {
+    reset(true);
+    button.show(sel(), 'light');
+    const before = spot();
+    chipRects = [{ left: 300, top: 228, right: 470, bottom: 258 }];
+    mutate();
+    expect(spot()).toEqual(before);
+  });
+
+  it('a three-line selection: beside the end of its last line, and a late chip leaves it', () => {
+    reset(true);
+    fake.lines = [
+      { top: 200, bottom: 220, left: 300, right: 600 },
+      { top: 220, bottom: 240, left: 100, right: 400 },
+      { top: 240, bottom: 260, left: 100, right: 420 },
+    ];
+    fake.at = { top: 200, bottom: 260, left: 100, right: 600 };
+    button.show(sel(), 'light');
+    expect(spot()).toEqual(['426px', '236px']);
+    chipRects = [{ left: 300, top: 162, right: 470, bottom: 192 }];
+    mutate();
+    expect(spot()).toEqual(['426px', '236px']);
+  });
+
+  it('on a scroll the button follows the selection (not a jump)', () => {
+    reset(true);
+    button.show(sel(), 'light');
+    fake.at = { top: 100, bottom: 120, left: 300, right: 500 };
+    scroll();
+    runFrames();
+    expect(spot()).toEqual(['506px', '96px']);
+  });
+
+  it('when a chip lands on the button\'s own spot, it moves off it', () => {
+    reset(true);
+    button.show(sel(), 'light');
+    chipRects = [{ left: 500, top: 190, right: 640, bottom: 230 }];
+    mutate();
+    expect(spot()).not.toEqual(['506px', '196px']);
+    expect(visible()).toBe(true);
+  });
+
+  it('on any site: a spot that is still free is kept when something unrelated changes, and when a chip leaves', () => {
+    reset(false);
+    chipRects = [{ left: 300, top: 228, right: 520, bottom: 276 }];
+    button.show(sel(), 'light');
+    expect(spot()).toEqual(['300px', '166px']); // above the start: today's spot was on the chip
+    mutate(); // an unrelated page change
+    expect(spot()).toEqual(['300px', '166px']);
+    chipRects = []; // the chip goes: today's spot is free again, but the button stays where it is
+    mutate();
+    expect(spot()).toEqual(['300px', '166px']);
+  });
+
+  it('a new selection starts afresh (nothing is kept from the last one)', () => {
+    reset(false);
+    chipRects = [{ left: 300, top: 228, right: 520, bottom: 276 }];
+    button.show(sel(), 'light');
+    chipRects = [];
+    button.show(sel(), 'light');
+    expect(spot()).toEqual(['300px', '226px']);
+  });
+
+  it('claude.ai and the Gemini app (no prediction): placed as before', () => {
+    reset(false);
+    button.show(sel(), 'light');
+    expect(spot()).toEqual(['300px', '226px']);
   });
 });

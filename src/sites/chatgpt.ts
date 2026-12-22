@@ -67,6 +67,13 @@ const DOM_CONVERSATION_ID = '[data-chatgpt-selection-conversation-id]';
  * only goes back to its usual spot. Only ever moves our Explain button (getSelectionChipRects).
  */
 const SELECTION_CHIP = '.z-floating-chat-annotation [role="presentation"]';
+/**
+ * Where that chip may show up, measured live (plan, Task P2: about 170 x 30, left-aligned to the selection
+ * start, about 38 px above the first selected line, appearing ~320 ms after mouseup) and seen again in the
+ * round P re-test, 1-2 s late and BELOW the selection. Only a prediction, so the Explain button can be placed
+ * where the chip will not come; a wrong guess only moves the button.
+ */
+const CHIP_PREDICTION = { width: 170, height: 30, above: 38, below: 8 };
 // A brand-new chat, until the page is reloaded (fixtures/chatgpt-new-chat.html, 2026-12-08): every id
 // in its tree is `local-chatgpt:<uuid>`, made up by the page, while the URL already shows the real
 // id. Nothing on the page links the two (probed live: the tree, the composer and its wrapper all carry
@@ -579,6 +586,15 @@ export const chatgptAdapter: SiteAdapter = {
 
   getSelectionChipRects(): DOMRect[] {
     return chipRects(SELECTION_CHIP);
+  },
+
+  predictSelectionChipRects({ firstLine, lastLine }) {
+    const { width, height, above, below } = CHIP_PREDICTION;
+    const left = firstLine.left;
+    return [
+      { left, top: firstLine.top - above, right: left + width, bottom: firstLine.top - above + height },
+      { left, top: lastLine.bottom + below, right: left + width, bottom: lastLine.bottom + below + height },
+    ];
   },
 
   getUnrecognizedRowIds(): string[] {

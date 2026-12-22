@@ -158,3 +158,23 @@ describe('the Gemini app: the Ask Gemini chip, in both layouts', () => {
     expect(chips(gemini)).toEqual([]);
   });
 });
+
+// Round P (live re-test, item 2): ChatGPT's chip arrives ~1 s after the selection, above it or below it, so the
+// adapter says where it may come. The other two sites' chips show at once and are read as they are.
+describe('predictSelectionChipRects (round P)', () => {
+  const line = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+
+  it('ChatGPT: a 170 × 30 chip, 38 px above the first line or mirrored under the last, from the selection start', () => {
+    const first = line(300, 200, 500, 220);
+    const last = line(100, 240, 420, 260);
+    expect(chatgpt.predictSelectionChipRects!({ firstLine: first, lastLine: last })).toEqual([
+      line(300, 162, 470, 192),
+      line(300, 268, 470, 298),
+    ]);
+  });
+
+  it('claude.ai and the Gemini app do not predict: their chips are read when they show', () => {
+    expect(claude.predictSelectionChipRects).toBeUndefined();
+    expect(gemini.predictSelectionChipRects).toBeUndefined();
+  });
+});

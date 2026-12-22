@@ -197,6 +197,19 @@ export interface SiteAdapter {
    */
   getSelectionChipRects?(): DOMRect[];
 
+  /**
+   * Optional (round P, live re-test). For a site whose chip arrives LATE (ChatGPT's "Ask ChatGPT" shows
+   * 1-2 s after the selection, and can sit above it or below it): the areas the chip may take, from the
+   * selection's first and last line rects alone (screen px). Giving it also asks for the selection's own
+   * row first (beside the end of the last line), where no chip can arrive, so the button never has to move
+   * when the chip does. Like getSelectionChipRects it may ONLY move our Explain button. Omit it, as claude.ai
+   * and the Gemini app do (their chips show at once, and are read as they are), and nothing changes.
+   */
+  predictSelectionChipRects?(selection: {
+    firstLine: { left: number; top: number; right: number; bottom: number };
+    lastLine: { left: number; top: number; right: number; bottom: number };
+  }): { left: number; top: number; right: number; bottom: number }[];
+
   /** Debug only: ids (or a placeholder) of DOM rows getAllMessages() couldn't recognize
    * (missing role or id) — lets the indexer log what it's silently not indexing. */
   getUnrecognizedRowIds(): string[];
