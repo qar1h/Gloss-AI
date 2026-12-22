@@ -1699,7 +1699,9 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       const simpler = button('popup-button popup-simpler', 'Simplify');
       simpler.hidden = true;
       simpler.addEventListener('click', () => {
-        if (!simpler.disabled) handlers?.onSimpler?.();
+        // aria-disabled, not `disabled`: a focused button that becomes disabled drops focus to <body>
+        // (Batch C item 5). While it is unavailable a press does nothing.
+        if (simpler.getAttribute('aria-disabled') !== 'true') handlers?.onSimpler?.();
       });
 
       const closeButton = button('popup-close', '');
@@ -1724,6 +1726,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       threadBox.className = 'popup-thread';
       threadBox.setAttribute('aria-live', 'polite');
       threadBox.setAttribute('aria-busy', 'false');
+      threadBox.setAttribute('tabindex', '-1'); // focus lands here when Simplify can no longer hold it
       threadBox.addEventListener('scroll', onThreadScroll);
       if (typeof ResizeObserver !== 'undefined') {
         // A window resize or zoom: a pinned view stays at the bottom.
@@ -1930,7 +1933,7 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       }
       if (simplerEl) {
         simplerEl.hidden = true;
-        simplerEl.disabled = true;
+        simplerEl.setAttribute('aria-disabled', 'true');
       }
       if (askEl) askEl.hidden = true;
       if (composerEl && inputEl && sendEl) {
@@ -2074,11 +2077,18 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
 
     setSimplerButton(view: SimplerButtonView) {
       if (!simplerEl) return;
+      const root = popupEl?.getRootNode() as (Node & Partial<DocumentOrShadowRoot>) | undefined;
+      const hadFocus = root?.activeElement === simplerEl;
       simplerEl.hidden = !view.visible || !handlers?.onSimpler;
-      simplerEl.disabled = !view.enabled;
+      simplerEl.setAttribute('aria-disabled', String(!view.enabled));
       simplerEl.textContent = view.label;
       if (view.title) simplerEl.title = view.title;
       else simplerEl.removeAttribute('title');
+      // It keeps focus while it is only busy (Enter on it keeps the user's place). When it is gone, or
+      // at the simplest level where it can do nothing more, focus goes into the thread instead.
+      if (hadFocus && (simplerEl.hidden || (!view.enabled && view.label !== 'Simplifying…'))) {
+        threadEl?.focus({ preventScroll: true });
+      }
     },
 
     setComposer(next: ThreadState) {

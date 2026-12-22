@@ -1613,7 +1613,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
     expect(ruleIn(always, '.popup-simpler')).toMatch(/border:\s*1px solid var\(--gl-control-border\)/);
     expect(ruleIn(always, '.popup-simpler')).toMatch(/\bcolor:\s*var\(--gl-text\)/);
     // Not by colour alone: a dashed, lighter outline and muted words.
-    const disabled = ruleIn(always, '.popup-simpler:disabled');
+    const disabled = ruleIn(always, '.popup-simpler[aria-disabled="true"]');
     expect(disabled).toMatch(/border-style:\s*dashed/);
     expect(disabled).toMatch(/border-color:\s*var\(--gl-border\)/);
     expect(disabled).toMatch(/\bcolor:\s*var\(--gl-muted\)/);
@@ -1625,7 +1625,7 @@ describe('popup — accessibility (v12 Task 5)', () => {
     popup.open(AT, handlers(), view());
     popup.setSimplerButton({ visible: true, enabled: false, label: 'Simplify', title: 'Available when this explanation finishes' });
     const simpler = container.querySelector('.popup-simpler') as HTMLButtonElement;
-    expect(simpler.disabled).toBe(true);
+    expect(simpler.getAttribute('aria-disabled')).toBe('true');
     expect(simpler.title).toBe('Available when this explanation finishes');
   });
 
@@ -4018,5 +4018,86 @@ describe('popup — keys (v12 Task 14)', () => {
     expect(calls).toContain('popup-input');
     expect(calls[calls.length - 1]).toBe('popup-input');
     expect(footerMode()).toBe('box'); // the box stays open after a send
+  });
+});
+
+// ---- v12 Task 13 fix round 2 (Batch C item 5): Enter on Simplify must not drop focus to <body> -------
+// A focused button that becomes `disabled` (or hidden) loses focus in the browser. Simplify now uses
+// aria-disabled and ignores presses while it is not available; at the simplest level, where it can
+// no longer act, focus goes into the thread. This models the browser: activeElement reads as <body>
+// for a focused element that is disabled or hidden.
+describe('Simplify keeps the keyboard user\'s place (Batch C item 5)', () => {
+  let active: Element | null = null;
+  const protoOf = () => (win.HTMLElement as { prototype: Record<string, unknown> }).prototype;
+  let realFocus: unknown;
+  const focused = (): Element | null => {
+    const el = active as (HTMLElement & { disabled?: boolean }) | null;
+    if (!el || !el.isConnected || el.disabled || el.hidden) return doc.body;
+    return el;
+  };
+  beforeEach(() => {
+    active = null;
+    realFocus = protoOf().focus;
+    protoOf().focus = function (this: Element) {
+      active = this;
+    };
+    Object.defineProperty(doc, 'activeElement', { configurable: true, get: focused });
+  });
+  afterEach(() => {
+    protoOf().focus = realFocus;
+    delete (doc as unknown as Record<string, unknown>).activeElement;
+  });
+  let presses = 0;
+  const openIt = () => {
+    presses = 0;
+    popup.open(AT, handlers({ onSimpler: () => void presses++ }), view());
+    popup.appendChunk('The original explanation.');
+    popup.markDone();
+    popup.setComposer(THREAD.idle());
+  };
+  const simplify = () => container.querySelector('.popup-simpler') as HTMLButtonElement;
+  const states = {
+    ready: { visible: true, enabled: true, label: 'Simplify', title: '' },
+    busy: { visible: true, enabled: false, label: 'Simplifying…', title: '' },
+    simplest: { visible: true, enabled: false, label: 'Simplify', title: 'This is already the simplest version' },
+    gone: { visible: false, enabled: false, label: 'Simplify', title: '' },
+  };
+
+  it('Enter on Simplify: focus stays on it while the rewrite runs and after it ends', () => {
+    openIt();
+    popup.setSimplerButton(states.ready);
+    simplify().focus();
+    simplify().click(); // what Enter does on a button
+    popup.setSimplerButton(states.busy);
+    expect(focused()).toBe(simplify());
+    popup.setSimplerButton(states.ready);
+    expect(focused()).toBe(simplify());
+  });
+
+  it('presses are ignored while it is not available', () => {
+    openIt();
+    popup.setSimplerButton(states.busy);
+    simplify().click();
+    expect(presses).toBe(0);
+  });
+
+  it('at the last level (or when it goes away) focus moves into the thread', () => {
+    for (const last of [states.simplest, states.gone]) {
+      openIt();
+      popup.setSimplerButton(states.ready);
+      simplify().focus();
+      popup.setSimplerButton(states.busy);
+      popup.setSimplerButton(last);
+      const thread = container.querySelector('.popup-thread')!;
+      expect(focused()).toBe(thread);
+      expect(thread.getAttribute('tabindex')).toBe('-1');
+    }
+  });
+
+  it('a mouse click does not newly take focus anywhere', () => {
+    openIt();
+    popup.setSimplerButton(states.ready);
+    const calls = focusCalls(() => simplify().click());
+    expect(calls).toEqual([]);
   });
 });

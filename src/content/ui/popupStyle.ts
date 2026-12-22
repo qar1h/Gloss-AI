@@ -143,7 +143,7 @@ export const POPUP_STYLE = `
     background: transparent;
     color: var(--gl-text);
   }
-  .popup-simpler:disabled {
+  .popup-simpler:disabled, .popup-simpler[aria-disabled="true"] {
     /* Greyed (while loading, at the simplest level): a dashed, lighter outline and muted words, so it
        reads as unavailable in both modes and not by colour alone. Its tooltip says why. */
     color: var(--gl-muted);
@@ -172,7 +172,7 @@ export const POPUP_STYLE = `
     margin-left: -6px;
   }
   .popup-info:disabled { cursor: default; }
-  .popup-simpler:hover:not(:disabled), .popup-close:hover, .popup-info:hover:not(:disabled), .popup-ask:hover {
+  .popup-simpler:hover:not(:disabled):not([aria-disabled="true"]), .popup-close:hover, .popup-info:hover:not(:disabled), .popup-ask:hover {
     background: var(--gl-surface-2);
   }
   .popup-close:hover { color: var(--gl-text); }
