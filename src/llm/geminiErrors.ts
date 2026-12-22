@@ -143,11 +143,6 @@ const STATUS_TO_HTTP: Record<string, number> = {
   DEADLINE_EXCEEDED: 504,
 };
 
-/**
- * An error payload that came INSIDE an open stream (HTTP 200, then `{"error":{"code":503,"status":
- * "UNAVAILABLE",...}}`), classified by the same rules as an HTTP error: Google's status word decides
- * when it is a known one, else the numeric code. Pure.
- */
 /** The HTTP status an in-stream error stands for (Google's status word first, else its code); 0 if neither. */
 export function streamErrorHttpStatus(error: unknown): number {
   const e = (error && typeof error === 'object' ? error : {}) as { code?: unknown; status?: unknown };
@@ -155,6 +150,11 @@ export function streamErrorHttpStatus(error: unknown): number {
   return fromStatus ?? (typeof e.code === 'number' && Number.isInteger(e.code) ? e.code : 0);
 }
 
+/**
+ * An error payload that came INSIDE an open stream (HTTP 200, then `{"error":{"code":503,"status":
+ * "UNAVAILABLE",...}}`), classified by the same rules as an HTTP error: Google's status word decides
+ * when it is a known one, else the numeric code. Pure.
+ */
 export function classifyStreamError(error: unknown): { kind: GeminiErrorKind; quotaScope: QuotaScope } {
   const http = streamErrorHttpStatus(error);
   if (http === 0) return { kind: 'unknown', quotaScope: null };
