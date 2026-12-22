@@ -241,3 +241,36 @@
   - Escape on a non-box control closes the popup even with a draft in the box (unchanged since v10).
   - The T6-1 test calls `beginFollowUp` directly, not through a Send click.
   - Not verified in a real browser: the IME Escape, focus after a mouse send, the corner feel.
+
+## Batch C live results (2026-12-22) and the fixes before Task 15
+
+The user's live run (1536 x 639): PASS on B0a–c, B1, B2, B3 (top), B4, B4b, B4c, B6, B7, B8; M1–M3 (Gemini app, claude.ai), M4a/b, M5a, M5b (highlight); I1, I2 (only keypress leaks, deferred), I3, I4, I5, I6a, I6c. **I6b: the user left the choice open ("keep / switch to follows pointer, slides back on release"); the bottom-anchored shortening stays until they pick.**
+
+**Explain button: Task 12 fix rounds 5–6 (dbf73a0, 1e2c772): approved.**
+- B5 failed live: the button did not hide when the words went behind the composer or the header, and it was placed onto the composer (item 2). Cause: the composer and header are drawn OVER the chat's scroll box, so the scroll-band clip never saw them.
+- Fix: hit-testing (`coverage.ts`, `document.elementsFromPoint`, our own hosts skipped). A point is covered when the element on top is outside the adapter's transcript root (and not its ancestor), OR when it, or an ancestor below the root, is `position: fixed/sticky` and does not contain the selection's start. Covered lines count as hidden. Covered spots are blocked (the button moves, else it hides). A throw means "not covered" (today's behaviour). No site selectors.
+- `window.__glossCoverage()` prints, structure only, what each word point and button spot hit and why. A debug-toggle line (once per load) counts tall fixed or sticky elements inside the root.
+- In Chromium, the composer inside the root, inside the scroller, or outside; the header the same: words under them hide the button; spots on them are never used (0 px overlap); an ordinary mid-chat selection is unchanged.
+- Not verified on the live sites. The root excluding each site's composer is inferred from the fixtures (they hold no composer). Re-run B5 on all three sites, the Gemini app first (its root is the scroller itself).
+- Deferred:
+  - A composer with `position: absolute` INSIDE the root is invisible to both tests (`__glossCoverage()` would show it).
+  - A selection that starts outside a sticky element and runs into it (a stuck heading) counts those lines as covered; errs toward hiding.
+  - Style reads grow with the visible selected lines (about 55 hit tests and 22 style reads, about 1.1 ms, for 22 lines).
+  - A stray spacer next to the root can block gutter spots (the worst case is a hide).
+  - `getTranscriptRoot()` once per selection is by reading, not pinned by a test.
+  - claude.ai's "Claude is AI…" line: if its container has `pointer-events: none` the hit test skips it (unverified).
+  - The scroller fallback now takes the outermost scroller.
+
+**ChatGPT text, the reason-popup quote, Simplify focus: Task 13 fix rounds 2–4 (b0c4f57, 831454f, 0788385, a690d12, f803fda, c887b97, f984dde): approved.**
+- 3a: a ChatGPT selection across blocks gets the same cleaned, line-keeping text in `<paragraph>` as in `<highlight>` (it was raw textContent). A single-block `<paragraph>` is unchanged. The v5 400-token trim still applies.
+- 3b: the code header chrome is left out of the cleaned walk (the reader's `[data-markdown-copy="exclude"]` rule).
+- 3c: blank lines inside code are kept; between paragraphs they stay collapsed.
+- Review round 2, Important (fixed): the learning widget's live parts (captions, sliders, "Give feedback") reached a cross-block `<paragraph>` and `<highlight>`; now left out through the reader's `widgetPartAt`; its formula still comes through as TeX. No widget marker in the selected text (the implementer's choice; the reviewer accepted it).
+- Review round 2, Important (fixed): the thread's `tabindex="-1"` took it out of the Tab order (Task 5 keyboard scrolling). Now the tabindex is set only for the programmatic focus and removed on blur.
+- Review round 3, Important (fixed): a code-only `<highlight>` over a `.cm-gap` went out raw with no marker. Now `CODE_BETWEEN_NOT_ON_PAGE` is written between two selected code pieces in both sections.
+- Item 4: the reason popup's quote (e.g. "Reload the page once…") is the adapter's cleaned selection text on every site; a throw falls back to the raw text.
+- Item 5: Simplify uses `aria-disabled` (plus a busy flag) instead of `disabled`, so focus stays on it while it runs; at the simplest level focus moves into the thread.
+- Deferred:
+  - The `&& oneBlock` guard can't be killed by a mutation test (unreachable distinction today).
+  - A code-only selection with no pill, formula or gap still sends the browser's raw selection text: verified in Chromium to keep blank lines and indentation, and the toolbar labels only appear when the header is selected, which forces the cleaned path.
+- All of these were implemented and reviewed on Sonnet (the Opus weekly limit).
