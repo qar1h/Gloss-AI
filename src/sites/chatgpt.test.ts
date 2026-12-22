@@ -1154,4 +1154,17 @@ describe('chatgptAdapter: plain multi-block selections and code gaps (fix round 
     expect(adapter.getFormulaHighlight!(range)).toBe(want);
     expect(adapter.getParagraphAround(range)).toBe(want);
   });
+
+  it('a code-only selection over a gap (no pill, no formula) is still marked in the highlight', () => {
+    const doc = loadDom(
+      '<div data-markdown-text-style="assistant-message"><div data-code-block="true">' +
+        '<div class="cm-content"><div class="cm-line">line1</div><div class="cm-gap" style="height: 500px"></div><div class="cm-line">line900</div></div></div></div>',
+      '/c/abc',
+    );
+    const a = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const t = textsOf(a);
+    const range = span(t[0]!, t[1]!, a);
+    expect(adapter.getFormulaHighlight!(range)).toBe('line1\n[… code not on the page …]\nline900');
+    expect(adapter.getSelectionText!(range)).toContain('code not on the page');
+  });
 });

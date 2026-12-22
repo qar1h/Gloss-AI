@@ -210,7 +210,10 @@ export function highlightWithFormulas(
     const blanks = blanksAfter.get(k - 1) ?? [];
     if (blanks.length > 0) {
       endLine();
-      for (const b of blanks) lines.push(b);
+      for (const b of blanks) {
+        lines.push(b);
+        if (b) changed = true; // a gap marker is text the browser's own selection does not have
+      }
       block = undefined; // the next piece starts a line without closing another
     }
     if (node.parentElement?.closest(NON_TEXT)) continue;
