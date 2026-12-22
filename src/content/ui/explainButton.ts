@@ -20,7 +20,7 @@
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { glossMark } from './mark';
 import { themeCss, type ThemeName } from './theme';
-import { readAnchor } from './anchorRects';
+import { readAnchor, selectedLines } from './anchorRects';
 import { placeExplainButton } from './buttonPlacement';
 import { whereIs } from './follow';
 import { viewportSize, type Rect } from './placement';
@@ -136,7 +136,8 @@ export async function createExplainButton(
       hide(); // M1: it can never be placed again; the next selection shows it anew
       return;
     }
-    const anchor = readAnchor(kept.range, null) ?? (first ? { rect: kept.rect, lastLine: kept.rect } : null);
+    const read = readAnchor(kept.range, null);
+    const anchor = read ?? (first ? { rect: kept.rect, lastLine: kept.rect } : null);
     const viewport = viewportSize(document, window);
     // What all the scrollers show (bands[0]), then wider ones for placing the button (M5, fix round 2).
     const bands = nestedBands(kept.scrollers);
@@ -149,10 +150,15 @@ export async function createExplainButton(
       return;
     }
     buttonEl.classList.add('visible');
-    const width = buttonEl.offsetWidth;
-    const height = buttonEl.offsetHeight;
+    // Its real size: offsetWidth rounds a fractional width (Chromium: 90.25 → 90), which put the spot left
+    // of the last row 0.25 px inside the gap to the words (fix round 4).
+    const measured = typeof buttonEl.getBoundingClientRect === 'function' ? buttonEl.getBoundingClientRect() : null;
+    const width = measured?.width || buttonEl.offsetWidth;
+    const height = measured?.height || buttonEl.offsetHeight;
     if (typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0) size = { width, height };
-    const spot = placeExplainButton(anchor, chips(), viewport, size, bands);
+    // Fix round 4 (M8): the words as line rects, so a spot beside the last line can be judged.
+    const lines = read ? selectedLines(kept.range) : [];
+    const spot = placeExplainButton({ ...anchor, lines }, chips(), viewport, size, bands);
     if (!spot) {
       buttonEl.classList.remove('visible'); // no room for it in what shows (M6): hidden, not drawn over the site
       return;
@@ -218,7 +224,13 @@ export async function createExplainButton(
       const { top, bottom, left, right } = selection.rect;
       const range = selection.range.cloneRange();
       // Looked up once per selection (M2), not per frame.
-      kept = { range, rect: { top, bottom, left, right }, scrollers: scrollingAncestors(range.startContainer), windowScrolls: windowScrolls() };
+      // M9 (fix round 4): the window counts as a scroller only with more room to scroll than the button is tall.
+      kept = {
+        range,
+        rect: { top, bottom, left, right },
+        scrollers: scrollingAncestors(range.startContainer),
+        windowScrolls: windowScrolls(document, undefined, size.height),
+      };
       stopWatching ??= watch();
       place(true);
     },

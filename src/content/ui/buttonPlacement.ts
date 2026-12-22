@@ -18,6 +18,12 @@
 // Fix round 3 (M7), an invariant: the button is never on, or within BUTTON_GAP of, the selection. The last
 // resort is today's spot only where it lies inside the widest band and keeps that gap; it is never moved
 // (a move up or down onto the words is all a clamp could do there). Otherwise there is no spot (null).
+// Fix round 4 (M8): a long drag usually ends near the bottom of the chat box, where neither below nor
+// above has room. Only then (after every spot above and the last resort) it tries beside the end of the
+// last line, in that row: 6 px right of the row's end, else 6 px left of the row's start, centred on the
+// line and pushed down just enough to keep 6 px from the selected line above. The words are the
+// selection's line rects (getClientRects) wherever they are given, for every spot: the spots above all
+// lie 6 px outside the selection's box, so for them this changes nothing.
 
 import { VIEWPORT_MARGIN, type Rect } from './placement';
 
@@ -45,18 +51,20 @@ function tooClose(a: Rect, b: Rect, gap: number): boolean {
 }
 
 /**
- * The button's top left (viewport CSS px) for a selection whose whole box is `selection.rect` and
- * whose last line is `selection.lastLine`. "The start" is the selection box's left edge, "the end" the
- * right edge of its last line (below) or of its box (above, over the first line).
+ * The button's top left (viewport CSS px) for a selection whose whole box is `selection.rect`, whose
+ * last line is `selection.lastLine` and whose line rects are `selection.lines` (its box when not given).
+ * "The start" is the selection box's left edge, "the end" the right edge of its last line (below) or of
+ * its box (above, over the first line).
  */
 export function placeExplainButton(
-  selection: { rect: Rect; lastLine: Rect },
+  selection: { rect: Rect; lastLine: Rect; lines?: readonly Rect[] },
   chips: readonly Rect[],
   viewport: { width: number; height: number },
   button: { width: number; height: number },
   band: Band | readonly Band[] | null = null,
 ): ButtonSpot | null {
   const { rect, lastLine } = selection;
+  const words = selection.lines?.length ? selection.lines : [rect];
   const clampLeft = (left: number): number =>
     Math.max(VIEWPORT_MARGIN, Math.min(left, viewport.width - VIEWPORT_MARGIN - button.width));
   const below = rect.bottom + BUTTON_GAP;
@@ -85,23 +93,46 @@ export function placeExplainButton(
     lowest: Math.max(0, b?.top ?? 0),
     highest: Math.min(viewport.height, b?.bottom ?? viewport.height),
   });
-  // M7: never on, or within BUTTON_GAP of, the words (exactly BUTTON_GAP away is today's spot).
-  const clearOfWords = (spot: ButtonSpot): boolean => !tooClose(boxOf(spot), rect, BUTTON_GAP);
+  // M7: never on, or within BUTTON_GAP of, any selected line (exactly BUTTON_GAP away is today's spot).
+  const clearOfWords = (spot: ButtonSpot): boolean => !words.some((w) => tooClose(boxOf(spot), w, BUTTON_GAP));
   const fitsIn = (b: Band | null) => {
     const { lowest, highest } = limits(b);
     return (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
   };
-  for (const b of bands) {
-    const fits = fitsIn(b);
-    const free = candidates.find(
-      (spot) => fits(spot) && clearOfWords(spot) && !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP)),
-    );
-    if (free) return free;
-  }
+  const clearOfChips = (spot: ButtonSpot): boolean => !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP));
+  const firstFree = (spots: readonly ButtonSpot[]): ButtonSpot | null => {
+    for (const b of bands) {
+      const fits = fitsIn(b);
+      const free = spots.find((spot) => fits(spot) && clearOfWords(spot) && clearOfChips(spot));
+      if (free) return free;
+    }
+    return null;
+  };
+  const free = firstFree(candidates);
+  if (free) return free;
   // Every spot blocked by a chip or out of what shows: today's spot (the spec's last resort), where it
-  // fits in the widest band; else none.
+  // fits in the widest band.
   const widest = fitsIn(bands[bands.length - 1] ?? null);
-  return widest(today) && clearOfWords(today) ? today : null;
+  if (widest(today) && clearOfWords(today)) return today;
+  // M8: beside the end of the last line, in its row (unclamped: a clamp could only move it onto the words).
+  const row = words.filter((w) => w.top < lastLine.bottom && w.bottom > lastLine.top);
+  const rowLeft = Math.min(lastLine.left, ...row.map((w) => w.left));
+  const rowRight = Math.max(lastLine.right, ...row.map((w) => w.right));
+  const beside = [rowRight + BUTTON_GAP, rowLeft - BUTTON_GAP - button.width]
+    .filter((left) => left >= VIEWPORT_MARGIN && left + button.width <= viewport.width - VIEWPORT_MARGIN)
+    .map((left) => ({ left, top: besideTop(left) }));
+  return firstFree(beside);
+
+  /** Centred on the last line, pushed down to keep BUTTON_GAP under every selected line above it that is near sideways. */
+  function besideTop(left: number): number {
+    let top = lastLine.top + (lastLine.bottom - lastLine.top - button.height) / 2;
+    for (const w of words) {
+      if (w.top < lastLine.top && w.left < left + button.width + BUTTON_GAP && w.right + BUTTON_GAP > left) {
+        top = Math.max(top, w.bottom + BUTTON_GAP);
+      }
+    }
+    return top;
+  }
 }
 
 /**

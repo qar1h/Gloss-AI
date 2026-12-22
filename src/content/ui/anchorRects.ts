@@ -30,11 +30,16 @@ export function readAnchor(range: Range, message: Element | null): PopupAnchor |
   if (range.collapsed || !range.startContainer.isConnected) return null;
   const rect = range.getBoundingClientRect();
   if (!hasSize(rect)) return null;
-  const lines = [...range.getClientRects()].filter(hasSize);
+  const lines = selectedLines(range);
   const last = lines.at(-1) ?? rect;
   return {
     rect: plain(rect),
     lastLine: plain(last),
     message: message?.isConnected ? plain(message.getBoundingClientRect()) : null,
   };
+}
+
+/** The selection's line rects (getClientRects, the ones with a size), in order: its words, line by line. */
+export function selectedLines(range: Range): Rect[] {
+  return [...range.getClientRects()].filter(hasSize).map(plain);
 }

@@ -129,6 +129,11 @@ describe('windowScrolls (fix round 3, I2)', () => {
     expect(windowScrolls(doc(801, 800).d, doc(801, 800).styleOf)).toBe(false);
     expect(windowScrolls(doc(800, 800).d, doc(800, 800).styleOf)).toBe(false);
   });
+  it('fix round 4 (M9): a scroll range no larger than the button (3 px, or 28 px for a 28 px button) does not count', () => {
+    expect(windowScrolls(doc(803, 800).d, doc(803, 800).styleOf, 28)).toBe(false);
+    expect(windowScrolls(doc(828, 800).d, doc(828, 800).styleOf, 28)).toBe(false);
+    expect(windowScrolls(doc(829, 800).d, doc(829, 800).styleOf, 28)).toBe(true);
+  });
   it('overflow hidden on the root or <body> (a chat layout): it does not', () => {
     for (const [html, body] of [['hidden', 'visible'], ['visible', 'hidden'], ['clip', 'visible']]) {
       const { d, styleOf } = doc(3000, 800, html, body);

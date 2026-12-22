@@ -114,11 +114,17 @@ describe('placeExplainButton', () => {
     expect(placeExplainButton({ rect: first, lastLine: first }, [box(300, 109, 400, 140)], viewport, button, band)!.top).toBe(109);
   });
 
-  it('fix round 3 (M6, M7): a selection about as tall as the chat box has no spot: hidden, never moved onto the words', () => {
+  it('fix round 3 (M6, M7): a selection about as tall as the chat box is never moved onto the words', () => {
     // 6e58d2e moved today's spot up into the window, onto the words; round 2 into the band, onto them too.
     const tall = box(300, 90, 500, 715);
     const band = { top: 80, bottom: 720 };
-    expect(placeExplainButton({ rect: tall, lastLine: box(300, 694, 400, 715) }, [], viewport, button, band)).toBeNull();
+    // Fix round 4 (M8): with room beside its last row, it goes there (right of the box: no line rects given).
+    const spot = placeExplainButton({ rect: tall, lastLine: box(300, 694, 400, 715) }, [], viewport, button, band);
+    expect(spot).toEqual({ left: 500 + BUTTON_GAP, top: 694 + (21 - button.height) / 2 });
+    expect(gap(buttonAt(spot), tall)).toBeGreaterThanOrEqual(BUTTON_GAP);
+    // As wide as the window too: no spot (hidden).
+    const full = box(20, 90, 1190, 715);
+    expect(placeExplainButton({ rect: full, lastLine: box(20, 694, 400, 715) }, [], viewport, button, band)).toBeNull();
   });
 
   it('fix round 2 (M6): a band too small for the button hides it (null)', () => {
@@ -229,6 +235,91 @@ describe('placeExplainButton', () => {
   it('a selection taller than the window, with every spot off screen → no spot (M7: never on the words)', () => {
     const tall = box(300, -50, 500, 900);
     expect(placeExplainButton({ rect: tall, lastLine: box(300, 880, 400, 900) }, [], viewport, button)).toBeNull();
+  });
+});
+
+describe('fix round 4 (M8): beside the end of the last line, when nothing above or below has room', () => {
+  const chatBox = { top: 80, bottom: 720 };
+  /** The reviewer's case: a drag from above the chat box down to y 700, its last line short ("Ships pass"). */
+  const lines = [box(100, 110, 1000, 640), box(100, 658, 1000, 676), box(100, 682, 180, 700)];
+  const tall = { rect: box(100, 110, 1000, 700), lastLine: lines[2]!, lines };
+  /** Every selected line keeps at least BUTTON_GAP from the button (the invariant, on line rects). */
+  const clearOfLines = (spot: ButtonSpotLike, ls: readonly Rect[]) => ls.every((l) => gap(buttonAt(spot), l) >= BUTTON_GAP);
+  type ButtonSpotLike = { left: number; top: number } | null;
+
+  it('the 700/720 case: right of the last line, 6 px off it, pushed down to keep 6 px under the line above', () => {
+    // Before: below (706..734) and above (76..104) are both outside the chat box, so it hid.
+    const spot = placeExplainButton(tall, [], viewport, button, chatBox);
+    expect(spot).toEqual({ left: 180 + BUTTON_GAP, top: 676 + BUTTON_GAP });
+    expect(clearOfLines(spot, lines)).toBe(true);
+    expect(spot!.top + button.height).toBeLessThanOrEqual(chatBox.bottom);
+  });
+
+  it('a one-line row with room above: centred on the last line', () => {
+    // The line above ends far to the left, so it does not push the button down.
+    const ls = [box(100, 110, 1000, 640), box(100, 658, 150, 676), box(100, 682, 300, 700)];
+    const spot = placeExplainButton({ rect: box(100, 110, 1000, 700), lastLine: ls[2]!, lines: ls }, [], viewport, button, chatBox);
+    expect(spot).toEqual({ left: 306, top: 682 + (18 - button.height) / 2 });
+    expect(clearOfLines(spot, ls)).toBe(true);
+  });
+
+  it('a last line that runs to the right edge: the mirror, left of where its row starts', () => {
+    const ls = [box(100, 110, 1150, 640), box(100, 658, 1150, 676), box(400, 682, 1190, 700)];
+    const spot = placeExplainButton({ rect: box(100, 110, 1190, 700), lastLine: ls[2]!, lines: ls }, [], viewport, button, chatBox);
+    expect(spot).toEqual({ left: 400 - BUTTON_GAP - button.width, top: 682 });
+    expect(clearOfLines(spot, ls)).toBe(true);
+  });
+
+  it('the row is the whole last row: a fragment before the last one counts for the mirror', () => {
+    // "Ships <b>pass</b>": two rects in the last row; the mirror goes left of the first.
+    const ls = [box(100, 110, 1150, 640), box(100, 658, 1150, 676), box(400, 682, 600, 700), box(600, 682, 1190, 700)];
+    const spot = placeExplainButton({ rect: box(100, 110, 1190, 700), lastLine: ls[3]!, lines: ls }, [], viewport, button, chatBox);
+    expect(spot).toEqual({ left: 400 - BUTTON_GAP - button.width, top: 682 });
+  });
+
+  it('a full-width last line: no room on either side, so still hidden', () => {
+    const ls = [box(20, 110, 1150, 676), box(20, 682, 1190, 700)];
+    expect(placeExplainButton({ rect: box(20, 110, 1190, 700), lastLine: ls[1]!, lines: ls }, [], viewport, button, chatBox)).toBeNull();
+  });
+
+  it('pushed down past the band: hidden (the last line ends too near the bottom)', () => {
+    const ls = [box(100, 110, 1000, 691), box(100, 697, 180, 715)];
+    expect(placeExplainButton({ rect: box(100, 110, 1000, 715), lastLine: ls[1]!, lines: ls }, [], viewport, button, chatBox)).toBeNull();
+  });
+
+  it('a chip there blocks it (4 px), and then the mirror is tried', () => {
+    const chip = box(606, 670, 760, 712);
+    const ls = [box(100, 110, 1000, 640), box(400, 658, 1000, 676), box(400, 682, 600, 700)];
+    const spot = placeExplainButton({ rect: box(100, 110, 1000, 700), lastLine: ls[2]!, lines: ls }, [chip], viewport, button, chatBox);
+    // Right of the line blocked by the chip; left of the row (304..394) is clear of every line.
+    expect(spot).toEqual({ left: 400 - BUTTON_GAP - button.width, top: 682 + (18 - button.height) / 2 });
+    expect(gap(buttonAt(spot), chip)).toBeGreaterThanOrEqual(CHIP_GAP);
+    expect(clearOfLines(spot, ls)).toBe(true);
+  });
+
+  it('only after every other spot and the last resort: a case that showed before is unchanged', () => {
+    // Room below: below the start, as before, even with line rects given.
+    const ls = [box(100, 300, 1000, 318), box(100, 324, 180, 342)];
+    expect(placeExplainButton({ rect: box(100, 300, 1000, 342), lastLine: ls[1]!, lines: ls }, [], viewport, button, chatBox)).toEqual({
+      left: 100,
+      top: 348,
+    });
+  });
+
+  it('the invariant holds over a sweep: every spot clear of every selected line, inside the band, clear of chips', () => {
+    for (let end = 600; end <= 719; end += 7) {
+      for (const lastRight of [180, 600, 1100, 1192]) {
+        for (const chips of [[], [box(lastRight + 2, end - 30, lastRight + 140, end + 12)], [box(0, end - 120, 1200, end - 40)]]) {
+          const ls = [box(100, 110, 1150, end - 42), box(100, end - 40, 1150, end - 22), box(100, end - 18, lastRight, end)];
+          const spot = placeExplainButton({ rect: box(100, 110, 1150, end), lastLine: ls[2]!, lines: ls }, chips, viewport, button, chatBox);
+          if (!spot) continue;
+          expect(clearOfLines(spot, ls)).toBe(true);
+          expect(spot.top).toBeGreaterThanOrEqual(chatBox.top);
+          expect(spot.top + button.height).toBeLessThanOrEqual(chatBox.bottom);
+          for (const c of chips) expect(gap(buttonAt(spot), c)).toBeGreaterThanOrEqual(CHIP_GAP);
+        }
+      }
+    }
   });
 });
 

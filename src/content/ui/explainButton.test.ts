@@ -22,6 +22,8 @@ const fake = {
   collapsed: false,
   /** The node the range starts in: a stand-in that is on the page, or a real element (M2). */
   container: { isConnected: true } as unknown,
+  /** Its line rects (getClientRects), when not just its box (fix round 4, M8). */
+  lines: null as { top: number; bottom: number; left: number; right: number }[] | null,
 };
 const fakeRange = (): Range => {
   const r = {
@@ -32,7 +34,8 @@ const fakeRange = (): Range => {
       return fake.container;
     },
     getBoundingClientRect: () => ({ ...fake.at, width: fake.at.right - fake.at.left, height: fake.at.bottom - fake.at.top }),
-    getClientRects: () => [r.getBoundingClientRect()],
+    getClientRects: () =>
+      fake.lines ? fake.lines.map((l) => ({ ...l, width: l.right - l.left, height: l.bottom - l.top })) : [r.getBoundingClientRect()],
     cloneRange: () => r,
   };
   return r as unknown as Range;
@@ -226,6 +229,7 @@ describe('the button keeps clear of the site chip and follows the selection (v12
     fake.at = { top: 200, bottom: 220, left: 300, right: 500 };
     fake.collapsed = false;
     fake.container = { isConnected: true };
+    fake.lines = null;
   };
 
   it("shows at today's spot with no chip", () => {
@@ -540,6 +544,122 @@ describe('the button keeps clear of the site chip and follows the selection (v12
       delete root.scrollHeight;
       delete root.clientHeight;
       code.remove();
+    }
+  });
+
+  it('fix round 4 (M8): a long drag ending 20 px above the chat box bottom shows the button beside its last line', () => {
+    reset();
+    // The chat scrolls in a box from y 80 to 720; the window does not scroll the page.
+    const chat = doc.createElement('div');
+    const p = doc.createElement('p');
+    p.textContent = 'words';
+    chat.append(p);
+    doc.body.append(chat);
+    Object.defineProperties(chat, {
+      scrollHeight: { value: 3000 },
+      clientHeight: { value: 640 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: 80, bottom: 720, left: 0, right: 1200, width: 1200, height: 640 }) },
+    });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const before = g.getComputedStyle;
+    g.getComputedStyle = (e: Element) => ({ overflowY: e === (chat as unknown as Element) ? 'auto' : 'visible' });
+    try {
+      fake.container = p.firstChild;
+      // From above the box down to 700: the last line ("Ships pass") is short; the line above is full width.
+      fake.at = { top: 110, bottom: 700, left: 100, right: 1000 };
+      fake.lines = [
+        { top: 110, bottom: 640, left: 100, right: 1000 },
+        { top: 658, bottom: 676, left: 100, right: 1000 },
+        { top: 682, bottom: 700, left: 100, right: 180 },
+      ];
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      // 6 px right of the last line; pushed down to keep 6 px under the line above (676 + 6).
+      expect(left()).toBe('186px');
+      expect(top()).toBe('682px');
+    } finally {
+      g.getComputedStyle = before;
+      chat.remove();
+    }
+  });
+
+  it('fix round 4 (M8): the left-of-row spot uses the button\'s real, fractional width (offsetWidth rounds it)', () => {
+    reset();
+    const chat = doc.createElement('div');
+    const p = doc.createElement('p');
+    p.textContent = 'words';
+    chat.append(p);
+    doc.body.append(chat);
+    Object.defineProperties(chat, {
+      scrollHeight: { value: 3000 },
+      clientHeight: { value: 640 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: 80, bottom: 720, left: 0, right: 1200, width: 1200, height: 640 }) },
+    });
+    // Chromium measured 90.25 px wide where offsetWidth says 90: the spot left of the row came 5.75 px from it.
+    Object.defineProperties(el(), {
+      offsetWidth: { value: 90, configurable: true },
+      offsetHeight: { value: 28, configurable: true },
+      getBoundingClientRect: { value: () => ({ top: 0, bottom: 28, left: 0, right: 90.25, width: 90.25, height: 28 }), configurable: true },
+    });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const before = g.getComputedStyle;
+    g.getComputedStyle = (e: Element) => ({ overflowY: e === (chat as unknown as Element) ? 'auto' : 'visible' });
+    try {
+      fake.container = p.firstChild;
+      fake.at = { top: 110, bottom: 700, left: 100, right: 1190 };
+      fake.lines = [
+        { top: 110, bottom: 640, left: 100, right: 1150 },
+        { top: 682, bottom: 700, left: 400, right: 1190 },
+      ];
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      expect(left()).toBe(`${400 - 6 - 90.25}px`);
+    } finally {
+      g.getComputedStyle = before;
+      for (const k of ['offsetWidth', 'offsetHeight', 'getBoundingClientRect']) delete (el() as unknown as Record<string, unknown>)[k];
+      chat.remove();
+    }
+  });
+
+  it('fix round 4 (M9): a chat layout whose document is 3 px taller than the window does not let the button over the composer', () => {
+    reset();
+    const chat = doc.createElement('div');
+    const p = doc.createElement('p');
+    p.textContent = 'words';
+    chat.append(p);
+    doc.body.append(chat);
+    Object.defineProperties(chat, {
+      scrollHeight: { value: 3000 },
+      clientHeight: { value: 640 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: 80, bottom: 720, left: 0, right: 1200, width: 1200, height: 640 }) },
+    });
+    const root = doc.documentElement as unknown as Record<string, unknown>;
+    Object.defineProperty(doc, 'scrollingElement', { value: root, configurable: true });
+    Object.defineProperty(root, 'scrollHeight', { value: 803, configurable: true });
+    Object.defineProperty(root, 'clientHeight', { value: 800, configurable: true });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const before = g.getComputedStyle;
+    g.getComputedStyle = (e: Element) => ({ overflowY: e === (chat as unknown as Element) ? 'auto' : 'visible' });
+    try {
+      fake.container = p.firstChild;
+      // A full-width last line ending at 700: no spot inside the chat box. With the window counted as a
+      // scroller the button went under the words, over the composer (706..734); now it hides.
+      fake.at = { top: 110, bottom: 700, left: 100, right: 1150 };
+      fake.lines = [
+        { top: 110, bottom: 676, left: 100, right: 1150 },
+        { top: 682, bottom: 700, left: 100, right: 1150 },
+      ];
+      button.show(sel(), 'light');
+      expect(visible()).toBe(false);
+    } finally {
+      g.getComputedStyle = before;
+      delete (doc as unknown as Record<string, unknown>).scrollingElement;
+      delete root.scrollHeight;
+      delete root.clientHeight;
+      chat.remove();
     }
   });
 

@@ -80,18 +80,21 @@ export function nestedBands(scrollers: readonly Element[]): Band[] {
 }
 
 /**
- * The window scrolls the page (fix round 3, I2): the document is more than 1 px taller than the window
- * and neither the root nor <body> hides its overflow. Then the window is the outermost scroller: the
- * last band for placing the button. On a chat layout (the page fixed, the chat in its own box) it is not,
- * so the button never leaves what the chat box shows. A failed lookup: false.
+ * The window scrolls the page (fix round 3, I2): the document is taller than the window by more than
+ * `least` px (1 px of rounding at least; fix round 4, M9: the caller passes the button's height, so a
+ * chat layout a few px taller than the window does not count) and neither the root nor <body> hides its
+ * overflow. Then the window is the outermost scroller: the last band for placing the button. On a chat
+ * layout (the page fixed, the chat in its own box) it is not, so the button never leaves what the chat
+ * box shows. A failed lookup: false.
  */
 export function windowScrolls(
   doc: Document = document,
   styleOf: (el: Element) => CSSStyleDeclaration = (el) => getComputedStyle(el),
+  least = ROUNDING,
 ): boolean {
   try {
     const root = doc.scrollingElement ?? doc.documentElement;
-    if (!root || !(root.scrollHeight - root.clientHeight > ROUNDING)) return false;
+    if (!root || !(root.scrollHeight - root.clientHeight > Math.max(least, ROUNDING))) return false;
     for (const el of [doc.documentElement, doc.body]) {
       if (el && (styleOf(el).overflowY === 'hidden' || styleOf(el).overflowY === 'clip')) return false;
     }
