@@ -129,6 +129,13 @@ export interface SiteAdapter {
   readonly pageLoadToken?: string;
 
   /**
+   * Optional. Fixed text the site's reader writes in place of something it could not read (ChatGPT: a
+   * code gap marker, the partial-code placeholder). It can reach a highlight or a paragraph, and is left
+   * out of the search query built from them (never out of the prompt): it is not words the user selected.
+   */
+  readonly readerMarkers?: readonly string[];
+
+  /**
    * Only for sites whose message order is partly unknown. Says whether the index may be searched
    * for this message, and what the popup should tell the user. Omit it and the order is trusted.
    */

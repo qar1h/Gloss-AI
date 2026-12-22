@@ -24,8 +24,11 @@ import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable 
 import { LOCAL_CHAT_PREFIX, NAMESPACE_SEPARATOR } from '../rag/namespace';
 import {
   assistantBlocks,
+  CODE_ABOVE_NOT_ON_PAGE,
   CODE_AREAS,
+  CODE_BELOW_NOT_ON_PAGE,
   CODE_BETWEEN_NOT_ON_PAGE,
+  PARTIAL_CODE_PLACEHOLDER,
   blockElementFor,
   blockElementText,
   formulaRootAt,
@@ -588,6 +591,9 @@ export const chatgptAdapter: SiteAdapter = {
   getSelectionText(range: Range): string | null {
     return chatgptAdapter.getFormulaHighlight!(range);
   },
+
+  // The reader's notes about code it could not read: left out of the search query (Task 15, M-b).
+  readerMarkers: [CODE_ABOVE_NOT_ON_PAGE, CODE_BELOW_NOT_ON_PAGE, CODE_BETWEEN_NOT_ON_PAGE, PARTIAL_CODE_PLACEHOLDER],
 
   getSelectionChipRects(): DOMRect[] {
     return chipRects(SELECTION_CHIP);

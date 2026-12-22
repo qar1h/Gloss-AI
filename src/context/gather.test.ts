@@ -22,6 +22,10 @@ const state = vi.hoisted(() => ({
   searched: { chunkCount: 0, embeddedCount: 0, queryTerms: [] as string[], embeddingList: [] as unknown[], bm25List: [] as unknown[] },
   passRequests: 0,
   embedPriorities: [] as (string | undefined)[],
+  /** The adapter's fixed reader markers (readerMarkers), and what the search was given. */
+  markers: [] as string[],
+  embedded: [] as string[][],
+  searchQueries: [] as string[],
 }));
 
 function recordsOf(chunks: { messageId: string; id: string }[]) {
@@ -42,6 +46,7 @@ vi.mock('@/sites', () => ({
     isStreaming: (el: { streaming?: boolean }) => el.streaming === true,
     getMessageText: (el: { id: string; text?: string }) => el.text ?? `text-${el.id}`,
     getChatLength: () => null,
+    readerMarkers: state.markers,
   }),
 }));
 vi.mock('@/rag/hash', () => ({ hashText: async (text: string) => `hash:${text}` }));
@@ -60,8 +65,9 @@ vi.mock('@/rag/generation', () => ({
   },
 }));
 vi.mock('@/rag/embedder', () => ({
-  embedTexts: async (_texts: string[], priority?: string) => {
+  embedTexts: async (texts: string[], priority?: string) => {
     state.embedPriorities.push(priority);
+    state.embedded.push(texts);
     state.onEmbed?.();
     return [[1, 0]];
   },
@@ -70,7 +76,8 @@ vi.mock('@/rag/hybrid', async () => {
   const actual = await vi.importActual<typeof import('@/rag/hybrid')>('@/rag/hybrid');
   return {
     ...actual,
-    hybridSearch: async () => {
+    hybridSearch: async (_conversationId: string, _vector: unknown, query: string) => {
+      state.searchQueries.push(query);
       state.onSearch?.();
       return { fused: state.fused, ...state.searched };
     },
@@ -106,6 +113,9 @@ beforeEach(() => {
   state.searched = { chunkCount: 1, embeddedCount: 1, queryTerms: [], embeddingList: [{}], bm25List: [{}] };
   state.passRequests = 0;
   state.embedPriorities = [];
+  state.markers = [];
+  state.embedded = [];
+  state.searchQueries = [];
   indexOneChunk();
 });
 
@@ -299,5 +309,38 @@ describe('prepareExplainPrompt: the chat is renumbered while the prompt is being
     const prepared = await prepareExplainPrompt('chat', focal, settings, { mode: 'retrieval' });
     expect(prepared.assembled.report.orderNote).toMatch(/changed earlier on this page/);
     expect(prepared.assembled.report.orderNote).toMatch(NOTE);
+  });
+});
+
+// v12 Task 15 (M-b): a code-gap marker the reader writes into a highlight ("[… code not on the page …]")
+// made "code" and "page" query terms, so every chunk holding the partial-code placeholder matched. The
+// markers are the reader's notes, not words the user selected: they are left out of the search query
+// (keyword and embedding), and the prompt still has them.
+describe('prepareExplainPrompt: reader markers stay out of the search query', () => {
+  const GAP = '[… code not on the page …]';
+  const ABOVE = '[… more code above is not on the page …]';
+
+  it('neither the keyword query nor the embedded query holds a marker; the prompt keeps them', async () => {
+    state.markers = [GAP, ABOVE];
+    const focal = makeFocal({
+      highlight: `def connect():\n${GAP}\n    pool_pre_ping = True`,
+      paragraph: `${ABOVE}\ndef connect():\n${GAP}\n    pool_pre_ping = True`,
+      orderStatus: ordered('g1'),
+    });
+    const prepared = await prepareExplainPrompt('chat', focal, settings, { mode: 'retrieval' });
+    expect(state.searchQueries).toHaveLength(1);
+    expect(state.embedded).toHaveLength(1);
+    for (const q of [state.searchQueries[0]!, ...state.embedded[0]!]) {
+      expect(q).not.toContain('not on the page');
+      expect(q).toContain('def connect():');
+      expect(q).toContain('pool_pre_ping = True');
+    }
+    expect(prepared.assembled.prompt).toContain(GAP);
+  });
+
+  it('a site with no markers searches with the highlight as it is', async () => {
+    const focal = makeFocal({ highlight: 'plain words', paragraph: 'Some plain words here.', orderStatus: ordered('g1') });
+    await prepareExplainPrompt('chat', focal, settings, { mode: 'retrieval' });
+    expect(state.searchQueries).toEqual(['plain words']);
   });
 });

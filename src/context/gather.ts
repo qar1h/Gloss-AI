@@ -6,7 +6,7 @@
 import { embedTexts } from '@/rag/embedder';
 import { RRF_DEPTH } from '@/rag/fusion';
 import { excludeMessages, hybridSearch } from '@/rag/hybrid';
-import { buildSearchQueryText } from '@/rag/query';
+import { buildSearchQueryText, withoutMarkers } from '@/rag/query';
 import { getIndexSnapshot } from '@/rag/store';
 import { hashText } from '@/rag/hash';
 import { coverageOf } from '@/rag/coverage';
@@ -186,17 +186,20 @@ export async function prepareExplainPrompt(
   let search: SearchSummary | null = null;
   if (decision.mode === 'retrieval' && conversationId && !retrievalDisabled && !numberingChanged) {
     try {
+      // The reader's own markers (a code gap, a placeholder) are not searched for; the prompt keeps them.
+      const markers = getAdapter()?.readerMarkers ?? [];
+      const queryHighlight = withoutMarkers(focal.highlight, markers);
       let queryVector: number[] | null = null;
       try {
         const [vector] = await withTimeout(
-          embedTexts([buildSearchQueryText(focal.highlight, focal.paragraph)], 'query'),
+          embedTexts([buildSearchQueryText(queryHighlight, withoutMarkers(focal.paragraph, markers))], 'query'),
           EMBED_QUERY_TIMEOUT_MS,
         );
         queryVector = vector ?? null;
       } catch (error) {
         retrievalNote = `query embedding unavailable (${describeError(error)}) — keyword search only`;
       }
-      const ranking = await hybridSearch(conversationId, queryVector, focal.highlight, RRF_DEPTH, excluded);
+      const ranking = await hybridSearch(conversationId, queryVector, queryHighlight, RRF_DEPTH, excluded);
       ranked = ranking.fused.map((f, index) => ({
         chunk: f.chunk,
         fusedRank: index + 1,

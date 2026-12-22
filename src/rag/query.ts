@@ -25,6 +25,18 @@ export function extractSurroundingSentence(paragraph: string, highlight: string)
 }
 
 /**
+ * `text` without the site reader's fixed markers (`SiteAdapter.readerMarkers`: "[… code not on the page …]"
+ * and the like), each replaced by a space, for building a SEARCH QUERY only. A marker is the reader's note
+ * about something it could not read, not words the user selected: as query terms ("code", "page") it
+ * matched every chunk that holds a marker, anywhere in the chat. The prompt keeps the markers.
+ */
+export function withoutMarkers(text: string, markers: readonly string[]): string {
+  let out = text;
+  for (const marker of markers) if (marker) out = out.split(marker).join(' ');
+  return out === text ? text : out.trim();
+}
+
+/**
  * The text embedded at search time. `typedQuestion` is a plug-in point for a future
  * per-highlight question input in the popup — v3 has no such input, so every v3 caller
  * passes it as empty and this term is inert today.

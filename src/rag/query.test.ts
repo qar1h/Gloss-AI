@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildEmbedInputForChunk, buildSearchQueryText, extractSurroundingSentence } from './query';
+import { buildEmbedInputForChunk, buildSearchQueryText, extractSurroundingSentence, withoutMarkers } from './query';
 
 describe('extractSurroundingSentence', () => {
   it('returns just the sentence containing the highlight, not the whole paragraph', () => {
@@ -53,5 +53,16 @@ describe('buildEmbedInputForChunk', () => {
   it('handles a tiny chunk with no neighbors at all', () => {
     const tiny = 'ls -la';
     expect(buildEmbedInputForChunk(tiny, null, null)).toBe(tiny);
+  });
+});
+
+describe('withoutMarkers (v12 Task 15, M-b)', () => {
+  it('removes every occurrence of each marker and nothing else', () => {
+    expect(withoutMarkers('a\n[gap]\nb [gap] c', ['[gap]'])).toBe('a\n \nb   c');
+    expect(withoutMarkers('[x] and [y]', ['[x]', '[y]'])).toBe('and');
+  });
+
+  it('no markers: the text unchanged', () => {
+    expect(withoutMarkers(' a  b ', [])).toBe(' a  b ');
   });
 });

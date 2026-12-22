@@ -1170,3 +1170,19 @@ describe('chatgptAdapter: plain multi-block selections and code gaps (fix round 
     expect(adapter.getSelectionText!(range)).toContain('code not on the page');
   });
 });
+
+// v12 Task 15 (M-b): the markers the reader writes for code it could not read are named, so the search
+// query can leave them out.
+describe('chatgptAdapter.readerMarkers', () => {
+  it('names every code marker the reader writes', async () => {
+    const blocks = await import('./chatgptBlocks');
+    expect(adapter.readerMarkers).toEqual(
+      expect.arrayContaining([
+        blocks.CODE_ABOVE_NOT_ON_PAGE,
+        blocks.CODE_BELOW_NOT_ON_PAGE,
+        blocks.CODE_BETWEEN_NOT_ON_PAGE,
+        blocks.PARTIAL_CODE_PLACEHOLDER,
+      ]),
+    );
+  });
+});
