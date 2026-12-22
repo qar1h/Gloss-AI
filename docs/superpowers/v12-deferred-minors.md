@@ -274,3 +274,35 @@ The user's live run (1536 x 639): PASS on B0a–c, B1, B2, B3 (top), B4, B4b, B4
   - The `&& oneBlock` guard can't be killed by a mutation test (unreachable distinction today).
   - A code-only selection with no pill, formula or gap still sends the browser's raw selection text: verified in Chromium to keep blank lines and indentation, and the toolbar labels only appear when the header is selected, which forces the cleaned path.
 - All of these were implemented and reviewed on Sonnet (the Opus weekly limit).
+
+## Re-test of the fix round (2026-12-23) and the fixes before Task 15
+
+The user's re-test at 1536 x 639 passed: B3, B5a–c on claude.ai, B5d on all three sites, M5b, M6a, the learning widget, Simplify focus, the simplest level and arrow scroll.
+- The Gemini app's B5a: the composer is narrower than the text column, so the start of the line stays visible; the button stays left of the column. The user treats this as correct.
+- M6b: `<paragraph>` is left out for multi-block selections. This is intended: the renderer drops a paragraph equal to the highlight (tested), and the cleaned cross-block paragraph equals the cleaned highlight; the whole message is still sent.
+- The "Reload…" banner could not be reproduced (a brand-new chat worked at once, with a clean quote).
+- **I6b decided: keep the bottom edge fixed when shortening a popup above its highlight.** The user updates the spec's resize section.
+
+**Early stream ends (round S: dd23f93, 47757c7): approved.** The user saw "cut short" briefly on one chat (probably temporary on the API side).
+- An in-stream `{"error":{code,status}}` is classified like its HTTP status and wins over `cut-short`.
+- New kind `stream-dropped`: the body ended with no finishReason and no error, or a read failed while online. Its sentence: "The answer stopped early (a connection or temporary problem). Try again."
+- Temporary wording: `server` "The Gemini API had a temporary problem. Try again in a moment."; `timeout` "The Gemini API took too long to answer (a temporary problem). Try again."
+- Every end logs one service-worker line with the finishReason (or none), plus the code and status for an in-stream error, never message text.
+- A pre-text in-stream error is retried like its HTTP status (500/503 twice, a minute or unnamed 429 four times, a per-day 429 and 504 never). Once text has streamed there is no retry.
+- Behaviour change: a mid-stream network error while online used to show the offline banner; it now shows the `stream-dropped` sentence.
+- Deferred: only a top-level `error` object is recognised (a string `error`, or one inside an array, gets the keys warning and ends `stream-dropped` or `no-text`). The attempt number is not in the log line.
+
+**ChatGPT's late chip (0694f6b item 3; 41250a7, 2a77687, 529ee20, 792fff8 item 2): approved.**
+- Item 2: on ChatGPT, the first spot is on a selected row (beside the last line's end, else left of the first or last line's start), because the chip appears above or below, never on the row.
+- `predictSelectionChipRects` (chatgpt.ts only) predicts the chip above (P2: 38 px above the first line, 170 × 30, left-aligned to the selection start) and mirrored below (8 px under the last line, a guess from the user's sighting), each widened 24 px on both sides (`CHIP_X_MARGIN`, the alignment is unmeasured).
+- A predicted area blocks only on real overlap. A real chip inside a predicted area needs 2 px (`PREDICTED_CHIP_GAP`); elsewhere 4 px.
+- All sites: once shown, the button keeps its spot (as an offset from the nearer selection edge, so it follows scroll) while that spot stays free; it moves only when the spot is blocked. Side effect: when a chip leaves, the button stays where it moved.
+- Chromium, fake chip at 320 ms: one line stays at (714,296) with the chip above or below (the base jumped from (577,326) to (577,266)); multi-line stays at (625,392). Unit tests cover 18/22/24 px lines with chips at -20 to +20 px, above and below.
+- Item 3: the A/B "Which option do you prefer?" turn says "This turn shows more than one ChatGPT answer to choose from. Pick one first, then try again."
+- Deferred:
+  - The below-chip offset and the chip's horizontal alignment are unmeasured (live check).
+  - A last row starting less than 104 px from the window's left edge falls back to an "above" candidate.
+  - The last resort does not check real chips (as before).
+  - The one-line round 1 tests also pass on the old code (they pin the result, not the fix).
+  - The Chromium harness duplicates the predictor's arithmetic.
+- Implemented and reviewed on Sonnet (the Opus weekly limit runs until 2026-12-24 09:30 IST).
