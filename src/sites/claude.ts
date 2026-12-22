@@ -413,7 +413,8 @@ const EXCLUDED_REASON_DEFAULT =
 /**
  * The selection's text without the text of any excluded part it touches (a source chip, a tool
  * row, the action bar) and with each whole formula written once as its TeX, or null when it touches
- * no excluded part and holds no whole formula (the browser's own selection text is then right). Text from different blocks is put on separate lines. Null too when nothing but excluded
+ * no excluded part, no hidden copy of a formula and no whole formula (the browser's own selection text
+ * is then right). Text from different blocks is put on separate lines. Null too when nothing but excluded
  * text was selected.
  *
  * Written as the reader writes it (failure-mode item 8): text inside style/script/template is
@@ -452,7 +453,10 @@ function selectionWithoutExcluded(range: Range): string | null {
         written.add(formula);
         piece = formulaSource(formula);
       } else if (!node.parentElement?.closest(FORMULA_GLYPHS)) {
-        continue; // a partly covered formula's MathML or TeX annotation
+        // A partly covered formula's MathML or TeX annotation. Dropping it is a cleaning too: the Range's own
+        // text (the cross-block paragraph's fallback) holds both copies, a triple (Task 15, I2).
+        if (text.trim()) touched = true;
+        continue;
       }
     }
     const block = node.parentElement?.closest(BLOCK_SELECTOR) ?? null;
@@ -460,7 +464,7 @@ function selectionWithoutExcluded(range: Range): string | null {
     out += piece;
     lastBlock = block;
   }
-  // Nothing excluded and no whole formula written: the browser's own selection text is right.
+  // Nothing excluded, no hidden copy dropped and no whole formula written: the browser's own selection text is right.
   if (!touched && written.size === 0) return null;
   const cleaned = out.replace(/[ \t]*\n\s*/g, '\n').trim();
   return cleaned || null;

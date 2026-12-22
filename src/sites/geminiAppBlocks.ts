@@ -711,6 +711,8 @@ interface SelectionReading {
   excluded: Text[];
   /** How many whole formulas it covers, each written once as its source. */
   formulas: number;
+  /** How many hidden copies (MathML, TeX) of partly selected formulas it dropped; the Range's own text has them. */
+  copies: number;
 }
 
 /** The glyphs of a formula: the part of it that is drawn (beside its MathML and TeX copies). */
@@ -766,6 +768,7 @@ function readSelection(range: Range): SelectionReading {
     return true;
   };
   const written = new Set<Element>();
+  let copies = 0;
   const lines: string[] = [];
   let line = '';
   let block: Element | null = null;
@@ -805,6 +808,7 @@ function readSelection(range: Range): SelectionReading {
         written.add(formula);
         piece = formulaSource(formula);
       } else if (!node.parentElement?.closest(FORMULA_GLYPHS)) {
+        if (text.trim()) copies++; // the Range's own text would hold this copy too (Task 15, I2)
         continue; // the MathML or TeX copy of a formula that is only partly selected
       }
     }
@@ -821,7 +825,7 @@ function readSelection(range: Range): SelectionReading {
     line += piece;
   }
   endLine();
-  return { text: lines.join('\n').trim(), excluded, formulas: written.size };
+  return { text: lines.join('\n').trim(), excluded, formulas: written.size, copies };
 }
 
 /**
@@ -862,7 +866,7 @@ export function questionSelection(range: Range): { text: string; paragraph: stri
  */
 export function selectionWithoutExcluded(range: Range): string | null {
   const reading = readSelection(range);
-  return (reading.excluded.length > 0 || reading.formulas > 0) && reading.text ? reading.text : null;
+  return (reading.excluded.length > 0 || reading.formulas > 0 || reading.copies > 0) && reading.text ? reading.text : null;
 }
 
 /**

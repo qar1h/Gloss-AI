@@ -123,6 +123,7 @@ export interface MixedOptions {
    * A selector for the part of a formula that is drawn (KaTeX's `.katex-html`, the Gemini app's
    * `[aria-hidden="true"]`). A formula holds its source (MathML, TeX) before the glyphs, so a drag that
    * starts at its first glyph never selects the source copies: only the glyphs count towards "whole".
+   * A formula that is only partly selected keeps only its selected glyphs; its source copies are dropped.
    * Default: every text node of the formula.
    */
   glyphs?: string;
@@ -157,7 +158,8 @@ const CELL = 'td, th';
  * The selected text with each WHOLE formula written once as its source (`formulaSource`, the way the
  * site's reader writes it into the message: `$…$`, `$$…$$`), so the highlight is found inside the
  * paragraph and the message. A formula is whole when every text node of its drawn part is selected in
- * full; a part of one keeps its selected text raw (a guess at which part was meant is no better). Text in
+ * full; a part of one keeps its selected glyphs raw (a guess at which part was meant is no better), and
+ * none of its hidden copies (`glyphs`: only the drawn part counts). Text in
  * style/script/noscript/template is skipped, and text the reader leaves out (`leaveOut`) is dropped and
  * leaves a word boundary.
  *
@@ -250,6 +252,11 @@ export function highlightWithFormulas(
       if (written.has(formula)) continue;
       written.add(formula);
       piece = formulaSource(formula);
+    } else if (formula && options.glyphs && !node.parentElement?.closest(options.glyphs)) {
+      // A part of a formula is only its selected glyphs: never also its hidden MathML or TeX copy, which
+      // would write it two or three times (failure-mode item 8; claude.ts and the Gemini app do the same).
+      if (text.trim()) changed = true;
+      continue;
     }
     if (hereRow && piece.trim()) {
       const hereCell = node.parentElement?.closest(CELL) ?? null;

@@ -52,6 +52,14 @@ describe('highlightWithFormulas', () => {
     void glyph;
   });
 
+  it('a partly covered formula whose hidden copy is selected too: only its selected glyphs, once (Task 15, I2)', () => {
+    const d = dom(PAGE);
+    const p = d.getElementById('p')!;
+    // From "Roots" (so the hidden TeX copy of f is inside the selection) to f's first glyph.
+    const out = run(sel(p.firstChild!, 0, d.querySelector('#f .g i')!.firstChild!, 1, p));
+    expect(out).toBe('Roots of a');
+  });
+
   it('a formula with its glyphs selected from the first one is whole (the hidden copy before it is not required)', () => {
     const d = dom(PAGE);
     const p = d.getElementById('p')!;
