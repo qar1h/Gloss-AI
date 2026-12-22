@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { parseHTML } from 'linkedom';
-import { boxCovered, createCoveredAt, lineCovered } from './coverage';
+import { boxCovered, createCoverage, createCoveredAt, lineCovered } from './coverage';
 
 const { document } = parseHTML(`<!doctype html><html><body>
   <div id="scroller">
@@ -135,5 +135,74 @@ describe('a spot is blocked when any sample point of its box is covered', () => 
 
   it('nothing covered: free', () => {
     expect(boxCovered(box, () => false)).toBe(false);
+  });
+});
+
+// Round 6: a composer or header that lives INSIDE the conversation container (the review's control case).
+describe('a fixed or sticky element on top covers, unless it holds the selection', () => {
+  const { document: d } = parseHTML(`<!doctype html><html><body>
+    <div id="root">
+      <div id="turn"><p id="words">words</p></div>
+      <div id="codeHead"><span id="label">Python</span></div>
+      <div id="bar"><textarea id="field"></textarea></div>
+    </div></body></html>`);
+  const g = (id: string) => d.getElementById(id) as unknown as Element;
+  const root = g('root');
+  const words = g('words').firstChild as unknown as Node;
+  const pos: Record<string, string> = { bar: 'sticky', codeHead: 'sticky' };
+  const make = (over: Partial<Parameters<typeof createCoverage>[0]> = {}, positionOf?: (e: Element) => string) =>
+    createCoverage({
+      container: root,
+      viewport,
+      startNode: words,
+      positionOf: positionOf ?? ((e) => pos[e.id] ?? 'static'),
+      ...over,
+    });
+  const over = (...ids: string[]) => () => ids.map(g);
+
+  it('words under a sticky composer inside the root are covered', () => {
+    const c = make({ elementsAt: over('field', 'bar', 'root') });
+    expect(c.coveredAt(5, 5)).toBe(true);
+    expect(c.classify(5, 5).reason).toBe('covered: fixed or sticky element');
+    expect(c.classify(5, 5).sticky).toBe(g('bar'));
+  });
+
+  it('a sticky code-block header inside a turn covers too', () => {
+    expect(make({ elementsAt: over('label', 'codeHead', 'root') }).coveredAt(5, 5)).toBe(true);
+  });
+
+  it('an element that holds the selection never covers, nor do its ancestors', () => {
+    const c = make({ elementsAt: over('words', 'turn', 'root') }, (e) => (e.id === 'turn' || e.id === 'root' ? 'sticky' : 'static'));
+    expect(c.coveredAt(5, 5)).toBe(false);
+    // the sticky wrapper around the whole transcript, above the turn
+    const wrapper = make({ elementsAt: over('words', 'turn', 'root') }, () => 'fixed');
+    expect(wrapper.coveredAt(5, 5)).toBe(false);
+  });
+
+  it('a fixed element beside the selection (not holding it) covers; a static one does not', () => {
+    expect(make({ elementsAt: over('field', 'bar') }, () => 'fixed').coveredAt(5, 5)).toBe(true);
+    expect(make({ elementsAt: over('field', 'bar') }, () => 'static').coveredAt(5, 5)).toBe(false);
+  });
+
+  it('a position that cannot be read means not covered', () => {
+    const c = make({ elementsAt: over('field', 'bar') }, () => {
+      throw new Error('no style');
+    });
+    expect(c.coveredAt(5, 5)).toBe(false);
+  });
+
+  it('each element is read once per placement, however many points hit it', () => {
+    const reads: string[] = [];
+    const c = make({ elementsAt: over('field', 'bar') }, (e) => (reads.push(e.id), 'static'));
+    for (let i = 0; i < 10; i++) c.coveredAt(i, 5);
+    expect(reads.sort()).toEqual(['bar', 'field']);
+  });
+
+  it('classify names the reason for a point', () => {
+    expect(make({ elementsAt: over('words', 'turn') }).classify(5, 5).reason).toBe('free');
+    expect(make({ elementsAt: over('box') }).classify(5, 5).reason).not.toBe('free');
+    expect(make({ elementsAt: () => [] }).classify(5, 5).reason).toBe('free: nothing on top, or no hit test');
+    expect(make({ container: null, elementsAt: over('bar') }).classify(5, 5).reason).toBe('free: no conversation container');
+    expect(make({ elementsAt: over('bar') }).classify(-1, 5).reason).toBe('free: outside the window');
   });
 });

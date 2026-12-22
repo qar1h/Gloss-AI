@@ -25,8 +25,8 @@ import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { glossMark } from './mark';
 import { themeCss, type ThemeName } from './theme';
 import { readAnchor, selectedLines } from './anchorRects';
-import { placeExplainButton } from './buttonPlacement';
-import { createCoveredAt, lineCovered } from './coverage';
+import { placeExplainButton, type ButtonSpot } from './buttonPlacement';
+import { createCoverage, lineCovered, type CoverVerdict } from './coverage';
 import { whereIs } from './follow';
 import { viewportSize, type Rect } from './placement';
 import { nestedBands, outsideBand, scrollingAncestors, windowScrolls } from './scrollClip';
@@ -79,6 +79,8 @@ export interface ExplainButtonHandle {
   hide(): void;
   /** The shadow host, so selections inside our own UI can be ignored. */
   hostElement(): HTMLElement | null;
+  /** For `__glossCoverage()`: what covers the current selection's lines and the spots tried; null with no selection. */
+  diagnose(): CoverageReport | null;
 }
 
 export interface ExplainButtonOptions {
@@ -86,6 +88,61 @@ export interface ExplainButtonOptions {
   chips?: () => readonly Rect[];
   /** The conversation the selection is in (the adapter's transcript root): what is NOT the site's composer or header. */
   container?: () => Element | null;
+  /** Once per page load, the first time a root is used: a lazy structure-only hint (called at once; the caller decides whether to print it, behind the debug toggle). */
+  rootHint?: (describe: () => string) => void;
+}
+
+/** What `__glossCoverage()` prints: structure only (tag names, attribute NAMES, positions, numbers), never page text. */
+export interface CoverageReport {
+  root: { source: 'transcript root' | 'scroller fallback' | 'none'; element: ElementShape | null };
+  lines: { rect: Rect; hidden: boolean; samples: SampleReport[] }[];
+  spotsTried: { left: number; top: number; verdict: string; samples?: SampleReport[] }[];
+  chosen: ButtonSpot | 'hidden';
+  styleReads: number;
+}
+export interface ElementShape {
+  tag: string;
+  attributes: string[];
+  position?: string;
+}
+export interface SampleReport {
+  x: number;
+  y: number;
+  covered: boolean;
+  reason: string;
+  top: ElementShape | null;
+  sticky: ElementShape | null;
+}
+const shapeOf = (el: Element | null, position?: string): ElementShape | null =>
+  el ? { tag: el.localName, attributes: [...el.attributes].map((a) => a.name), ...(position ? { position } : {}) } : null;
+const sampleOf = (x: number, y: number, v: CoverVerdict): SampleReport => ({
+  x,
+  y,
+  covered: v.covered,
+  reason: v.reason,
+  top: shapeOf(v.top),
+  sticky: shapeOf(v.sticky, v.sticky ? getComputedStyle(v.sticky).position : undefined),
+});
+
+/**
+ * One structure-only line about the root (debug, once per page load): its tag and attribute names, and how
+ * many elements in it are position fixed or sticky and taller than 40 px (a hint that a composer lives inside).
+ * Scans at most 4000 elements.
+ */
+export function describeRoot(root: Element): string {
+  let tall = 0;
+  let scanned = 0;
+  try {
+    for (const el of root.querySelectorAll('*')) {
+      if (++scanned > 4000) break;
+      const position = getComputedStyle(el).position;
+      if ((position === 'fixed' || position === 'sticky') && el.getBoundingClientRect().height > 40) tall++;
+    }
+  } catch {
+    /* a hint only */
+  }
+  const attrs = [...root.attributes].map((a) => a.name).join(' ');
+  return `[gloss-ai] button coverage root: <${root.localName}> attributes [${attrs}]; ${tall} fixed or sticky element(s) taller than 40 px inside it${tall ? ' (a composer may live in the root)' : ''}.`;
 }
 
 /** The button's size before it was ever measured (28 px tall; the mark, a gap and "Explain"). */
@@ -131,20 +188,26 @@ export async function createExplainButton(
   });
   ui.mount();
 
-  /** The conversation holding the range: the adapter's root if it does, else the nearest scroller. */
-  function containerFor(range: Range): Element | null {
+  /**
+   * The conversation holding the range: the adapter's root if it holds the selection, else the OUTERMOST
+   * scroller that does (round 6: the innermost would be a code block, making all text around it "covered").
+   */
+  function containerFor(range: Range): { element: Element | null; source: 'transcript root' | 'scroller fallback' | 'none' } {
     try {
       const root = conversation();
-      if (root?.contains(range.startContainer)) return root;
-      return scrollingAncestors(range.startContainer)[0] ?? null;
+      if (root?.contains(range.startContainer)) return { element: root, source: 'transcript root' };
+      const scrollers = scrollingAncestors(range.startContainer);
+      const outer = scrollers[scrollers.length - 1] ?? null;
+      return { element: outer, source: outer ? 'scroller fallback' : 'none' };
     } catch {
-      return null;
+      return { element: null, source: 'none' };
     }
   }
 
   /** The selection shown for, while the button is shown (also while it waits off screen). */
-  let kept: { range: Range; rect: Rect; scrollers: Element[]; windowScrolls: boolean; container: Element | null } | null = null;
+  let kept: { range: Range; rect: Rect; scrollers: Element[]; windowScrolls: boolean; container: Element | null; containerSource: 'transcript root' | 'scroller fallback' | 'none' } | null = null;
   let size = FALLBACK_SIZE;
+  let hinted = false;
   let frame: number | null = null;
   let stopWatching: (() => void) | null = null;
 
@@ -171,7 +234,7 @@ export async function createExplainButton(
     // Fix round 5: lines hidden behind the site's composer or header are not there; none left: hidden.
     const lines = read ? selectedLines(kept.range) : [];
     const container = kept.container?.isConnected ? kept.container : null;
-    const coveredAt = createCoveredAt({ container, viewport, ownHosts: [hostEl] });
+    const { coveredAt } = createCoverage({ container, viewport, ownHosts: [hostEl], startNode: kept.range.startContainer });
     const shown = (lines.length ? lines : [anchor.rect]).filter((l) => !lineCovered(l, coveredAt, viewport));
     if (!shown.length) {
       buttonEl.classList.remove('visible');
@@ -187,18 +250,7 @@ export async function createExplainButton(
     if (typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0) size = { width, height };
     // Fix round 4 (M8): the words as line rects, so a spot beside the last line can be judged. Fix round 5:
     // only the lines that show; the box and last line then follow them.
-    const words = hasHidden
-      ? {
-          rect: {
-            top: Math.min(...shown.map((l) => l.top)),
-            bottom: Math.max(...shown.map((l) => l.bottom)),
-            left: Math.min(...shown.map((l) => l.left)),
-            right: Math.max(...shown.map((l) => l.right)),
-          },
-          lastLine: shown[shown.length - 1]!,
-          lines: shown,
-        }
-      : { ...anchor, lines };
+    const words = visibleWords(anchor, lines, shown, hasHidden);
     const spot = placeExplainButton(words, chips(), viewport, size, bands, coveredAt);
     if (!spot) {
       buttonEl.classList.remove('visible'); // no room for it in what shows (M6): hidden, not drawn over the site
@@ -206,6 +258,77 @@ export async function createExplainButton(
     }
     buttonEl.style.top = `${spot.top}px`;
     buttonEl.style.left = `${spot.left}px`;
+  }
+
+  /** The words the button is placed against: all of them, or (some hidden) the visible lines and their box. */
+  function visibleWords(
+    anchor: { rect: Rect; lastLine: Rect },
+    lines: Rect[],
+    shown: Rect[],
+    hasHidden: boolean,
+  ): { rect: Rect; lastLine: Rect; lines: Rect[] } {
+    if (!hasHidden) return { ...anchor, lines };
+    return {
+      rect: {
+        top: Math.min(...shown.map((l) => l.top)),
+        bottom: Math.max(...shown.map((l) => l.bottom)),
+        left: Math.min(...shown.map((l) => l.left)),
+        right: Math.max(...shown.map((l) => l.right)),
+      },
+      lastLine: shown[shown.length - 1]!,
+      lines: shown,
+    };
+  }
+
+  /** The same decisions as place(), recorded (structure only). Never moves the button. */
+  function diagnose(): CoverageReport | null {
+    if (!kept || kept.range.collapsed || !kept.range.startContainer.isConnected) return null;
+    const read = readAnchor(kept.range, null);
+    const anchor = read ?? { rect: kept.rect, lastLine: kept.rect };
+    const viewport = viewportSize(document, window);
+    const container = kept.container?.isConnected ? kept.container : null;
+    const cov = createCoverage({ container, viewport, ownHosts: [hostEl], startNode: kept.range.startContainer });
+    const bands = nestedBands(kept.scrollers);
+    if (kept.windowScrolls && bands.length) bands.push({ top: 0, bottom: viewport.height });
+    const lines = read ? selectedLines(kept.range) : [];
+    const all = lines.length ? lines : [anchor.rect];
+    const sampleAt = (x: number, y: number): SampleReport => sampleOf(x, y, cov.classify(x, y));
+    const lineReports = all.map((l) => {
+      const y = (l.top + l.bottom) / 2;
+      const xs = [(l.left + l.right) / 2, l.left + 1, l.right - 1].map((x) => Math.max(0, Math.min(x, viewport.width - 1)));
+      return { rect: { ...l }, hidden: lineCovered(l, cov.coveredAt, viewport), samples: xs.map((x) => sampleAt(x, y)) };
+    });
+    const shown = all.filter((_, i) => !lineReports[i]!.hidden);
+    const spotsTried: CoverageReport['spotsTried'] = [];
+    let chosen: CoverageReport['chosen'] = 'hidden';
+    if (shown.length) {
+      const words = visibleWords(anchor, lines, shown, shown.length < all.length);
+      chosen =
+        placeExplainButton(words, chips(), viewport, size, bands, cov.coveredAt, (spot, verdict) => {
+          const entry: CoverageReport['spotsTried'][number] = { left: spot.left, top: spot.top, verdict };
+          if (verdict === 'covered by the site') {
+            const l = spot.left + 1;
+            const r = spot.left + size.width - 1;
+            const t = spot.top + 1;
+            const b = spot.top + size.height - 1;
+            entry.samples = [
+              [spot.left + size.width / 2, spot.top + size.height / 2],
+              [l, t],
+              [r, t],
+              [l, b],
+              [r, b],
+            ].map(([x, y]) => sampleAt(x!, y!));
+          }
+          spotsTried.push(entry);
+        }) ?? 'hidden';
+    }
+    return {
+      root: { source: kept.containerSource, element: shapeOf(kept.container) },
+      lines: lineReports,
+      spotsTried,
+      chosen,
+      styleReads: cov.styleReads(),
+    };
   }
 
   /** At most once per frame. */
@@ -264,6 +387,7 @@ export async function createExplainButton(
       buttonEl.setAttribute('data-theme', theme);
       const { top, bottom, left, right } = selection.rect;
       const range = selection.range.cloneRange();
+      const found = containerFor(range); // once per selection: an adapter's root lookup is not a pure getter
       // Looked up once per selection (M2), not per frame.
       // M9 (fix round 4): the window counts as a scroller only with more room to scroll than the button is tall.
       kept = {
@@ -271,12 +395,19 @@ export async function createExplainButton(
         rect: { top, bottom, left, right },
         scrollers: scrollingAncestors(range.startContainer),
         windowScrolls: windowScrolls(document, undefined, size.height),
-        container: containerFor(range),
+        container: found.element,
+        containerSource: found.source,
       };
+      if (found.element && !hinted && options.rootHint) {
+        hinted = true;
+        const root = found.element;
+        options.rootHint(() => describeRoot(root));
+      }
       stopWatching ??= watch();
       place(true);
     },
     hide,
     hostElement: () => hostEl,
+    diagnose,
   };
 }

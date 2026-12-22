@@ -65,10 +65,12 @@ const runFrames = () => {
   frames = [];
   for (const f of now) f();
 };
+/** The test's conversation root: undefined = #conversation, null = the adapter has none. */
+let rootOverride: Element | null | undefined;
 let chipRects: { top: number; bottom: number; left: number; right: number }[] = [];
 
 beforeAll(async () => {
-  const { window, document } = parseHTML('<!doctype html><html><body><div id="conversation"><p id="chat">chat text</p></div><div id="composer"><textarea id="box"></textarea></div></body></html>');
+  const { window, document } = parseHTML('<!doctype html><html><body><div id="conversation"><p id="chat">chat text</p><div id="bar"><textarea id="field"></textarea></div></div><div id="composer"><textarea id="box"></textarea></div></body></html>');
   win = window as unknown as Window & Record<string, unknown>;
   doc = document as unknown as Document;
   const g = globalThis as unknown as Record<string, unknown>;
@@ -96,7 +98,7 @@ beforeAll(async () => {
     cancelAnimationFrame: () => undefined,
   });
   const { createExplainButton } = await import('./explainButton');
-  button = await createExplainButton({} as never, () => undefined, { chips: () => chipRects, container: () => doc.getElementById('conversation') });
+  button = await createExplainButton({} as never, () => undefined, { chips: () => chipRects, container: () => (rootOverride === undefined ? doc.getElementById('conversation') : rootOverride) });
 });
 
 const visible = () => container.querySelector('.explain-button')!.classList.contains('visible');
@@ -751,7 +753,10 @@ describe('the button keeps clear of the site chip and follows the selection (v12
       fake.at = { top: 496, bottom: 516, left: 300, right: 500 };
       chipRects = [{ left: 300, top: 458, right: 420, bottom: 492 }];
       button.show(sel(), 'light');
-      if (visible()) expect(overlap()).toBe(0);
+      // Below is on the composer, above on the chip: right of the chip, in the row above the words.
+      expect(visible()).toBe(true);
+      expect([top(), left()]).toEqual(['462px', '424px']);
+      expect(overlap()).toBe(0);
       unstub();
     });
 
@@ -782,6 +787,117 @@ describe('the button keeps clear of the site chip and follows the selection (v12
       expect(visible()).toBe(true);
       expect(overlap()).toBe(0);
       expect(parseFloat(top())).toBeLessThan(500);
+      unstub();
+    });
+
+    it('round 6: the hidden last line does not decide where the button goes beside the words (box and last line follow the visible lines)', () => {
+      reset();
+      stub();
+      composerTop = 524;
+      fake.container = doc.getElementById('chat')!;
+      fake.lines = [
+        { top: 480, bottom: 500, left: 300, right: 400 },
+        { top: 520, bottom: 540, left: 300, right: 500 }, // behind the composer
+      ];
+      fake.at = { top: 480, bottom: 540, left: 300, right: 500 };
+      // A chip wide enough to block the rows above and below it: only the spot beside the visible last line is left.
+      chipRects = [{ left: 20, top: 420, right: 1190, bottom: 470 }];
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      expect([top(), left()]).toEqual(['476px', '406px']);
+      unstub();
+    });
+
+    it('round 6: a sticky composer INSIDE the conversation covers the words, and the spot above is taken', () => {
+      reset();
+      stub();
+      const g = globalThis as unknown as { getComputedStyle?: unknown };
+      g.getComputedStyle = (el: Element) => ({ position: el.id === 'bar' ? 'sticky' : 'static' });
+      // The bar is inside #conversation: the root test alone sees it as the conversation.
+      (doc as unknown as { elementsFromPoint: unknown }).elementsFromPoint = (_x: number, y: number) =>
+        y >= 540 ? [doc.getElementById('field')!, doc.getElementById('bar')!, doc.getElementById('conversation')!] : at(0, y);
+      fake.container = doc.getElementById('chat')!.firstChild!;
+      fake.at = { top: 560, bottom: 580, left: 300, right: 500 };
+      button.show(sel(), 'light');
+      expect(visible()).toBe(false); // the words are under the bar
+      fake.at = { top: 508, bottom: 528, left: 300, right: 500 };
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      expect(top()).toBe(`${508 - 6 - 28}px`); // below would be on the bar (y 534+)
+      delete g.getComputedStyle;
+      unstub();
+    });
+
+    it('round 6: with no usable root the container is the OUTERMOST scroller holding the selection (a code block inside it does not make the page around it covered)', () => {
+      reset();
+      stub();
+      rootOverride = null;
+      const outer = doc.createElement('div'); // the chat scroller
+      const code = doc.createElement('div'); // a scrolling code block
+      const p = doc.createElement('p');
+      p.textContent = 'code line';
+      code.append(p);
+      outer.append(code);
+      doc.body.append(outer);
+      const box = (h: number, top: number) => ({ top, bottom: top + h, left: 0, right: 800, width: 800, height: h });
+      Object.defineProperties(outer, {
+        scrollHeight: { value: 3000 },
+        clientHeight: { value: 600 },
+        clientTop: { value: 0 },
+        getBoundingClientRect: { value: () => box(600, 0) },
+      });
+      Object.defineProperties(code, {
+        scrollHeight: { value: 900 },
+        clientHeight: { value: 200 },
+        clientTop: { value: 0 },
+        getBoundingClientRect: { value: () => box(200, 150) },
+      });
+      const g = globalThis as unknown as Record<string, unknown>;
+      const before = g.getComputedStyle;
+      g.getComputedStyle = (e: Element) => ({
+        overflowY: e === (outer as unknown as Element) || e === (code as unknown as Element) ? 'auto' : 'visible',
+        position: 'static',
+      });
+      // Every point shows a bar that is inside the chat scroller but outside the code block.
+      (doc as unknown as { elementsFromPoint: unknown }).elementsFromPoint = () => [doc.getElementById('bar')!, outer];
+      try {
+        outer.append(doc.getElementById('bar')!);
+        fake.container = p.firstChild;
+        fake.at = { top: 200, bottom: 220, left: 300, right: 500 };
+        button.show(sel(), 'light');
+        expect(visible()).toBe(true); // innermost-scroller container (the code block) would call the bar covered
+        expect(top()).toBe('226px');
+        expect(button.diagnose()!.root.source).toBe('scroller fallback');
+      } finally {
+        g.getComputedStyle = before;
+        doc.getElementById('conversation')!.append(doc.getElementById('bar')!);
+        outer.remove();
+        rootOverride = undefined;
+        unstub();
+      }
+    });
+
+    it('__glossCoverage data: tag names and attribute names, never page text', () => {
+      reset();
+      stub();
+      const secret = 'SECRET PAGE TEXT';
+      doc.getElementById('box')!.setAttribute('data-note', secret);
+      doc.getElementById('box')!.textContent = secret;
+      composerTop = 555;
+      fake.container = doc.getElementById('chat')!;
+      fake.at = { top: 567, bottom: 587, left: 300, right: 500 };
+      button.show(sel(), 'light');
+      const report = button.diagnose();
+      expect(report).not.toBeNull();
+      expect(report!.chosen).toBe('hidden');
+      expect(report!.root.source).toBe('transcript root');
+      expect(report!.lines[0]!.hidden).toBe(true);
+      expect(report!.lines[0]!.samples[0]!.top).toMatchObject({ tag: 'textarea' });
+      const text = JSON.stringify(report);
+      expect(text).not.toContain(secret);
+      expect(text).toContain('data-note'); // names are fine
+      doc.getElementById('box')!.removeAttribute('data-note');
+      doc.getElementById('box')!.textContent = '';
       unstub();
     });
 

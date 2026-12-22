@@ -93,8 +93,26 @@ export async function initHighlightExplainer(ctx: ContentScriptContext): Promise
         console.warn('[gloss-ai] could not start an explanation:', error);
       });
     },
-    { chips, container: () => adapter.getTranscriptRoot() },
+    {
+      chips,
+      container: () => adapter.getTranscriptRoot(),
+      // Debug toggle on: one structure-only line per page load about the root (is a composer inside it?).
+      rootHint: (describe) => {
+        getSettings()
+          .then((settings) => {
+            if (settings.debugEnabled) console.info(describe());
+          })
+          .catch(() => undefined);
+      },
+    },
   );
+  // Console helper: why the Explain button is where it is (or hidden) for the current selection.
+  // Structure only: tag names, attribute names, positions, numbers; never page text.
+  (window as unknown as { __glossCoverage?: () => unknown }).__glossCoverage = () => {
+    const report = button.diagnose();
+    console.info('[gloss-ai] button coverage', report ?? 'no selection is showing the button');
+    return report;
+  };
   // v12 Task 9: the popup size set with its corner is remembered for every later popup (local:popupSize),
   // read once and followed by a storage watch like the theme, so an open never waits for storage. A
   // resize in another tab applies here from the next open; an open popup does not change.

@@ -68,6 +68,7 @@ export function placeExplainButton(
   button: { width: number; height: number },
   band: Band | readonly Band[] | null = null,
   coveredAt?: CoveredAt,
+  trace?: (spot: ButtonSpot, verdict: string) => void,
 ): ButtonSpot | null {
   const { rect, lastLine } = selection;
   const words = selection.lines?.length ? selection.lines : [rect];
@@ -110,8 +111,19 @@ export function placeExplainButton(
   const firstFree = (spots: readonly ButtonSpot[]): ButtonSpot | null => {
     for (const b of bands) {
       const fits = fitsIn(b);
-      const free = spots.find((spot) => fits(spot) && clearOfWords(spot) && clearOfChips(spot) && onSite(spot));
-      if (free) return free;
+      for (const spot of spots) {
+        const verdict = !fits(spot)
+          ? 'outside what shows'
+          : !clearOfWords(spot)
+            ? 'on or near the words'
+            : !clearOfChips(spot)
+              ? 'near the site chip'
+              : !onSite(spot)
+                ? 'covered by the site'
+                : 'free';
+        trace?.(spot, verdict);
+        if (verdict === 'free') return spot;
+      }
     }
     return null;
   };
