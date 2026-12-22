@@ -26,6 +26,7 @@ import {
   browserOnline,
   classifyHttpError,
   classifyStreamError,
+  streamErrorHttpStatus,
   classifyThrown,
   GeminiApiError,
   thrownMessage,
@@ -329,13 +330,39 @@ async function openStream(
   }
 }
 
+/** What one attempt did, for the retry decision: text pieces yielded, and the in-stream error seen. */
+interface AttemptInfo {
+  yielded: number;
+  streamError: StreamStats['streamError'];
+}
+
+/** How many times an in-stream error (before any text) is retried: the HTTP rules for the same status. */
+function inStreamRetries(streamError: StreamStats['streamError'], error: unknown): number {
+  if (!streamError || !(error instanceof GeminiApiError)) return 0;
+  const status = streamErrorHttpStatus(streamError);
+  if (status === 429) return error.kind === 'quota' && error.quotaScope === 'day' ? 0 : MAX_RETRIES;
+  return RETRIED_SERVER_STATUSES.has(status) ? MAX_SERVER_RETRIES : 0;
+}
+
 export function createGeminiProvider(apiKey: string, modelId: string, deps: GeminiProviderDeps = {}): LLMProvider {
   const wait = deps.sleep ?? sleep;
   const online = deps.online ?? browserOnline;
   return {
     async *streamExplain(prompt: string, signal: AbortSignal): AsyncGenerator<string> {
       try {
-        yield* streamText(prompt, signal);
+        // Round S fix 1: an error payload inside the stream BEFORE any text is retried exactly as the
+        // same HTTP status would be (nothing has been shown yet). After text, never.
+        for (let attempt = 0; ; attempt++) {
+          const info: AttemptInfo = { yielded: 0, streamError: null };
+          try {
+            yield* streamText(prompt, signal, info);
+            return;
+          } catch (error) {
+            const retries = info.yielded === 0 && !signal.aborted ? inStreamRetries(info.streamError, error) : 0;
+            if (attempt >= retries) throw error;
+            await wait(backoffDelay(attempt));
+          }
+        }
       } catch (error) {
         // An abort is the popup closing: nothing to report. A GeminiApiError already has its kind.
         if (signal.aborted || error instanceof GeminiApiError) throw error;
@@ -345,7 +372,7 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
     },
   };
 
-  async function* streamText(prompt: string, signal: AbortSignal): AsyncGenerator<string> {
+  async function* streamText(prompt: string, signal: AbortSignal, info: AttemptInfo): AsyncGenerator<string> {
     const seen: { status: number | null } = { status: null };
     let response: Response;
     try {
@@ -392,6 +419,7 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
         if (text) {
           stats.chunks++;
           stats.chars += text.length;
+          info.yielded++;
           yield text;
         } else if (!signals) {
           // Its keys only, never its values.
@@ -434,6 +462,7 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
       }
       outcome = 'complete';
     } catch (error) {
+      info.streamError = stats.streamError;
       // Round S: a body read that failed. Offline if the browser says so, else a dropped stream (a
       // temporary problem), never a bare "unknown". An extension reload keeps its own kind.
       if (stats.body === 'read-failed' && !signal.aborted && !(error instanceof GeminiApiError) && !/Extension context invalidated/i.test(thrownMessage(error))) {

@@ -148,11 +148,17 @@ const STATUS_TO_HTTP: Record<string, number> = {
  * "UNAVAILABLE",...}}`), classified by the same rules as an HTTP error: Google's status word decides
  * when it is a known one, else the numeric code. Pure.
  */
-export function classifyStreamError(error: unknown): { kind: GeminiErrorKind; quotaScope: QuotaScope } {
+/** The HTTP status an in-stream error stands for (Google's status word first, else its code); 0 if neither. */
+export function streamErrorHttpStatus(error: unknown): number {
   const e = (error && typeof error === 'object' ? error : {}) as { code?: unknown; status?: unknown };
   const fromStatus = typeof e.status === 'string' ? STATUS_TO_HTTP[e.status] : undefined;
-  const http = fromStatus ?? (typeof e.code === 'number' && Number.isInteger(e.code) ? e.code : 0);
+  return fromStatus ?? (typeof e.code === 'number' && Number.isInteger(e.code) ? e.code : 0);
+}
+
+export function classifyStreamError(error: unknown): { kind: GeminiErrorKind; quotaScope: QuotaScope } {
+  const http = streamErrorHttpStatus(error);
   if (http === 0) return { kind: 'unknown', quotaScope: null };
+  // NEVER LOG `body`: it is rebuilt from the API's error object and so holds its message text.
   let body = '';
   try {
     body = JSON.stringify({ error });

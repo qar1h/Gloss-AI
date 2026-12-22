@@ -680,3 +680,44 @@ describe('streamEndLine — every early end names its finishReason and, for an e
     for (const l of lines) expect(l).not.toContain('SECRET-API-MESSAGE');
   });
 });
+
+
+// Round S, fix round 1: an in-stream error before any text is retried like its HTTP status.
+describe('createGeminiProvider — in-stream errors before any text are retried (round S fix 1)', () => {
+  const err = (code: number, status: string, extra: Record<string, unknown> = {}) => ({ error: { code, status, ...extra } });
+  it('a pre-text in-stream 503, then a good stream, gives the answer', async () => {
+    const fetch = stubFetch(sse(err(503, 'UNAVAILABLE')), sse(last('ok')));
+    expect(await collect()).toEqual({ chunks: ['ok'], error: null });
+    expect(fetch.calls()).toBe(2);
+  });
+  it('a pre-text 503 on every attempt is server after the same 3 tries as HTTP', async () => {
+    const fetch = stubFetch(sse(err(503, 'UNAVAILABLE')));
+    expectKind((await collect()).error, 'server');
+    expect(fetch.calls()).toBe(3);
+  });
+  it('INTERNAL / 500 is retried too; 504 is not (as over HTTP)', async () => {
+    const a = stubFetch(sse(err(500, 'INTERNAL')));
+    expectKind((await collect()).error, 'server');
+    expect(a.calls()).toBe(3);
+    const b = stubFetch(sse(err(504, 'DEADLINE_EXCEEDED')));
+    expectKind((await collect()).error, 'timeout');
+    expect(b.calls()).toBe(1);
+  });
+  it('a per-minute 429 is retried 4 times; a per-day one never', async () => {
+    const day = [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }];
+    const min = [{ violations: [{ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier' }] }];
+    const m = stubFetch(sse(err(429, 'RESOURCE_EXHAUSTED', { details: min })));
+    expectKind((await collect()).error, 'quota');
+    expect(m.calls()).toBe(5);
+    const d = stubFetch(sse(err(429, 'RESOURCE_EXHAUSTED', { details: day })));
+    expectKind((await collect()).error, 'quota');
+    expect(d.calls()).toBe(1);
+  });
+  it('text and then a 503: no retry', async () => {
+    const fetch = stubFetch(sse(text('Some text. '), err(503, 'UNAVAILABLE')));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual(['Some text. ']);
+    expectKind(error, 'server');
+    expect(fetch.calls()).toBe(1);
+  });
+});
