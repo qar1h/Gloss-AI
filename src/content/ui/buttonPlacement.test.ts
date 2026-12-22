@@ -1,7 +1,7 @@
 // v12 Task 12 (plan section 2, D5 A): where the Explain button goes beside a site's selection chip.
 
 import { describe, expect, it, vi } from 'vitest';
-import { BUTTON_GAP, CHIP_GAP, createChipReader, placeExplainButton } from './buttonPlacement';
+import { BUTTON_GAP, CHIP_GAP, PREDICTED_CHIP_GAP, createChipReader, placeExplainButton } from './buttonPlacement';
 import { VIEWPORT_MARGIN, type Rect } from './placement';
 
 const viewport = { width: 1200, height: 800 };
@@ -521,6 +521,17 @@ describe('placeExplainButton with a late chip (round P)', () => {
       const spot = placeExplainButton(oneLine, [], viewport, button, null, undefined, undefined, { preferRow: true, predicted: [area] });
       expect(spot).not.toEqual(rowSpot(oneLine));
       if (spot) expect(gap(buttonAt(spot), area)).toBeGreaterThanOrEqual(0);
+    });
+    it('a real chip 1 px from the row spot, inside a predicted area, moves it (never touching a chip)', () => {
+      const row = rowSpot(oneLine);
+      const chip = box(row.left + button.width + 1, row.top - 5, row.left + button.width + 120, row.top + 40);
+      const area = box(row.left + button.width + 1, chip.top, chip.right + 10, chip.bottom);
+      const extras = { preferRow: true, predicted: [area] };
+      const spot = placeExplainButton(oneLine, [chip], viewport, button, null, undefined, undefined, { ...extras, current: row });
+      expect(spot).not.toEqual(row);
+      if (spot) expect(gap(buttonAt(spot), chip)).toBeGreaterThanOrEqual(PREDICTED_CHIP_GAP);
+      const near = box(row.left + button.width + PREDICTED_CHIP_GAP, chip.top, chip.right, chip.bottom);
+      expect(placeExplainButton(oneLine, [near], viewport, button, null, undefined, undefined, extras)).toEqual(row);
     });
     it('a real chip far from any prediction still gets its 4 px gap', () => {
       const extras = { preferRow: true, predicted: predictedOf(oneLine) };

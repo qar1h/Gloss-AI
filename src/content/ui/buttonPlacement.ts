@@ -42,6 +42,8 @@ import { VIEWPORT_MARGIN, type Rect } from './placement';
 export const BUTTON_GAP = 6;
 /** The least room left between the button and a site's chip. */
 export const CHIP_GAP = 4;
+/** The least room left to a real chip that is the one a prediction stood for (never touching it). */
+export const PREDICTED_CHIP_GAP = 2;
 
 /** A vertical stretch of the window (a scroller's visible area). */
 export interface Band {
@@ -128,9 +130,9 @@ export function placeExplainButton(
     return (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
   };
   // A real chip keeps CHIP_GAP, except one that is the chip a prediction stood for (it overlaps a predicted
-  // area): the prediction is an estimate, so such a chip counts only when the spot really overlaps it.
+  // area): the prediction is an estimate, so such a chip needs only PREDICTED_CHIP_GAP (2 px), never less.
   const clearOfChips = (spot: ButtonSpot): boolean =>
-    !seen.some((chip) => tooClose(boxOf(spot), chip, predicted.some((p) => tooClose(chip, p, 0)) ? 0 : CHIP_GAP));
+    !seen.some((chip) => tooClose(boxOf(spot), chip, predicted.some((p) => tooClose(chip, p, 0)) ? PREDICTED_CHIP_GAP : CHIP_GAP));
   // A predicted chip is an estimate: it blocks a spot only when the spot really overlaps it (0 px gap).
   const clearOfPredicted = (spot: ButtonSpot): boolean => !predicted.some((chip) => tooClose(boxOf(spot), chip, 0));
   const onSite = (spot: ButtonSpot): boolean => !coveredAt || !boxCovered(boxOf(spot), coveredAt);
