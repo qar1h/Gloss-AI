@@ -493,6 +493,56 @@ describe('the button keeps clear of the site chip and follows the selection (v12
     }
   });
 
+  it('fix round 3 (I2): a window-scrolled page, the words in a 60 px code box: below them, not clamped onto them', () => {
+    reset();
+    const code = doc.createElement('pre');
+    const q = doc.createElement('span');
+    q.textContent = 'line two';
+    code.append(q);
+    doc.body.append(code);
+    Object.defineProperties(code, {
+      scrollHeight: { value: 120 },
+      clientHeight: { value: 60 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: 300, bottom: 360, left: 0, right: 800, width: 800, height: 60 }), configurable: true },
+    });
+    // The page itself scrolls (the document is taller than the window).
+    const root = doc.documentElement as unknown as Record<string, unknown>;
+    Object.defineProperty(doc, 'scrollingElement', { value: root, configurable: true });
+    Object.defineProperty(root, 'scrollHeight', { value: 3000, configurable: true });
+    Object.defineProperty(root, 'clientHeight', { value: 800, configurable: true });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const before = g.getComputedStyle;
+    g.getComputedStyle = (e: Element) => ({ overflowY: e === (code as unknown) ? 'auto' : 'visible' });
+    try {
+      fake.container = q.firstChild;
+      fake.at = { top: 321, bottom: 338, left: 300, right: 340 };
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      expect(top()).toBe('344px');
+      // The window scrolled the box mostly out of view: a 20 px strip, the words in it. Still shown, below them.
+      Object.defineProperty(code, 'getBoundingClientRect', {
+        value: () => ({ top: -40, bottom: 20, left: 0, right: 800, width: 800, height: 60 }),
+      });
+      fake.at = { top: 2, bottom: 18, left: 300, right: 340 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(true);
+      expect(top()).toBe('24px');
+      // The words scrolled out of the strip (above it): hidden, though the box still shows 20 px.
+      fake.at = { top: -18, bottom: -2, left: 300, right: 340 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(false);
+    } finally {
+      g.getComputedStyle = before;
+      delete (doc as unknown as Record<string, unknown>).scrollingElement;
+      delete root.scrollHeight;
+      delete root.clientHeight;
+      code.remove();
+    }
+  });
+
   it('fix round 2 (M5): words still inside an inner scroller but under the composer are hidden', () => {
     reset();
     const chat = doc.createElement('div');

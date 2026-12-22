@@ -79,6 +79,28 @@ export function nestedBands(scrollers: readonly Element[]): Band[] {
   return bands;
 }
 
+/**
+ * The window scrolls the page (fix round 3, I2): the document is more than 1 px taller than the window
+ * and neither the root nor <body> hides its overflow. Then the window is the outermost scroller: the
+ * last band for placing the button. On a chat layout (the page fixed, the chat in its own box) it is not,
+ * so the button never leaves what the chat box shows. A failed lookup: false.
+ */
+export function windowScrolls(
+  doc: Document = document,
+  styleOf: (el: Element) => CSSStyleDeclaration = (el) => getComputedStyle(el),
+): boolean {
+  try {
+    const root = doc.scrollingElement ?? doc.documentElement;
+    if (!root || !(root.scrollHeight - root.clientHeight > ROUNDING)) return false;
+    for (const el of [doc.documentElement, doc.body]) {
+      if (el && (styleOf(el).overflowY === 'hidden' || styleOf(el).overflowY === 'clip')) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The words lie wholly above or below the band (cut by an edge counts as inside). */
 export function outsideBand(rect: Band, band: Band | null): boolean {
   if (!band) return false;

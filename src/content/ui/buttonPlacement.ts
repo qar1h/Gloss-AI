@@ -13,8 +13,11 @@
 // inside it, so the button is not drawn over a header or composer outside that box. Fix round 2 (M6): the
 // last resort is kept inside the band too, and when the band (or the window) is too short to hold the
 // button at all there is no spot (null): the button hides rather than cover the site. Nested scrollers
-// give a list of bands, tightest first (scrollClip.ts, nestedBands): the spots are tried in each band in
-// turn, and the last resort is kept inside the widest.
+// give a list of bands, tightest first (scrollClip.ts, nestedBands; it ends with the window when the
+// window scrolls the page, fix round 3, I2): the spots are tried in each band in turn.
+// Fix round 3 (M7), an invariant: the button is never on, or within BUTTON_GAP of, the selection. The last
+// resort is today's spot only where it lies inside the widest band and keeps that gap; it is never moved
+// (a move up or down onto the words is all a clamp could do there). Otherwise there is no spot (null).
 
 import { VIEWPORT_MARGIN, type Rect } from './placement';
 
@@ -82,16 +85,23 @@ export function placeExplainButton(
     lowest: Math.max(0, b?.top ?? 0),
     highest: Math.min(viewport.height, b?.bottom ?? viewport.height),
   });
-  for (const b of bands) {
+  // M7: never on, or within BUTTON_GAP of, the words (exactly BUTTON_GAP away is today's spot).
+  const clearOfWords = (spot: ButtonSpot): boolean => !tooClose(boxOf(spot), rect, BUTTON_GAP);
+  const fitsIn = (b: Band | null) => {
     const { lowest, highest } = limits(b);
-    const fits = (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
-    const free = candidates.find((spot) => fits(spot) && !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP)));
+    return (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
+  };
+  for (const b of bands) {
+    const fits = fitsIn(b);
+    const free = candidates.find(
+      (spot) => fits(spot) && clearOfWords(spot) && !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP)),
+    );
     if (free) return free;
   }
-  // Every spot blocked or off screen: today's spot, kept inside the window and the widest band.
-  const { lowest, highest } = limits(bands[bands.length - 1] ?? null);
-  if (highest - lowest < button.height) return null;
-  return { left: today.left, top: Math.max(lowest, Math.min(today.top, highest - button.height)) };
+  // Every spot blocked by a chip or out of what shows: today's spot (the spec's last resort), where it
+  // fits in the widest band; else none.
+  const widest = fitsIn(bands[bands.length - 1] ?? null);
+  return widest(today) && clearOfWords(today) ? today : null;
 }
 
 /**

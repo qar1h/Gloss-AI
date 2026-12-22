@@ -3,7 +3,7 @@
 // outside the chat box, or out of an inner code block that scrolls).
 
 import { describe, expect, it } from 'vitest';
-import { nestedBands, outsideBand, scrollingAncestors, visibleBand } from './scrollClip';
+import { nestedBands, outsideBand, scrollingAncestors, visibleBand, windowScrolls } from './scrollClip';
 
 interface Fake {
   parentElement: Fake | null;
@@ -109,5 +109,37 @@ describe('visibleBand and outsideBand', () => {
     expect(outsideBand({ top: 70, bottom: 91 }, area)).toBe(false);
     expect(outsideBand({ top: 300, bottom: 321 }, area)).toBe(false);
     expect(outsideBand({ top: 30, bottom: 51 }, null)).toBe(false);
+  });
+});
+
+describe('windowScrolls (fix round 3, I2)', () => {
+  const doc = (scrollHeight: number, clientHeight: number, html = 'visible', body = 'visible') => {
+    const documentElement = { scrollHeight, clientHeight, tag: 'html', overflowY: html };
+    const b = { tag: 'body', overflowY: body };
+    return {
+      d: { scrollingElement: documentElement, documentElement, body: b } as unknown as Document,
+      styleOf: (e: Element) => ({ overflowY: (e as unknown as { overflowY: string }).overflowY }) as CSSStyleDeclaration,
+    };
+  };
+  it('the document taller than the window, by more than 1 px: the window scrolls', () => {
+    const { d, styleOf } = doc(3000, 800);
+    expect(windowScrolls(d, styleOf)).toBe(true);
+  });
+  it('1 px of rounding, or a page that fits: it does not', () => {
+    expect(windowScrolls(doc(801, 800).d, doc(801, 800).styleOf)).toBe(false);
+    expect(windowScrolls(doc(800, 800).d, doc(800, 800).styleOf)).toBe(false);
+  });
+  it('overflow hidden on the root or <body> (a chat layout): it does not', () => {
+    for (const [html, body] of [['hidden', 'visible'], ['visible', 'hidden'], ['clip', 'visible']]) {
+      const { d, styleOf } = doc(3000, 800, html, body);
+      expect(windowScrolls(d, styleOf)).toBe(false);
+    }
+  });
+  it('a lookup that throws: it does not', () => {
+    expect(
+      windowScrolls(doc(3000, 800).d, () => {
+        throw new Error('x');
+      }),
+    ).toBe(false);
   });
 });

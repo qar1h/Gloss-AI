@@ -24,7 +24,7 @@ import { readAnchor } from './anchorRects';
 import { placeExplainButton } from './buttonPlacement';
 import { whereIs } from './follow';
 import { viewportSize, type Rect } from './placement';
-import { nestedBands, outsideBand, scrollingAncestors } from './scrollClip';
+import { nestedBands, outsideBand, scrollingAncestors, windowScrolls } from './scrollClip';
 
 const STYLE = `
   .explain-button {
@@ -124,7 +124,7 @@ export async function createExplainButton(
   ui.mount();
 
   /** The selection shown for, while the button is shown (also while it waits off screen). */
-  let kept: { range: Range; rect: Rect; scrollers: Element[] } | null = null;
+  let kept: { range: Range; rect: Rect; scrollers: Element[]; windowScrolls: boolean } | null = null;
   let size = FALLBACK_SIZE;
   let frame: number | null = null;
   let stopWatching: (() => void) | null = null;
@@ -141,6 +141,8 @@ export async function createExplainButton(
     // What all the scrollers show (bands[0]), then wider ones for placing the button (M5, fix round 2).
     const bands = nestedBands(kept.scrollers);
     const band = bands[0] ?? null;
+    // When the window scrolls the page, it is the outermost scroller: the last band (fix round 3, I2).
+    if (kept.windowScrolls && bands.length) bands.push({ top: 0, bottom: viewport.height });
     if (!anchor || whereIs(anchor.rect, viewport) !== 'on' || outsideBand(anchor.rect, band)) {
       // Off screen (the window or its scroller's visible area) or no size: hidden, back when it can be placed.
       buttonEl.classList.remove('visible');
@@ -216,7 +218,7 @@ export async function createExplainButton(
       const { top, bottom, left, right } = selection.rect;
       const range = selection.range.cloneRange();
       // Looked up once per selection (M2), not per frame.
-      kept = { range, rect: { top, bottom, left, right }, scrollers: scrollingAncestors(range.startContainer) };
+      kept = { range, rect: { top, bottom, left, right }, scrollers: scrollingAncestors(range.startContainer), windowScrolls: windowScrolls() };
       stopWatching ??= watch();
       place(true);
     },

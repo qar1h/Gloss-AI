@@ -114,12 +114,11 @@ describe('placeExplainButton', () => {
     expect(placeExplainButton({ rect: first, lastLine: first }, [box(300, 109, 400, 140)], viewport, button, band)!.top).toBe(109);
   });
 
-  it("fix round 2 (M6): the last resort is kept inside the band too", () => {
-    // A selection about as tall as the chat box (80..720): no spot fits; today's spot is moved into the band.
+  it('fix round 3 (M6, M7): a selection about as tall as the chat box has no spot: hidden, never moved onto the words', () => {
+    // 6e58d2e moved today's spot up into the window, onto the words; round 2 into the band, onto them too.
     const tall = box(300, 90, 500, 715);
     const band = { top: 80, bottom: 720 };
-    const spot = placeExplainButton({ rect: tall, lastLine: box(300, 694, 400, 715) }, [], viewport, button, band);
-    expect(spot).toEqual({ left: 300, top: 720 - button.height });
+    expect(placeExplainButton({ rect: tall, lastLine: box(300, 694, 400, 715) }, [], viewport, button, band)).toBeNull();
   });
 
   it('fix round 2 (M6): a band too small for the button hides it (null)', () => {
@@ -150,13 +149,49 @@ describe('placeExplainButton', () => {
     });
   });
 
-  it('fix round 2: with nested bands the last resort is clamped into the widest one', () => {
-    const tall = box(300, 90, 500, 715);
+  it('fix round 3 (I2): a window-scrolled page, the words in a 60 px code box: the window band (last) puts the button below them', () => {
+    // harness7: box 300..360, 20 px lines, the word on line 2 at 321..338. Round 2: 332..360, on the word.
+    const word = box(300, 321, 340, 338);
+    const bands = [
+      { top: 300, bottom: 360 },
+      { top: 0, bottom: 800 },
+    ];
+    expect(placeExplainButton({ rect: word, lastLine: word }, [], viewport, button, bands)).toEqual({ left: 300, top: 344 });
+  });
+
+  it('fix round 3 (I2): the 72 px case (24 px lines, line 2 at 326..345): below the words, as 6e58d2e', () => {
+    const word = box(300, 326, 340, 345);
     const bands = [
       { top: 300, bottom: 372 },
-      { top: 80, bottom: 720 },
+      { top: 0, bottom: 800 },
     ];
-    expect(placeExplainButton({ rect: tall, lastLine: box(300, 694, 400, 715) }, [], viewport, button, bands)).toEqual({ left: 300, top: 692 });
+    expect(placeExplainButton({ rect: word, lastLine: word }, [], viewport, button, bands)).toEqual({ left: 300, top: 351 });
+  });
+
+  it('fix round 3 (I2): a code box the window scrolled mostly out of view (a 20 px strip) still shows the button', () => {
+    const word = box(300, 2, 340, 18);
+    const bands = [
+      { top: 0, bottom: 20 },
+      { top: 0, bottom: 800 },
+    ];
+    expect(placeExplainButton({ rect: word, lastLine: word }, [], viewport, button, bands)).toEqual({ left: 300, top: 24 });
+  });
+
+  it('fix round 3 (M7): never on or within 6 px of the words, even as the last resort with a chip blocking the rest', () => {
+    // A chat box ending at 720 (the page itself does not scroll); the words at its bottom, a chip filling the
+    // row above them; no room below. Today's spot (714) is outside the box, and moving it up would cover them.
+    const word = box(300, 690, 360, 708);
+    const chip = box(0, 600, 1200, 688);
+    expect(placeExplainButton({ rect: word, lastLine: word }, [chip], viewport, button, { top: 80, bottom: 720 })).toBeNull();
+    // Every result of the other cases keeps the gap.
+    for (const [sel, chips, band] of [
+      [box(300, 200, 500, 220), [box(300, 228, 520, 276)], null],
+      [box(400, 770, 440, 790), [box(354, 714, 486, 762)], null],
+      [box(300, 327, 360, 345), [], [{ top: 300, bottom: 372 }, { top: 0, bottom: 800 }]],
+    ] as const) {
+      const spot = placeExplainButton({ rect: sel, lastLine: sel }, chips, viewport, button, band as never);
+      expect(gap(buttonAt(spot), sel)).toBeGreaterThanOrEqual(BUTTON_GAP);
+    }
   });
 
   it("all blocked → today's spot", () => {
@@ -191,11 +226,9 @@ describe('placeExplainButton', () => {
     }
   });
 
-  it('a selection taller than the window, with every spot off screen → today\'s spot, kept on screen', () => {
+  it('a selection taller than the window, with every spot off screen → no spot (M7: never on the words)', () => {
     const tall = box(300, -50, 500, 900);
-    const spot = placeExplainButton({ rect: tall, lastLine: box(300, 880, 400, 900) }, [], viewport, button);
-    expect(onScreen(spot)).toBe(true);
-    expect(spot!.left).toBe(300);
+    expect(placeExplainButton({ rect: tall, lastLine: box(300, 880, 400, 900) }, [], viewport, button)).toBeNull();
   });
 });
 
