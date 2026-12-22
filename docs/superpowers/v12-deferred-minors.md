@@ -317,3 +317,27 @@ The user's re-test at 1536 x 639 passed: B3, B5a–c on claude.ai, B5d on all th
 - **B4a measured, so the deferred offset item is closed.** The chip's left edge is exactly at the selection's start x. By default it sits above, 8 px above the first selected line (matches CHIP_PREDICTION.above 38 with a 30 px chip). It flips below only when there is no room above, 9 px under the last line. `CHIP_PREDICTION.below` is now 9 (374fcdb, read and checked by the controller: a constant and its comment). `CHIP_X_MARGIN = 24` kept on purpose as slack.
 - Not checked: the A/B "Which option" message (the view did not appear). Left as is.
 - Next: Task 15 (independent whole-branch review) on Opus, once the weekly limit resets (2026-12-24 09:30 IST).
+
+## Task 15, independent whole-branch review on Opus (18b681d..f4ac488; fixes 1ef2852..2805197, then c5412da): approved
+
+Review: ready to merge after fixes; 0 Critical, 2 Important, 8 Minor. Extra attention on the parts built only on Sonnet (Task 13's ChatGPT text building, Task 14, the post-Batch-C fixes); Task 14 keys, resize vs the spec, coverage, chip prediction, stream errors, no text in logs and no renames all checked out.
+
+Fixed (each test-first; re-reviewed twice on Opus, all addressed, no new Critical/Important):
+- **I1 (ChatGPT):** inline code and pills stay in their sentence (the code test reuses the reader's `CODE_AREAS`, no new selector); left-out text never starts or ends a line; a table row is one line, cells joined with ' | '. Found beyond the review: a real pill is a `<div data-pill>`, which also broke the line.
+- **I2 (all three sites):** a partly selected formula is its glyphs once, never KaTeX's MathML and TeX copies. Found beyond the review: claude.ai and the Gemini app sent the triple through the `range.toString()` fallback ("a2+b2=c2a^2 + b^2 = c^2a2"); dropping a hidden copy now counts as cleaning. Side effect, accepted: such a selection's highlight and quote are the cleaned text, not the browser's.
+- **M-a:** claude.ai's cleaned highlight and quote keep code indentation.
+- **M-b:** "code not on the page" markers are stripped from the keyword and embedding queries; the prompt keeps them. Explain path and `__glossPrompt` only (`__glossHybrid`/`__glossSearch` still search raw text: debug only, accepted).
+- **M-c:** a `<paragraph>` equal to the highlight up to whitespace is not sent twice.
+- **M-d (Task 10 N3):** a kept popup that cannot find its highlight backs off (250, 500, 1000, 2000, 4000 ms) and stops; scroll, resize or zoom restarts it, finding it resets it. Accepted: a highlight that returns after about 8 s with no scroll, resize or zoom stays docked until one happens.
+- **M7:** `classifyStreamError`'s doc comment is back above it.
+- **P (the user's ruling on fix concern 3, 2026-12-23):** a multi-block `<paragraph>` on claude.ai and the Gemini app is built like ChatGPT's: one line per block, code indentation kept without chrome, whole formulas as TeX, partial ones glyphs once, reader exclusions left out. Single-block paths, claude.ai's tool-use start-block rule and question paragraphs unchanged. On claude.ai one cleaning now serves highlight, quote and paragraph, so the highlight also loses the code language label and each prose block is one line (re-review: no wrong-content case; in-block line breaks exist only in user messages, which this path never cleans). No list markers in the multi-block paragraph, as on every site's single-block paragraph (keeps M-c working; the message keeps the markers).
+- **P2:** an empty table cell between two selected cells keeps its ' | ' slot on all three sites (written `A | | C`, one space less than the readers' `A |  | C`, same columns).
+
+Deferred (Minor, not fixed):
+- From the review: cross-paragraph selections do not centre the message window (not new); rare 429 waits; a focus edge case; a whitespace-only quote mismatch.
+- An empty first or last cell of a fully selected row gets no slot. A header row with an empty top-left corner sits one column left of its data rows in the highlight and paragraph; the source message keeps the right rows. Ruling: parked (no second fix wave); cost if wrong, a slightly misaligned comparison-table highlight.
+- A claude.ai selection holding only an excluded part plus code chrome (the hidden "Claude responded" heading to a code block's icon) cleans to nothing and falls back to the raw selection text. Narrow: the heading is hidden and not selectable, and no answer words are selected either way. Ruling: parked.
+- No claude.ai fixture has a table: the new paragraph may include cell text the reader does not index (more context, not wrong context). Needs a capture of a claude.ai answer with a table.
+- A `<br>` inside a claude.ai answer glues the words on either side, in the reader as before (pre-existing, no fixture has one).
+
+Final checks at c5412da: 1856 tests in 85 files pass, compile clean, build check "13 files, no characters Chrome rejects", golden test unchanged.
