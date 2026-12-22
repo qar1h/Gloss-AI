@@ -144,7 +144,10 @@ export function buildSections(focal: FocalInput, groups: ExcerptGroup[]): Sectio
     text: `Within the message being explained, this specific part was highlighted:\n<highlight>\n${neutralizeTags(focal.highlight)}\n</highlight>`,
   });
 
-  if (focal.paragraph && focal.paragraph !== focal.highlight) {
+  // A paragraph that is the highlight again is not sent. Compared with whitespace runs collapsed: a
+  // multi-block highlight can be the browser's text (blank lines between blocks) while the paragraph is the
+  // same words cleaned (one line each). A paragraph with any other words is always sent.
+  if (focal.paragraph && !sameWords(focal.paragraph, focal.highlight)) {
     sections.push({
       name: 'paragraph',
       text: `It appears in this paragraph:\n<paragraph>\n${neutralizeTags(focal.paragraph)}\n</paragraph>`,
@@ -153,6 +156,12 @@ export function buildSections(focal: FocalInput, groups: ExcerptGroup[]): Sectio
 
   sections.push({ name: 'task', text: TASK });
   return sections;
+}
+
+/** Whether two texts are the same apart from whitespace (each run of it counts as one space). */
+function sameWords(a: string, b: string): boolean {
+  const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+  return flat(a) === flat(b);
 }
 
 export function joinSections(sections: Section[]): string {

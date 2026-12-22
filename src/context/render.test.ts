@@ -79,6 +79,18 @@ describe('buildSections', () => {
     expect(names(buildSections(focal, []))).toEqual(['instructions', 'message', 'highlight', 'task']);
   });
 
+  // v12 Task 15 (M-c): a multi-block selection with nothing cleaned sends the browser's text as the highlight
+  // (a blank line between blocks) and the cleaned text as the paragraph (one line each): the same words twice.
+  it('omits a paragraph that differs from the highlight only in whitespace', () => {
+    const focal = makeFocal({ highlight: 'First para\n\nSecond  para\n', paragraph: 'First para\nSecond para' });
+    expect(names(buildSections(focal, []))).not.toContain('paragraph');
+  });
+
+  it('keeps a paragraph that holds more than the highlight, or other words', () => {
+    expect(names(buildSections(makeFocal({ highlight: 'Second para', paragraph: 'First para\nSecond para' }), []))).toContain('paragraph');
+    expect(names(buildSections(makeFocal({ highlight: 'a b', paragraph: 'ab' }), []))).toContain('paragraph');
+  });
+
   it('never renders an empty <message>, even if one reaches it', () => {
     const focal = makeFocal({ recent: [{ id: '9', role: 'assistant', text: '  ' }, { id: '10', role: 'assistant', text: 'Earlier answer.' }] });
     const prompt = joinSections(buildSections(focal, []));
