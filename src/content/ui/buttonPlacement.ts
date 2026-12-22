@@ -56,7 +56,7 @@ export interface ButtonSpot {
 
 /** Extra, optional inputs (round P). */
 export interface PlacementExtras {
-  /** Areas a chip that has not shown yet may take: blocked like a chip seen (CHIP_GAP away), nothing else. */
+  /** Areas a chip that has not shown yet may take: a spot may not overlap one (no CHIP_GAP: it is only an estimate). */
   predicted?: readonly Rect[];
   /** Try the spots beside the selection's own row before every other. */
   preferRow?: boolean;
@@ -103,7 +103,8 @@ export function placeExplainButton(
     { left: clampLeft(rect.left), top: above },
     { left: clampLeft(rect.right - button.width), top: above },
   ];
-  const seen = [...chips, ...(extras.predicted ?? [])].filter(hasSize);
+  const seen = chips.filter(hasSize);
+  const predicted = (extras.predicted ?? []).filter(hasSize);
   for (const top of [below, above]) {
     for (const chip of seen) {
       candidates.push({ left: clampLeft(chip.right + CHIP_GAP), top }, { left: clampLeft(chip.left - CHIP_GAP - button.width), top });
@@ -126,8 +127,12 @@ export function placeExplainButton(
     const { lowest, highest } = limits(b);
     return (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
   };
-  const clearOfChips = (spot: ButtonSpot): boolean => !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP));
-  const clearOfPredicted = (spot: ButtonSpot): boolean => !(extras.predicted ?? []).filter(hasSize).some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP));
+  // A real chip keeps CHIP_GAP, except one that is the chip a prediction stood for (it overlaps a predicted
+  // area): the prediction is an estimate, so such a chip counts only when the spot really overlaps it.
+  const clearOfChips = (spot: ButtonSpot): boolean =>
+    !seen.some((chip) => tooClose(boxOf(spot), chip, predicted.some((p) => tooClose(chip, p, 0)) ? 0 : CHIP_GAP));
+  // A predicted chip is an estimate: it blocks a spot only when the spot really overlaps it (0 px gap).
+  const clearOfPredicted = (spot: ButtonSpot): boolean => !predicted.some((chip) => tooClose(boxOf(spot), chip, 0));
   const onSite = (spot: ButtonSpot): boolean => !coveredAt || !boxCovered(boxOf(spot), coveredAt);
   const firstFree = (spots: readonly ButtonSpot[]): ButtonSpot | null => {
     for (const b of bands) {
@@ -137,7 +142,7 @@ export function placeExplainButton(
           ? 'outside what shows'
           : !clearOfWords(spot)
             ? 'on or near the words'
-            : !clearOfChips(spot)
+            : !clearOfChips(spot) || !clearOfPredicted(spot)
               ? 'near the site chip'
               : !onSite(spot)
                 ? 'covered by the site'

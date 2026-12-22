@@ -492,4 +492,43 @@ describe('placeExplainButton with a late chip (round P)', () => {
     expect(placeExplainButton(one, [], viewport, button, { top: 0, bottom: 240 }, undefined, undefined, { current: { left: 300, top: 226 } })).not.toEqual({ left: 300, top: 226 });
     expect(placeExplainButton(one, [], viewport, button, null, (_x, y) => y >= 226 && y < 254, undefined, { current: { left: 300, top: 226 } })).not.toEqual({ left: 300, top: 226 });
   });
+
+  // Fix round 1: real text rects are 18-24 px tall, not the 20 px that sat on the 4 px boundary. A PREDICTED chip
+  // is an estimate and blocks only a real overlap; a real chip keeps its 4 px gap.
+  describe.each([18, 22, 24])('with %i px line rects', (h) => {
+    const mk = (top: number, left: number, right: number) => box(left, top, right, top + h);
+    const oneLine = { rect: mk(200, 300, 500), lastLine: mk(200, 300, 500) };
+    const lines3 = [mk(200, 300, 700), mk(200 + h, 100, 400), mk(200 + 2 * h, 100, 420)];
+    const threeLines = { rect: box(100, 200, 700, 200 + 3 * h), lastLine: lines3[2]!, lines: lines3 };
+    const rowSpot = (s: { lastLine: Rect }) => ({ left: s.lastLine.right + BUTTON_GAP, top: s.lastLine.top + (h - button.height) / 2 });
+    const firstLine = (s: { rect: Rect; lines?: Rect[] }) => s.lines?.[0] ?? s.rect;
+    const predictedOf = (s: { rect: Rect; lastLine: Rect; lines?: Rect[] }): Rect[] => {
+      const f = firstLine(s);
+      return [box(f.left, f.top - 38, f.left + 170, f.top - 8), box(f.left, s.lastLine.bottom + 8, f.left + 170, s.lastLine.bottom + 38)];
+    };
+    for (const [name, sel] of [['one line', oneLine], ['three lines', threeLines]] as const) {
+      it(`${name}: the first spot is beside the row end, and a real chip landing above or below leaves it`, () => {
+        const extras = { preferRow: true, predicted: predictedOf(sel) };
+        const spot = placeExplainButton(sel, [], viewport, button, null, undefined, undefined, extras);
+        expect(spot).toEqual(rowSpot(sel));
+        for (const chip of predictedOf(sel)) {
+          expect(placeExplainButton(sel, [chip], viewport, button, null, undefined, undefined, { ...extras, current: spot! })).toEqual(spot);
+        }
+      });
+    }
+    it('a spot that really overlaps a predicted area is still rejected', () => {
+      const area = box(oneLine.rect.right + 2, 150, oneLine.rect.right + 200, 260);
+      const spot = placeExplainButton(oneLine, [], viewport, button, null, undefined, undefined, { preferRow: true, predicted: [area] });
+      expect(spot).not.toEqual(rowSpot(oneLine));
+      if (spot) expect(gap(buttonAt(spot), area)).toBeGreaterThanOrEqual(0);
+    });
+    it('a real chip far from any prediction still gets its 4 px gap', () => {
+      const extras = { preferRow: true, predicted: predictedOf(oneLine) };
+      const row = rowSpot(oneLine);
+      const chip = box(row.left + button.width + 3, row.top - 10, row.left + button.width + 120, row.top + 40);
+      const spot = placeExplainButton(oneLine, [chip], viewport, button, null, undefined, undefined, extras);
+      expect(spot).not.toEqual(row);
+      if (spot) expect(gap(buttonAt(spot), chip)).toBeGreaterThanOrEqual(CHIP_GAP);
+    });
+  });
 });
