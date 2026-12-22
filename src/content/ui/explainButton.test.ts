@@ -17,13 +17,20 @@ let buttonCss = '';
 const rect = { top: 10, bottom: 20, left: 10, right: 50, width: 40, height: 10 } as DOMRect;
 
 /** A stand-in for the selection's Range: where it is on screen now (`at`), and whether it collapsed. */
-const fake = { at: { ...rect } as { top: number; bottom: number; left: number; right: number }, collapsed: false };
+const fake = {
+  at: { ...rect } as { top: number; bottom: number; left: number; right: number },
+  collapsed: false,
+  /** The node the range starts in: a stand-in that is on the page, or a real element (M2). */
+  container: { isConnected: true } as unknown,
+};
 const fakeRange = (): Range => {
   const r = {
     get collapsed() {
       return fake.collapsed;
     },
-    startContainer: { isConnected: true },
+    get startContainer() {
+      return fake.container;
+    },
     getBoundingClientRect: () => ({ ...fake.at, width: fake.at.right - fake.at.left, height: fake.at.bottom - fake.at.top }),
     getClientRects: () => [r.getBoundingClientRect()],
     cloneRange: () => r,
@@ -218,6 +225,7 @@ describe('the button keeps clear of the site chip and follows the selection (v12
     chipRects = [];
     fake.at = { top: 200, bottom: 220, left: 300, right: 500 };
     fake.collapsed = false;
+    fake.container = { isConnected: true };
   };
 
   it("shows at today's spot with no chip", () => {
@@ -326,6 +334,98 @@ describe('the button keeps clear of the site chip and follows the selection (v12
     scroll();
     runFrames();
     expect(visible()).toBe(false);
+  });
+
+  it('fix round 1, M1: a collapsed range lets the watchers go, and a new selection still shows the button', () => {
+    reset();
+    button.show(sel(), 'light');
+    expect(connected()).toHaveLength(1);
+    fake.collapsed = true;
+    doc.body.append(doc.createElement('div')); // the re-render (stand-in: the observer is the fake)
+    connected()[0]!.callback();
+    runFrames();
+    expect(visible()).toBe(false);
+    expect(connected()).toHaveLength(0);
+    // Nothing brings it back on its own: a scroll schedules no frame.
+    scroll();
+    expect(frames).toHaveLength(0);
+    // A new selection (a selection change or a reshow) shows it again, watched again.
+    fake.collapsed = false;
+    button.show(sel(), 'light');
+    expect(visible()).toBe(true);
+    expect(connected()).toHaveLength(1);
+  });
+
+  it('fix round 1, M1: words that left the page (a chat switch) hide it and let the watchers go', () => {
+    reset();
+    button.show(sel(), 'light');
+    fake.container = { isConnected: false };
+    scroll();
+    runFrames();
+    expect(visible()).toBe(false);
+    expect(connected()).toHaveLength(0);
+    fake.container = { isConnected: true };
+    button.show(sel(), 'light');
+    expect(visible()).toBe(true);
+  });
+
+  it('fix round 1, M1: off screen keeps watching (it comes back), unlike a collapsed range', () => {
+    reset();
+    button.show(sel(), 'light');
+    fake.at = { top: -80, bottom: -60, left: 300, right: 500 };
+    scroll();
+    runFrames();
+    expect(visible()).toBe(false);
+    expect(connected()).toHaveLength(1);
+  });
+
+  it("fix round 1, M2: hides while the words are outside their scroller's visible area (under a header or the composer)", () => {
+    reset();
+    // The chat scrolls in a box from y 80 to 680, between a header and a composer.
+    const scroller = doc.createElement('div');
+    const p = doc.createElement('p');
+    p.textContent = 'words';
+    scroller.append(p);
+    doc.body.append(scroller);
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 3000 },
+      clientHeight: { value: 600 },
+      clientTop: { value: 0 },
+      getBoundingClientRect: { value: () => ({ top: 80, bottom: 680, left: 0, right: 800, width: 800, height: 600 }) },
+    });
+    const g = globalThis as unknown as Record<string, unknown>;
+    const before = g.getComputedStyle;
+    g.getComputedStyle = (e: Element) => ({ overflowY: e === (scroller as unknown as Element) ? 'auto' : 'visible' });
+    try {
+      fake.container = p.firstChild;
+      button.show(sel(), 'light');
+      expect(visible()).toBe(true);
+      // Scrolled up under the header: the rect is in the window, above the box.
+      fake.at = { top: 30, bottom: 51, left: 300, right: 500 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(false);
+      expect(connected()).toHaveLength(1);
+      // Under the composer, below the box.
+      fake.at = { top: 700, bottom: 721, left: 300, right: 500 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(false);
+      // Cut by the box's top edge: shown.
+      fake.at = { top: 70, bottom: 91, left: 300, right: 500 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(true);
+      // Back inside.
+      fake.at = { top: 300, bottom: 320, left: 300, right: 500 };
+      scroll();
+      runFrames();
+      expect(visible()).toBe(true);
+      expect(top()).toBe('326px');
+    } finally {
+      g.getComputedStyle = before;
+      scroller.remove();
+    }
   });
 
   it('a resize or zoom places it again (V12-B6)', () => {

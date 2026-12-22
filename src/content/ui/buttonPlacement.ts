@@ -9,7 +9,8 @@
 // where the Gemini app's chip flips), it tries beside each chip in the same two rows, below first:
 // right of it, then left of it. When still none is, or the site shows no chip, it goes to today's spot.
 // Sideways it is always kept inside the window's margin. A chip can only ever move the button: nothing
-// else reads it.
+// else reads it. Fix round 1 (M2): given the visible area of the selection's scroller (`band`), a spot must
+// also lie inside it, so the button is not drawn over a header or composer outside that box.
 
 import { VIEWPORT_MARGIN, type Rect } from './placement';
 
@@ -40,6 +41,7 @@ export function placeExplainButton(
   chips: readonly Rect[],
   viewport: { width: number; height: number },
   button: { width: number; height: number },
+  band: { top: number; bottom: number } | null = null,
 ): ButtonSpot {
   const { rect, lastLine } = selection;
   const clampLeft = (left: number): number =>
@@ -65,7 +67,9 @@ export function placeExplainButton(
     right: spot.left + button.width,
     bottom: spot.top + button.height,
   });
-  const inWindow = (spot: ButtonSpot): boolean => spot.top >= 0 && spot.top + button.height <= viewport.height;
+  const lowest = Math.max(0, band?.top ?? 0);
+  const highest = Math.min(viewport.height, band?.bottom ?? viewport.height);
+  const inWindow = (spot: ButtonSpot): boolean => spot.top >= lowest && spot.top + button.height <= highest;
   const free = candidates.find((spot) => inWindow(spot) && !seen.some((chip) => tooClose(boxOf(spot), chip, CHIP_GAP)));
   if (free) return free;
   // Every spot blocked or off screen: today's spot, kept inside the window.

@@ -95,6 +95,21 @@ describe('placeExplainButton', () => {
     expect(spot).toEqual({ left: chip.left - CHIP_GAP - button.width, top: 24 + BUTTON_GAP });
   });
 
+  it("fix round 1 (M2): inside a scroller's visible area, a spot over the composer below it is not taken", () => {
+    // The chat scrolls in 80..720; the composer sits under it. The last line ends at 718.
+    const lastLine = box(300, 697, 500, 718);
+    const band = { top: 80, bottom: 720 };
+    expect(placeExplainButton({ rect: lastLine, lastLine }, [], viewport, button, band)).toEqual({
+      left: 300,
+      top: 697 - BUTTON_GAP - button.height,
+    });
+    // Without a band: today's spot (the window has room).
+    expect(placeExplainButton({ rect: lastLine, lastLine }, [], viewport, button)).toEqual({ left: 300, top: 724 });
+    // Under a header above the box: below, not above.
+    const first = box(300, 82, 500, 103);
+    expect(placeExplainButton({ rect: first, lastLine: first }, [box(300, 109, 400, 140)], viewport, button, band).top).toBe(109);
+  });
+
   it("all blocked → today's spot", () => {
     const everywhere = box(0, 0, 1200, 800);
     expect(placeExplainButton(one, [everywhere], viewport, button)).toEqual(todaysSpot(one));
