@@ -586,6 +586,85 @@ describe('getFormulaHighlight: a selection that is all one formula', () => {
   });
 });
 
+// v12 Task 13 (item 6, M5): a selection of words and a whole formula, on the 2026-12 layout, after a
+// reload too (a reload drops every data-stream-* attribute: no formula rule may depend on them).
+describe('getFormulaHighlight / getSelectionText: words with whole formulas (v12 Task 13)', () => {
+  function textsIn(el: Element): Text[] {
+    const out: Text[] = [];
+    const walker = el.ownerDocument.createTreeWalker(el, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) out.push(n as Text);
+    return out;
+  }
+  const over = (first: Text, last: Text, common: Node) =>
+    ({ startContainer: first, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: common, toString: () => '' }) as unknown as Range;
+  const byMath = (doc: Document, tex: string) => Array.from(doc.querySelectorAll('[data-math]')).find((m) => m.getAttribute('data-math') === tex)!;
+  const INLINE = '$ax^2 + bx + c = 0$';
+
+  /** A selection from the first text of the paragraph holding the inline formula to its last. */
+  function wholeParagraph(doc: Document): { range: Range; p: Element } {
+    const p = byMath(doc, 'ax^2 + bx + c = 0').closest('p')!;
+    const t = textsIn(p);
+    return { range: over(t[0]!, t[t.length - 1]!, p), p };
+  }
+
+  for (const stripped of [false, true]) {
+    it(`word + whole inline formula + word: $…$ once, in highlight and quote${stripped ? ' (every data-stream-* attribute removed)' : ''}`, () => {
+      const doc = showFixture('content');
+      if (stripped) {
+        for (const el of Array.from(doc.querySelectorAll('*'))) {
+          for (const a of Array.from(el.attributes)) if (a.name.startsWith('data-stream')) el.removeAttribute(a.name);
+        }
+        expect(doc.querySelectorAll('[data-stream-block], [data-stream-chunk]').length).toBe(0);
+      }
+      const { range, p } = wholeParagraph(doc);
+      const out = adapter.getFormulaHighlight(range)!;
+      expect(out).not.toBeNull();
+      expect(out.split(INLINE).length - 1).toBe(1);
+      expect(out).not.toContain('ax2');
+      expect(adapter.getSelectionText(range)).toBe(out);
+      expect(adapter.getParagraphAround(range)).toContain(out);
+      void p;
+    });
+  }
+
+  it('a whole display formula between words is $$…$$', () => {
+    const doc = showFixture('content');
+    const display = byMath(doc, 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}');
+    const answer = display.closest(ANSWER)!;
+    const t = textsIn(answer);
+    const at = t.indexOf(textsIn(display)[0]!);
+    const after = t[t.indexOf(textsIn(display).at(-1)!) + 1]!;
+    const out = adapter.getFormulaHighlight(over(t[at - 1]!, after, answer))!;
+    expect(out).toContain('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
+    expect(out.split('$$x =').length - 1).toBe(1);
+  });
+
+  it('a selection starting inside a formula keeps that formula\'s glyphs, whole ones are replaced', () => {
+    const doc = showFixture('content');
+    const { range, p } = wholeParagraph(doc);
+    const glyphs = textsIn(byMath(doc, 'ax^2 + bx + c = 0').querySelector('[aria-hidden="true"]')!);
+    const last = textsIn(p).at(-1)!;
+    const partial = { ...range, startContainer: glyphs[1]!, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: p } as unknown as Range;
+    const out = adapter.getFormulaHighlight(partial);
+    // Only part of the one formula, nothing else to replace: the browser's text is sent.
+    expect(out === null || !out.includes(INLINE)).toBe(true);
+  });
+
+  it('with a citation chip inside the selection: no chip name, the formula once', () => {
+    const doc = showFixture('content');
+    const { range, p } = wholeParagraph(doc);
+    const chip = '<span data-hide-from-message-actions=""><button type="button"><span><span><span>CHIPNAME</span></span></span></button></span>';
+    p.insertAdjacentHTML('beforeend', chip);
+    const t = textsIn(p);
+    const wide = over(t[0]!, t[t.length - 1]!, p);
+    const out = adapter.getFormulaHighlight(wide)!;
+    expect(out).not.toContain('CHIPNAME');
+    expect(out.split(INLINE).length - 1).toBe(1);
+    expect(adapter.getSelectionText(wide)).toBe(out);
+    void range;
+  });
+});
+
 // F9 / F9a (v12 Task 10): the popup follows the highlight by a text anchor saved at the click. In the
 // 2026-12 layout sending a message keeps every older answer's nodes (capture 6c), so the kept range
 // still holds, and finding it again by message id and text through this adapter also works.

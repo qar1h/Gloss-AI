@@ -46,6 +46,13 @@ const PILL = '[data-pill]';
 function isCitation(el: Element): boolean {
   return el.matches(POPOVER_TRIGGER) && el.querySelector(PILL) !== null;
 }
+/** True for a text node inside a citation pill (the reader leaves it out). */
+export function inCitation(node: Node): boolean {
+  for (let el = node.parentElement?.closest(POPOVER_TRIGGER) ?? null; el; el = el.parentElement?.closest(POPOVER_TRIGGER) ?? null) {
+    if (isCitation(el)) return true;
+  }
+  return false;
+}
 const INLINE_TAGS = /^(span|a|strong|b|em|i|u|s|code|sub|sup|mark|small|abbr|kbd|del|ins|time|label|font)$/i;
 
 // An interactive widget in an answer (fixtures/chatgpt-code-math-table.html, 2026-12-08: a "learning

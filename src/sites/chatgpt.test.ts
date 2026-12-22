@@ -871,13 +871,78 @@ describe('chatgptAdapter.getFormulaHighlight, on the widget fixture', () => {
     expect(adapter.getParagraphAround(range)).toContain(highlight!);
   });
 
-  it('a selection that also takes words after the formula keeps the selection\'s own text (null)', () => {
+  it('a selection that also takes words after the formula: the formula as its TeX, the words kept (v12 Task 13; was null)', () => {
     const doc = loadDom(html, `/c/${chat}`);
     const k = formulaWithTex(doc, 'D=b^2-4ac');
     const li = k.closest('li')!;
     const t = textsIn(li);
     const last = t[t.length - 1]!; // " = discriminant", after the formula
     const range = { startContainer: textsIn(k.querySelector('.katex-html')!)[0]!, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: li, toString: () => '' } as unknown as Range;
-    expect(adapter.getFormulaHighlight!(range)).toBeNull();
+    const out = adapter.getFormulaHighlight!(range)!;
+    expect(out).toBe('$D=b^2-4ac$ = discriminant');
+    expect(adapter.getSelectionText!(range)).toBe(out);
+    expect(adapter.getParagraphAround(range)).toContain(out);
+  });
+
+  it('word + whole formula + word, and two whole formulas, in one selection', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const k = formulaWithTex(doc, 'D=b^2-4ac');
+    const li = k.closest('li')!;
+    const answer = li.closest('[data-markdown-text-style="assistant-message"]')!;
+    const all = textsIn(answer);
+    const at = all.indexOf(textsIn(k)[0]!);
+    const before = all[at - 1]!; // the words (or the formula) just before it
+    const last = textsIn(li).at(-1)!;
+    const range = { startContainer: before, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: answer, toString: () => '' } as unknown as Range;
+    const out = adapter.getFormulaHighlight!(range)!;
+    expect(out.split('$D=b^2-4ac$').length - 1).toBe(1);
+    expect(out.endsWith('$D=b^2-4ac$ = discriminant')).toBe(true);
+    expect(out.length).toBeGreaterThan('$D=b^2-4ac$ = discriminant'.length);
+    // Two whole formulas: from the start of the first to the end of the second.
+    const a = formulaWithTex(doc, 'ax^2+bx+c=0,\\quad a\\neq 0');
+    const common = a.closest('[data-markdown-text-style="assistant-message"]')!;
+    const ga = textsIn(a.querySelector('.katex-html')!)[0]!;
+    const gk = textsIn(k.querySelector('.katex-html')!);
+    const two = { startContainer: ga, startOffset: 0, endContainer: gk[gk.length - 1]!, endOffset: gk[gk.length - 1]!.data.length, commonAncestorContainer: common, toString: () => '' } as unknown as Range;
+    const both = adapter.getFormulaHighlight!(two)!;
+    expect(both).toContain('$$ax^2+bx+c=0,\\quad a\\neq 0$$');
+    expect(both).toContain('$D=b^2-4ac$');
+    expect(both).not.toContain('\u2212');
+  });
+});
+
+// v12 Task 13 (B): does ChatGPT's quote (and highlight) show text its reader leaves out? Yes: a citation
+// pill's text came along with the browser's selection text, in the prompt's <highlight> and the popup.
+describe('chatgptAdapter: a citation pill is left out of the highlight and the quote (v12 Task 13)', () => {
+  const html = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-citations.html'), 'utf8');
+  const chat = '6b144b75-c254-83ec-b650-d8e87847e6da';
+
+  it('words + pill + words: no pill text, one word boundary, quote = highlight', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const pill = doc.querySelector('[data-pill]')!;
+    const p = pill.closest('p')!;
+    const all: Text[] = [];
+    const walker = doc.createTreeWalker(p, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) all.push(n as Text);
+    const first = all[0]!;
+    const last = all[all.length - 1]!;
+    const range = { startContainer: first, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: p, toString: () => '' } as unknown as Range;
+    expect(all.some((t) => t.data.includes('ceng.tu.edu.iq'))).toBe(true); // the pill is inside the selection
+    const out = adapter.getFormulaHighlight!(range)!;
+    expect(out).not.toContain('ceng.tu.edu.iq');
+    expect(out).toContain("water's boiling temperature is 93.3°C.");
+    expect(adapter.getSelectionText!(range)).toBe(out);
+    expect(adapter.getParagraphAround(range)).toContain(out);
+  });
+
+  it('a plain link that is only a popover trigger (no pill) is kept', () => {
+    const doc = loadDom(html, `/c/${chat}`);
+    const trigger = Array.from(doc.querySelectorAll('[data-d-component="popover-trigger"]')).find((e) => !e.querySelector('[data-pill]'))!;
+    const p = trigger.closest('p')!;
+    const all: Text[] = [];
+    const walker = doc.createTreeWalker(p, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) all.push(n as Text);
+    const range = { startContainer: all[0]!, startOffset: 0, endContainer: all[all.length - 1]!, endOffset: all[all.length - 1]!.data.length, commonAncestorContainer: p, toString: () => '' } as unknown as Range;
+    expect(adapter.getFormulaHighlight!(range)).toBeNull(); // nothing to clean: the browser's text is right
   });
 });

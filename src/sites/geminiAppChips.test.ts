@@ -289,7 +289,7 @@ describe.each([
   });
 
   // M3: the quote is cleaned exactly as claude.ai's cleaning does it (claude.ts, selectionWithoutExcluded).
-  it('a chip and a formula: the quote is the cleaned highlight, the formula as its source; without a chip the page\'s own text', () => {
+  it('a chip and a formula: the quote is the cleaned highlight, the formula as its source; without a chip the formula is still its source', () => {
     const doc0 = loadDom(read('gemini-app-2026-12-content.html'), '/app');
     const formula = Array.from(doc0.querySelectorAll('span[data-math]')).find((m) => m.getAttribute('data-math') === 'ax^2 + bx + c = 0')!.outerHTML;
     const { answer } = open(`<p><span>Roots of </span>${formula}<span> are known.</span>${chip('SITENAME')}<span>Next.</span></p>`);
@@ -297,7 +297,11 @@ describe.each([
     expect(withChip.quote).toBe('Roots of $ax^2 + bx + c = 0$ are known. Next');
     expect(withChip.quote).toBe(withChip.raw.highlight);
     const range = select(node(answer, 'Roots'), 'Roots', node(answer, 'are known'), 'known');
-    expect(focal.readFocalAtClick(range, 'drawn text')!.quote).toBe('drawn text');
+    // v12 Task 13: whole formulas are written as their source with or without a chip (was: the page's own text).
+    expect(focal.readFocalAtClick(range, 'drawn text')!.quote).toBe('Roots of $ax^2 + bx + c = 0$ are known');
+    // Without a chip or a whole formula the page's own text is still what is quoted.
+    const plain = select(node(answer, 'Roots'), 'Roots', node(answer, 'Roots'), 'Roots');
+    expect(focal.readFocalAtClick(plain, 'drawn text')!.quote).toBe('drawn text');
   });
 
   it('code beside a chip keeps its lines and indentation', () => {

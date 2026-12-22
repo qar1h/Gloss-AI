@@ -688,11 +688,16 @@ describe('getFormulaHighlight: a selection that is all one formula', () => {
     expect(adapter.getFormulaHighlight(over(t[1]!, t[t.length - 2]!, m))).toBe('$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$');
   });
 
-  it('a selection that also takes words around the formula keeps its own text (null)', () => {
+  it('a selection that also takes words around the formula: the formula once as its TeX, the words kept (v12 Task 13; was null)', () => {
     const doc = showFixture('math');
     const m = byMath(doc, '17 \\times 23');
     const p = m.closest('p')!;
     const t = textsIn(p);
-    expect(adapter.getFormulaHighlight(over(t[0]!, t[t.length - 1]!, p))).toBeNull();
+    const out = adapter.getFormulaHighlight(over(t[0]!, t[t.length - 1]!, p))!;
+    expect(out).not.toBeNull();
+    expect(out.split('$17 \\times 23$').length - 1).toBe(1);
+    expect(out).not.toContain('17×23');
+    expect(adapter.getSelectionText(over(t[0]!, t[t.length - 1]!, p))).toBe(out);
+    expect(adapter.getParagraphAround(over(t[0]!, t[t.length - 1]!, p))).toContain(out);
   });
 });

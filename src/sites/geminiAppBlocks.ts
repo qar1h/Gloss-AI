@@ -709,6 +709,8 @@ interface SelectionReading {
   text: string;
   /** The text nodes of excluded parts it covers (at least one non-space character of each). */
   excluded: Text[];
+  /** How many whole formulas it covers, each written once as its source. */
+  formulas: number;
 }
 
 /** The glyphs of a formula: the part of it that is drawn (beside its MathML and TeX copies). */
@@ -819,7 +821,7 @@ function readSelection(range: Range): SelectionReading {
     line += piece;
   }
   endLine();
-  return { text: lines.join('\n').trim(), excluded };
+  return { text: lines.join('\n').trim(), excluded, formulas: written.size };
 }
 
 /**
@@ -854,12 +856,13 @@ export function questionSelection(range: Range): { text: string; paragraph: stri
 }
 
 /**
- * The selection's text without the excluded parts it covers (readSelection), or null when it covers none
- * (the browser's own selection text is then right) or nothing else.
+ * The selection's text without the excluded parts it covers (readSelection) and with each whole formula
+ * written once as its source, or null when it covers neither (the browser's own selection text is then
+ * right) or nothing else.
  */
 export function selectionWithoutExcluded(range: Range): string | null {
   const reading = readSelection(range);
-  return reading.excluded.length > 0 && reading.text ? reading.text : null;
+  return (reading.excluded.length > 0 || reading.formulas > 0) && reading.text ? reading.text : null;
 }
 
 /**

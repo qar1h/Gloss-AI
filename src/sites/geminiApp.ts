@@ -829,7 +829,9 @@ export const geminiAppAdapter: SiteAdapter = {
   },
 
   getSelectionText(range: Range): string | null {
-    return selectionWithoutExcluded(range);
+    // The quote is what the prompt sends: a selection that is all one formula is its source too.
+    const formula = formulaSelected(range, formulaRootAt);
+    return formula ? formulaSource(formula) : selectionWithoutExcluded(range);
   },
 
   adjustSelection(range: Range): Range {

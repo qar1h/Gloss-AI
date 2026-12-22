@@ -27,14 +27,18 @@ import {
   blockElementFor,
   blockElementText,
   formulaRootAt,
+  inCitation,
   formulaSource,
   hasUnreadCode,
   userBlocks,
   widgetPartAt,
 } from './chatgptBlocks';
-import { formulaSelected } from './formulaSelection';
+import { formulaSelected, highlightWithFormulas } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
+
+/** What the mixed-selection rule needs from this site: KaTeX's drawn part, and the pills its reader drops. */
+const MIXED = { glyphs: '.katex-html', leaveOut: inCitation };
 
 const TURN = '[data-turn-key]';
 const USER = '[data-user-message-bubble]';
@@ -543,7 +547,13 @@ export const chatgptAdapter: SiteAdapter = {
 
   getFormulaHighlight(range: Range): string | null {
     const formula = formulaSelected(range, formulaRootAt);
-    return formula ? formulaSource(formula) : null;
+    if (formula) return formulaSource(formula);
+    // Words with whole formulas (each as its TeX) and without a citation pill's text, or null.
+    return highlightWithFormulas(range, formulaRootAt, formulaSource, MIXED);
+  },
+
+  getSelectionText(range: Range): string | null {
+    return chatgptAdapter.getFormulaHighlight!(range);
   },
 
   getSelectionChipRects(): DOMRect[] {

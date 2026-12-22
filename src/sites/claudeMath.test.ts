@@ -181,17 +181,43 @@ describe('a claude.ai formula highlight is sent as its TeX (B2h on claude.ai)', 
     expect(adapter.getFormulaHighlight(glyphsOf(row(doc, 1).querySelector('.katex-display .katex')!))).toBe(DISPLAY);
   });
 
-  it('a formula plus a word outside it keeps the selection\'s own text (null)', () => {
+  it('a formula plus a word outside it: the formula as its TeX, the word kept (v12 Task 13; was null)', () => {
     const doc = loadDom(MATH);
     const p = row(doc, 1).querySelector('p')!;
     const first = textsIn(p.querySelector('.katex .katex-html')!)[0]!;
     const after = textsIn(p).filter((t) => !t.parentElement!.closest('.katex')).at(-1)!;
-    expect(adapter.getFormulaHighlight(over(first, after, p))).toBeNull();
+    const out = adapter.getFormulaHighlight(over(first, after, p))!;
+    expect(out.startsWith('$a^2 + b^2 = c^2$')).toBe(true);
+    expect(out.length).toBeGreaterThan('$a^2 + b^2 = c^2$'.length);
   });
 
   it('plain text gives null', () => {
     const doc = loadDom(read('claude-conversation-2026-12.html'), '/chat/new-layout');
     const t = textsIn(doc.querySelector('[data-cds="Prose"] p')!);
     expect(adapter.getFormulaHighlight(over(t[0]!, t[t.length - 1]!, t[0]!.parentElement!))).toBeNull();
+  });
+});
+
+// v12 Task 13 (item 6): a selection that mixes words with whole formulas sends each whole formula as its TeX.
+describe('claude.ai: a mixed selection writes each whole formula as its TeX (v12 Task 13)', () => {
+  it('word + whole inline formula + word: $…$ between the words, once', () => {
+    const doc = loadDom(MATH);
+    const p = row(doc, 1).querySelector('p')!;
+    const first = textsIn(p).find((t) => !t.parentElement!.closest('.katex'))!;
+    const after = textsIn(p).filter((t) => !t.parentElement!.closest('.katex')).at(-1)!;
+    const out = adapter.getFormulaHighlight(over(first, after, p))!;
+    expect(out).not.toBeNull();
+    expect(out.split('$a^2 + b^2 = c^2$').length - 1).toBe(1);
+    expect(out).not.toContain('a2+b2');
+    expect(adapter.getSelectionText(over(first, after, p))).toBe(out); // the popup quote is the same text
+  });
+
+  it('a selection starting inside the only formula, no other formula: nothing to replace (null), the browser text is sent', () => {
+    const doc = loadDom(MATH);
+    const p = row(doc, 1).querySelector('p')!;
+    const glyphs = textsIn(p.querySelector('.katex .katex-html')!);
+    const after = textsIn(p).filter((t) => !t.parentElement!.closest('.katex')).at(-1)!;
+    const range = { startContainer: glyphs[1]!, startOffset: 0, endContainer: after, endOffset: after.data.length, commonAncestorContainer: p, toString: () => '' } as unknown as Range;
+    expect(adapter.getFormulaHighlight(range)).toBeNull();
   });
 });

@@ -118,6 +118,75 @@ export function selectedText(range: SelectionBoundaries): { node: Text; text: st
   return out;
 }
 
+export interface MixedOptions {
+  /**
+   * A selector for the part of a formula that is drawn (KaTeX's `.katex-html`, the Gemini app's
+   * `[aria-hidden="true"]`). A formula holds its source (MathML, TeX) before the glyphs, so a drag that
+   * starts at its first glyph never selects the source copies: only the glyphs count towards "whole".
+   * Default: every text node of the formula.
+   */
+  glyphs?: string;
+  /** True for a text node the site's reader leaves out (a citation pill): its text is dropped. */
+  leaveOut?: (node: Text) => boolean;
+}
+
+const NON_TEXT = 'style, script, noscript, template';
+const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, tr, div, br';
+
+/**
+ * The selected text with each WHOLE formula written once as its source (`formulaSource`, the way the
+ * site's reader writes it into the message: `$…$`, `$$…$$`), so the highlight is found inside the
+ * paragraph and the message. A formula is whole when every text node of its drawn part is selected in
+ * full; a part of one keeps its selected text raw (a guess at which part was meant is no better). Text in
+ * style/script/noscript/template is skipped, text the reader leaves out (`leaveOut`) is dropped and
+ * leaves a word boundary, and whitespace runs become one space. Null when no whole formula was
+ * written and nothing was left out: the selection's own text is then right.
+ */
+export function highlightWithFormulas(
+  range: SelectionBoundaries,
+  formulaOf: (node: Node) => Element | null,
+  formulaSource: (formula: Element) => string,
+  options: MixedOptions = {},
+): string | null {
+  const pieces = selectedText(range);
+  if (pieces.length === 0) return null;
+  const whole = new Set<Node>(pieces.filter((p) => p.text === p.node.data).map((p) => p.node));
+  const fullyCovered = (formula: Element): boolean => {
+    const part = (options.glyphs ? formula.querySelector(options.glyphs) : null) ?? formula;
+    const walker = formula.ownerDocument.createTreeWalker(part, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? '').trim() && !whole.has(n)) return false;
+    return true;
+  };
+  const written = new Set<Element>();
+  let changed = false;
+  let out = '';
+  let block: Element | null | undefined;
+  for (const { node, text } of pieces) {
+    if (node.parentElement?.closest(NON_TEXT)) continue;
+    // A new block (or a display formula, a block of its own) is a word boundary.
+    const here = node.parentElement?.closest(BLOCKS) ?? null;
+    if (block !== undefined && here !== block) out += ' ';
+    block = here;
+    if (options.leaveOut?.(node)) {
+      if (text.trim()) changed = true;
+      out += ' ';
+      continue;
+    }
+    const formula = formulaOf(node);
+    if (formula && fullyCovered(formula)) {
+      changed = true;
+      if (!written.has(formula)) {
+        written.add(formula);
+        out += formulaSource(formula);
+      }
+      continue;
+    }
+    out += text;
+  }
+  const cleaned = out.replace(/\s+/g, ' ').trim();
+  return changed && cleaned ? cleaned : null;
+}
+
 /** The one formula that holds all of the selection's non-whitespace text, or null. */
 export function formulaSelected(range: SelectionBoundaries, formulaOf: (node: Node) => Element | null): Element | null {
   // A browser Range always has these; anything else (a partial stand-in) is "no formula", not a crash.
