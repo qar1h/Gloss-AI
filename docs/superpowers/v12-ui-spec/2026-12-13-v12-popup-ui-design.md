@@ -64,9 +64,22 @@ My pick: you drag the popup by its whole top bar, a small grip icon shows that i
 | Putting it back | Double-click the top bar to snap back to the highlight | A small "↩" button in the header | No way back; close and reopen | **a** |
 | Keyboard instead of a mouse | Arrow keys move it 16 px when the grip is focused | None | Both arrow keys and the snap-back double-click | **c** (accessibility rules ask for a way to move it without dragging) |
 | Narrow-window strip (below 480 px) | Not draggable, stays docked | Draggable like normal | Drag up/down only | **a** |
-| Resizing by its corner | No | Yes, bottom-right corner | Yes, and remember the size | **b** |
+| Resizing by its corner | No | Yes, bottom-right corner | Yes, and remember the size | **c** (decided): width kept exactly, height used as a ceiling |
 
 While dragging, the cursor is a closed hand, text selection is off for the top bar only, a drag starts after 4 px of movement so a plain click doesn't count as a drag, and a window resize pulls the popup back inside the window.
+
+### Resizing and the remembered size
+
+**Decided:** you resize the popup from its bottom-right corner, and Gloss-AI remembers that size for every later popup, on all three sites and in every tab.
+
+- **Width** is kept exactly.
+- **Height** is a ceiling: a short answer stays short, and a longer one grows to your height, then scrolls inside the popup.
+- **Limits:** at least 280 × 200 px, at most the window minus 8 px on each side. In a smaller window the popup shrinks to fit for that time only; your saved size comes back once the window is big enough.
+- **When it is saved:** when you let go of the corner, not while you drag.
+- **Shortening a popup that sits above its highlight** (decided): if you haven't moved the popup, making it shorter keeps its bottom edge next to the highlight and brings the top down, so no gap opens. The corner can drift away from your pointer while you drag; that is accepted. Below the highlight, or after you've moved the popup, the top edge stays put as usual.
+- **Back to the default:** double-click the corner handle, or press "Reset popup size" in settings.
+- **Narrow-window strip (below 480 px):** no resizing, and the saved size is ignored there.
+- **Placement:** resizing doesn't change where the popup opens or how it follows the highlight.
 
 ## Body: explanation, thread and loading
 
