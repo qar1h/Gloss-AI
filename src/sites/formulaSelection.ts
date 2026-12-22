@@ -128,6 +128,11 @@ export interface MixedOptions {
   glyphs?: string;
   /** True for a text node the site's reader leaves out (a citation pill): its text is dropped. */
   leaveOut?: (node: Text) => boolean;
+  /**
+   * A selector for code: text inside it keeps its whitespace (indentation, line breaks) exactly. Outside
+   * it, whitespace runs become one space.
+   */
+  verbatim?: string;
 }
 
 const NON_TEXT = 'style, script, noscript, template';
@@ -138,8 +143,12 @@ const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, tr, div,
  * site's reader writes it into the message: `$…$`, `$$…$$`), so the highlight is found inside the
  * paragraph and the message. A formula is whole when every text node of its drawn part is selected in
  * full; a part of one keeps its selected text raw (a guess at which part was meant is no better). Text in
- * style/script/noscript/template is skipped, text the reader leaves out (`leaveOut`) is dropped and
- * leaves a word boundary, and whitespace runs become one space. Null when no whole formula was
+ * style/script/noscript/template is skipped, and text the reader leaves out (`leaveOut`) is dropped and
+ * leaves a word boundary.
+ *
+ * It keeps the selection's lines, as claude.ai's and the Gemini app's cleaning do: one line per block,
+ * and the whitespace of code (`verbatim`) untouched; only prose whitespace runs become one space. So
+ * apart from the pill text and the formulas, a selection reads as it did. Null when no whole formula was
  * written and nothing was left out: the selection's own text is then right.
  */
 export function highlightWithFormulas(
@@ -158,18 +167,27 @@ export function highlightWithFormulas(
     return true;
   };
   const written = new Set<Element>();
+  const lines: string[] = [];
+  let line = '';
+  let code = false; // the current line is code: its whitespace is kept
   let changed = false;
-  let out = '';
   let block: Element | null | undefined;
+  const endLine = () => {
+    const text = code ? line.replace(/\s+$/, '') : line.replace(/\s+/g, ' ').trim();
+    if (text.trim() || code) lines.push(text);
+    line = '';
+  };
   for (const { node, text } of pieces) {
     if (node.parentElement?.closest(NON_TEXT)) continue;
-    // A new block (or a display formula, a block of its own) is a word boundary.
     const here = node.parentElement?.closest(BLOCKS) ?? null;
-    if (block !== undefined && here !== block) out += ' ';
+    if (block !== undefined && here !== block) endLine();
     block = here;
+    const inCode = options.verbatim ? node.parentElement?.closest(options.verbatim) != null : false;
+    if (inCode !== code && line.trim()) endLine();
+    code = inCode;
     if (options.leaveOut?.(node)) {
       if (text.trim()) changed = true;
-      out += ' ';
+      line += ' ';
       continue;
     }
     const formula = formulaOf(node);
@@ -177,13 +195,14 @@ export function highlightWithFormulas(
       changed = true;
       if (!written.has(formula)) {
         written.add(formula);
-        out += formulaSource(formula);
+        line += formulaSource(formula);
       }
       continue;
     }
-    out += text;
+    line += text;
   }
-  const cleaned = out.replace(/\s+/g, ' ').trim();
+  endLine();
+  const cleaned = lines.join('\n').trim();
   return changed && cleaned ? cleaned : null;
 }
 

@@ -38,7 +38,7 @@ import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
 /** What the mixed-selection rule needs from this site: KaTeX's drawn part, and the pills its reader drops. */
-const MIXED = { glyphs: '.katex-html', leaveOut: inCitation };
+const MIXED = { glyphs: '.katex-html', leaveOut: inCitation, verbatim: '.cm-content, pre, code' };
 
 const TURN = '[data-turn-key]';
 const USER = '[data-user-message-bubble]';

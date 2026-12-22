@@ -946,3 +946,85 @@ describe('chatgptAdapter: a citation pill is left out of the highlight and the q
     expect(adapter.getFormulaHighlight!(range)).toBeNull(); // nothing to clean: the browser's text is right
   });
 });
+
+// v12 Task 13, fix round 1: a cleaned ChatGPT selection keeps its lines (one per block) and the
+// whitespace of code; only the pill text goes and each whole formula becomes its TeX.
+describe('chatgptAdapter: the cleaned selection keeps its lines (v12 Task 13, fix round 1)', () => {
+  const pillHtml = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-citations.html'), 'utf8');
+  const mathHtml = readFileSync(resolve(__dirname, '../../fixtures/chatgpt-code-math-table.html'), 'utf8');
+  const textsOf = (el: Node): Text[] => {
+    const out: Text[] = [];
+    const walker = (el.ownerDocument ?? (el as Document)).createTreeWalker(el, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n as Text).data.trim()) out.push(n as Text);
+    return out;
+  };
+  const span = (first: Text, last: Text, common: Node) =>
+    ({ startContainer: first, startOffset: 0, endContainer: last, endOffset: last.data.length, commonAncestorContainer: common, toString: () => '' }) as unknown as Range;
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+  it('a pill in a paragraph followed by the next paragraph: one line each, only the pill removed', () => {
+    const doc = loadDom(pillHtml, '/c/6b144b75-c254-83ec-b650-d8e87847e6da');
+    const pill = doc.querySelector('[data-pill]')!;
+    const p = pill.closest('p')!;
+    const next = p.nextElementSibling!;
+    const nextTexts = textsOf(next);
+    const common = p.parentElement!;
+    const range = span(textsOf(p)[0]!, nextTexts[nextTexts.length - 1]!, common);
+    const out = adapter.getFormulaHighlight!(range)!;
+    const lines = out.split('\n');
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(out).not.toContain('ceng.tu.edu.iq');
+    // With the pill taken out, the lines are the blocks' own text.
+    const pillText = flat(pill.closest('[data-d-component="popover-trigger"]')!.textContent ?? '');
+    expect(lines[0]).toBe(flat((p.textContent ?? '').replace(pillText, ' ')));
+    expect(lines[lines.length - 1]).toBe(flat(next.textContent ?? ''));
+    expect(adapter.getSelectionText!(range)).toBe(out);
+  });
+
+  it('a pill in a list item followed by the next item', () => {
+    const doc = loadDom(
+      '<div><ul><li><span>First point </span><span data-d-component="popover-trigger"><span data-pill="">SRCNAME+1</span></span></li><li><span>Second point</span></li></ul></div>',
+      '/c/abc',
+    );
+    const ul = doc.querySelector('ul')!;
+    const t = textsOf(ul);
+    const out = adapter.getFormulaHighlight!(span(t[0]!, t[t.length - 1]!, ul))!;
+    expect(out).toBe('First point\nSecond point');
+  });
+
+  it('a whole formula in a list item, then the next item and the one after', () => {
+    const doc = loadDom(mathHtml, '/c/6b17db6d-5608-83e8-b1ce-e12641164693');
+    const k = Array.from(doc.querySelectorAll('.katex')).find((e) => e.querySelector('annotation')?.textContent?.trim() === 'D=b^2-4ac')!;
+    const ul = k.closest('ul')!;
+    const t = textsOf(ul);
+    const out = adapter.getFormulaHighlight!(span(t[0]!, t[t.length - 1]!, ul))!;
+    expect(out.split('\n').length).toBeGreaterThanOrEqual(2);
+    expect(out).toContain('$D=b^2-4ac$ = discriminant');
+  });
+
+  it('a code block plus a whole formula: the code keeps its lines and indentation', () => {
+    const doc = loadDom(mathHtml, '/c/6b17db6d-5608-83e8-b1ce-e12641164693');
+    const answer = doc.querySelector('[data-markdown-text-style="assistant-message"]')!;
+    const lines = Array.from(answer.querySelectorAll('.cm-content .cm-line')).filter((l) => (l.textContent ?? '').trim());
+    expect(lines.length).toBeGreaterThan(2);
+    const indented = lines.filter((l) => /^ +\S/.test(l.textContent ?? ''));
+    expect(indented.length).toBeGreaterThan(0);
+    const codeBlock = lines[0]!.closest('.cm-content')!;
+    const codeLines = Array.from(codeBlock.querySelectorAll('.cm-line')).filter((l) => (l.textContent ?? '').trim());
+    // From the formula that comes before the code, through the code.
+    const all = textsOf(answer);
+    const codeTexts = textsOf(codeBlock);
+    const before = all.filter((n) => n.parentElement!.closest('.katex') && all.indexOf(n) < all.indexOf(codeTexts[0]!));
+    const first = before[0]!;
+    const range = span(first, codeTexts[codeTexts.length - 1]!, answer);
+    const out = adapter.getFormulaHighlight!(range)!;
+    const outLines = out.split('\n');
+    // (The saved fixture wraps a few long lines: only a line with no wrap in it can be compared.)
+    for (const l of codeLines.filter((c) => !(c.textContent ?? '').includes('\n'))) {
+      const want = (l.textContent ?? '').replace(/\s+$/, '');
+      expect(outLines).toContain(want);
+    }
+    expect(out).toContain('$');
+  });
+});
+

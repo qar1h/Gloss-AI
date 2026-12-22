@@ -37,7 +37,7 @@ describe('highlightWithFormulas', () => {
   it('a whole display formula is $$…$$', () => {
     const d = dom(`<div id="r"><p id="p">See</p>${F('h', 'x=1', ['x', '=1'], true)}<p id="q">done</p></div>`);
     const r = d.getElementById('r')!;
-    expect(run(sel(d.getElementById('p')!.firstChild!, 0, d.getElementById('q')!.firstChild!, 4, r))).toBe('See $$x=1$$ done');
+    expect(run(sel(d.getElementById('p')!.firstChild!, 0, d.getElementById('q')!.firstChild!, 4, r))).toBe('See\n$$x=1$$\ndone');
   });
 
   it('a partly covered formula keeps its selected text raw; whole ones are replaced', () => {
