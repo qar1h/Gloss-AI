@@ -1364,6 +1364,21 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     threadEl?.setAttribute('aria-busy', String(busy));
   }
 
+  /**
+   * Focus goes into the thread (Simplify can no longer hold it). The thread is a scroller, which Chrome
+   * already puts in the Tab order with no tabindex (Task 5 relies on that), so it gets a tabindex only for
+   * this focus() call and loses it on blur: it is never taken out of the Tab order.
+   */
+  function focusThread(): void {
+    const el = threadEl;
+    if (!el) return;
+    if (!el.hasAttribute('tabindex')) {
+      el.setAttribute('tabindex', '-1');
+      el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true });
+    }
+    el.focus({ preventScroll: true });
+  }
+
   /** Focus is in the popup: the document reports our shadow host as its active element. */
   function focusIsInside(): boolean {
     const active = document.activeElement;
@@ -1726,7 +1741,6 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       threadBox.className = 'popup-thread';
       threadBox.setAttribute('aria-live', 'polite');
       threadBox.setAttribute('aria-busy', 'false');
-      threadBox.setAttribute('tabindex', '-1'); // focus lands here when Simplify can no longer hold it
       threadBox.addEventListener('scroll', onThreadScroll);
       if (typeof ResizeObserver !== 'undefined') {
         // A window resize or zoom: a pinned view stays at the bottom.
@@ -1935,6 +1949,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
         simplerEl.hidden = true;
         simplerEl.setAttribute('aria-disabled', 'true');
       }
+      threadEl?.removeAttribute('tabindex'); // a leftover from the last popup's focus
+
       if (askEl) askEl.hidden = true;
       if (composerEl && inputEl && sendEl) {
         composerEl.hidden = true;
@@ -2086,8 +2102,8 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
       else simplerEl.removeAttribute('title');
       // It keeps focus while it is only busy (Enter on it keeps the user's place). When it is gone, or
       // at the simplest level where it can do nothing more, focus goes into the thread instead.
-      if (hadFocus && (simplerEl.hidden || (!view.enabled && view.label !== 'Simplifying…'))) {
-        threadEl?.focus({ preventScroll: true });
+      if (hadFocus && (simplerEl.hidden || (!view.enabled && !view.busy))) {
+        focusThread();
       }
     },
 

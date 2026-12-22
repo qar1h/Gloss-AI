@@ -4058,7 +4058,7 @@ describe('Simplify keeps the keyboard user\'s place (Batch C item 5)', () => {
   const simplify = () => container.querySelector('.popup-simpler') as HTMLButtonElement;
   const states = {
     ready: { visible: true, enabled: true, label: 'Simplify', title: '' },
-    busy: { visible: true, enabled: false, label: 'Simplifying…', title: '' },
+    busy: { visible: true, enabled: false, label: 'Simplifying…', title: '', busy: true },
     simplest: { visible: true, enabled: false, label: 'Simplify', title: 'This is already the simplest version' },
     gone: { visible: false, enabled: false, label: 'Simplify', title: '' },
   };
@@ -4092,6 +4092,26 @@ describe('Simplify keeps the keyboard user\'s place (Batch C item 5)', () => {
       expect(focused()).toBe(thread);
       expect(thread.getAttribute('tabindex')).toBe('-1');
     }
+  });
+
+  it('the thread keeps its Tab-reachable state: no tabindex when fresh, and none again after focus left it', () => {
+    openIt();
+    const thread = container.querySelector('.popup-thread')!;
+    expect(thread.hasAttribute('tabindex')).toBe(false);
+    popup.setSimplerButton(states.ready);
+    simplify().focus();
+    popup.setSimplerButton(states.simplest);
+    expect(thread.getAttribute('tabindex')).toBe('-1'); // only while it is being focused
+    fire(thread, 'blur');
+    expect(thread.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('a button labelled differently is still "busy" by its flag, not its words', () => {
+    openIt();
+    popup.setSimplerButton(states.ready);
+    simplify().focus();
+    popup.setSimplerButton({ ...states.busy, label: 'Working…' });
+    expect(focused()).toBe(simplify());
   });
 
   it('a mouse click does not newly take focus anywhere', () => {

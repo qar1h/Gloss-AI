@@ -75,6 +75,8 @@ export interface SimplerButtonView {
   enabled: boolean;
   label: string;
   title: string;
+  /** The rewrite is running: the button is unavailable but keeps keyboard focus. */
+  busy?: boolean;
 }
 
 /**
@@ -186,7 +188,7 @@ export function simplerButtonView(state: ThreadState): SimplerButtonView {
     case 'asking':
       return { visible: true, enabled: false, label: 'Simplify', title: 'Available when this answer finishes' };
     case 'regenerating':
-      return { visible: true, enabled: false, label: 'Simplifying…', title: '' };
+      return { visible: true, enabled: false, label: 'Simplifying…', title: '', busy: true };
     case 'unavailable':
       return { visible: false, enabled: false, label: 'Simplify', title: '' };
     case 'idle':
