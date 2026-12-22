@@ -436,8 +436,17 @@ function selectionWithoutExcluded(range: Range): string | null {
   };
   const written = new Set<Element>();
   let touched = false;
-  let out = '';
+  const lines: string[] = [];
+  let line = '';
   let lastBlock: Element | null | undefined;
+  // One line per block. Prose loses the whitespace around its line breaks; code (a <pre>) keeps its
+  // indentation and blank lines, trimmed as the reader trims a code block (blockText).
+  const endLine = () => {
+    const code = lastBlock?.matches('pre') ?? false;
+    const text = code ? line.replace(/^\n+/, '').replace(/\s+$/, '') : line.replace(/[ \t]*\n\s*/g, '\n').trim();
+    if (text.trim()) lines.push(text);
+    line = '';
+  };
   for (const { node, text } of pieces) {
     const row = closestRow(node);
     if (row && excludedPartAt(node, row)) {
@@ -460,13 +469,14 @@ function selectionWithoutExcluded(range: Range): string | null {
       }
     }
     const block = node.parentElement?.closest(BLOCK_SELECTOR) ?? null;
-    if (lastBlock !== undefined && block !== lastBlock) out += '\n';
-    out += piece;
+    if (lastBlock !== undefined && block !== lastBlock) endLine();
+    line += piece;
     lastBlock = block;
   }
+  endLine();
   // Nothing excluded, no hidden copy dropped and no whole formula written: the browser's own selection text is right.
   if (!touched && written.size === 0) return null;
-  const cleaned = out.replace(/[ \t]*\n\s*/g, '\n').trim();
+  const cleaned = lines.join('\n').trim();
   return cleaned || null;
 }
 

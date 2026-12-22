@@ -63,3 +63,30 @@ describe('claude.ai: the popup quote has no source chip name', () => {
     expect(readFocalAtClick(range, 'exactly this')!.quote).toBe('exactly this');
   });
 });
+
+// v12 Task 15 (M-a): the cleaned text kept prose lines but stripped every line's leading whitespace, the
+// indentation of code included ("def f(x):\nif x:\nreturn 1"). Code (inside a <pre>) is kept verbatim, as
+// the ChatGPT and Gemini app cleaning keep it. Hand-built code: a fixture is never trusted for whitespace.
+describe('claude.ai: the cleaned highlight keeps code indentation', () => {
+  it('a selection from before a source chip through a code block: the code lines keep their indentation', () => {
+    const doc = loadDom(read('claude-tool-use-2.html'));
+    const chip = row(doc, 1).querySelector(CHIP)!;
+    const p = chip.closest('p')!;
+    const pre = doc.createElement('pre');
+    const code = doc.createElement('code');
+    code.textContent = '\ndef f(x):\n    if x:\n\n        return 1  \n    return 2\n';
+    pre.append(code);
+    p.after(pre);
+    const before = textsUnder(p).filter((t) => !t.parentElement!.closest(CHIP))[0]!;
+    const last = code.firstChild as Text;
+    const range = testRange(before, 0, last, last.data.length);
+    const got = readFocalAtClick(range, range.toString())!;
+    expect(got.raw.highlight).not.toContain('sciencedaily.com'); // the cleaned path was taken
+    // Verbatim, as the reader writes a code block: only the leading line break and the trailing whitespace go.
+    expect(got.raw.highlight.endsWith('\ndef f(x):\n    if x:\n\n        return 1  \n    return 2')).toBe(true);
+    expect(got.quote).toBe(got.raw.highlight);
+    // The prose before the code is one tidy line, as before.
+    const prose = got.raw.highlight.slice(0, got.raw.highlight.indexOf('\ndef f(x):'));
+    expect(prose).toBe(prose.split('\n').map((l) => l.trim()).filter(Boolean).join('\n'));
+  });
+});
