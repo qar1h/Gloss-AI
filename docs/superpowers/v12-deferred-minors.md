@@ -306,3 +306,14 @@ The user's re-test at 1536 x 639 passed: B3, B5a–c on claude.ai, B5d on all th
   - The one-line round 1 tests also pass on the old code (they pin the result, not the fix).
   - The Chromium harness duplicates the predictor's arithmetic.
 - Implemented and reviewed on Sonnet (the Opus weekly limit runs until 2026-12-24 09:30 IST).
+
+## Final Batch C re-check (2026-12-23, 1536 x 695): passed; Batch C closed by the user
+
+- PASS:
+  - B4 (ChatGPT: one word, a few words, three lines, each watched for 3 s every 250 ms): the button never moved and never touched "Ask ChatGPT"; it sits beside the end of the last selected line.
+  - B5d (ChatGPT).
+  - Regression: claude.ai and Gemini app placement unchanged; Explain works on all three sites.
+  - The stream line: `complete; finishReason STOP; body ended cleanly (CRLF line ends); 5 text chunks, 498 characters; usage …`.
+- **B4a measured, so the deferred offset item is closed.** The chip's left edge is exactly at the selection's start x. By default it sits above, 8 px above the first selected line (matches CHIP_PREDICTION.above 38 with a 30 px chip). It flips below only when there is no room above, 9 px under the last line. `CHIP_PREDICTION.below` is now 9 (374fcdb, read and checked by the controller: a constant and its comment). `CHIP_X_MARGIN = 24` kept on purpose as slack.
+- Not checked: the A/B "Which option" message (the view did not appear). Left as is.
+- Next: Task 15 (independent whole-branch review) on Opus, once the weekly limit resets (2026-12-24 09:30 IST).
