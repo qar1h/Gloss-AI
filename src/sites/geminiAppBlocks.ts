@@ -36,7 +36,7 @@
 
 import type { Block } from '../rag/types';
 import { withListMarker } from './listMarkers';
-import { comparePoints, selectedText } from './formulaSelection';
+import { cellSeparator, comparePoints, selectedText } from './formulaSelection';
 import { NON_TEXT_SELECTOR, isNonText, readableText } from './nonText';
 import { firstClass } from './structure';
 
@@ -777,7 +777,7 @@ function readSelection(range: Range): SelectionReading {
   const afterBreak = textAfterBreaks(range.commonAncestorContainer);
   let broke = false; // a `<br>` since the last text written
   const endLine = () => {
-    const text = block?.tagName.toLowerCase() === 'pre' ? line.replace(/\s+$/, '') : collapse(resolveSeams(line));
+    const text = block?.tagName.toLowerCase() === 'pre' ? line.replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '') : collapse(resolveSeams(line));
     if (text.trim()) lines.push(text);
     line = '';
   };
@@ -815,7 +815,7 @@ function readSelection(range: Range): SelectionReading {
     if (!inCode && !found && text.trim()) {
       const here = lineElementAt(formula ?? node, block !== null);
       const hereCell = block?.tagName.toLowerCase() === 'tr' ? (node.parentElement?.closest('td, th') ?? null) : null;
-      if (cell && hereCell !== cell) line += ' | ';
+      if (cell && hereCell !== cell) line += hereCell ? cellSeparator(cell, hereCell) : ' | '; // an empty cell keeps its slot
       else if (part && here !== part) line += SEAM;
       part = here;
       cell = hereCell;
@@ -864,6 +864,14 @@ export function questionSelection(range: Range): { text: string; paragraph: stri
  * written once as its source, or null when it covers neither (the browser's own selection text is then
  * right) or nothing else.
  */
+/**
+ * A selection across blocks of an answer as its <paragraph> (Task 15 P): the cleaned text even when
+ * nothing was cleaned, one line per block, code verbatim, the same layout as ChatGPT's and claude.ai's.
+ */
+export function selectionLines(range: Range): string | null {
+  return readSelection(range).text || null;
+}
+
 export function selectionWithoutExcluded(range: Range): string | null {
   const reading = readSelection(range);
   return (reading.excluded.length > 0 || reading.formulas > 0 || reading.copies > 0) && reading.text ? reading.text : null;

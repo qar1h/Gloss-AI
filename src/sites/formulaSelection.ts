@@ -155,6 +155,18 @@ const ROW = 'tr';
 const CELL = 'td, th';
 
 /**
+ * What goes between the text of cell `from` and the text of a later cell `to` of the same row: one ' | '
+ * per column step, so an empty cell between them keeps its slot ("A |  | C" stays three columns, as the
+ * readers write a row). One ' | ' when the two are not cells of one row.
+ */
+export function cellSeparator(from: Element, to: Element): string {
+  const row = from.parentElement;
+  const cells = row && row === to.parentElement ? Array.from(row.children).filter((c) => /^(td|th)$/i.test(c.tagName)) : [];
+  const steps = cells.indexOf(to) - cells.indexOf(from);
+  return ' | '.repeat(cells.includes(from) && steps > 1 ? steps : 1);
+}
+
+/**
  * The selected text with each WHOLE formula written once as its source (`formulaSource`, the way the
  * site's reader writes it into the message: `$…$`, `$$…$$`), so the highlight is found inside the
  * paragraph and the message. A formula is whole when every text node of its drawn part is selected in
@@ -210,7 +222,8 @@ export function highlightWithFormulas(
   let row: Element | null = null; // the table row the current line is, if any
   let cell: Element | null = null; // and the cell its last text came from
   const endLine = () => {
-    const text = code ? line.replace(/\s+$/, '') : line.replace(/\s+/g, ' ').trim();
+    // Code: its whitespace kept, but not the blank lines a <pre>'s text can start with (as the readers trim code).
+    const text = code ? line.replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '') : line.replace(/\s+/g, ' ').trim();
     if (text.trim() || code) lines.push(text);
     line = '';
     row = null;
@@ -260,7 +273,7 @@ export function highlightWithFormulas(
     }
     if (hereRow && piece.trim()) {
       const hereCell = node.parentElement?.closest(CELL) ?? null;
-      if (cell && hereCell && hereCell !== cell) line += ' | ';
+      if (cell && hereCell && hereCell !== cell) line += cellSeparator(cell, hereCell);
       if (hereCell) cell = hereCell;
     }
     line += piece;

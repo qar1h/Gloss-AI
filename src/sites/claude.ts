@@ -41,7 +41,7 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
-import { comparePoints, formulaSelected, selectedText } from './formulaSelection';
+import { comparePoints, formulaSelected, highlightWithFormulas, selectedText, type MixedOptions } from './formulaSelection';
 import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, outermostExcludedElementAt, withoutExcluded } from './claudeExclusions';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
@@ -411,73 +411,49 @@ const EXCLUDED_REASON_DEFAULT =
   "This is part of the page around Claude's answer (a label, a button or the time), not the answer itself, so there is nothing to explain.";
 
 /**
- * The selection's text without the text of any excluded part it touches (a source chip, a tool
- * row, the action bar) and with each whole formula written once as its TeX, or null when it touches
- * no excluded part, no hidden copy of a formula and no whole formula (the browser's own selection text
- * is then right). Text from different blocks is put on separate lines. Null too when nothing but excluded
- * text was selected.
- *
- * Written as the reader writes it (failure-mode item 8): text inside style/script/template is
- * skipped, and a KaTeX formula, which holds its text three times (MathML, TeX annotation, glyphs),
- * is written once. A formula whose glyphs are all selected is its TeX source (`formulaSource`:
- * `$…$`, `$$…$$`). A partly covered one keeps only the glyphs that were selected, never its MathML
- * or TeX: the TeX of a part of a formula can't be cut out of the whole, and the visible glyphs are
- * what the user actually selected (the browser's own selection text, minus the hidden copies).
+ * Code-block chrome (the language label, the Copy button): text outside every block whose nearest
+ * container holding a <pre> holds no other block. The reader never reads it (it reads blocks only), and
+ * this is the rule claudeMath.test.ts's "no words lost" check names as the only text outside blocks.
  */
-function selectionWithoutExcluded(range: Range): string | null {
-  const pieces = selectedText(range);
-  if (pieces.length === 0) return null;
-  const wholeNodes = new Set<Node>(pieces.filter((p) => p.text === p.node.data).map((p) => p.node));
-  const fullyCovered = (formula: Element): boolean => {
-    const glyphs = formula.querySelector(FORMULA_GLYPHS) ?? formula;
-    const walker = formula.ownerDocument.createTreeWalker(glyphs, 4 /* NodeFilter.SHOW_TEXT */);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? '').trim() && !wholeNodes.has(n)) return false;
-    return true;
-  };
-  const written = new Set<Element>();
-  let touched = false;
-  const lines: string[] = [];
-  let line = '';
-  let lastBlock: Element | null | undefined;
-  // One line per block. Prose loses the whitespace around its line breaks; code (a <pre>) keeps its
-  // indentation and blank lines, trimmed as the reader trims a code block (blockText).
-  const endLine = () => {
-    const code = lastBlock?.matches('pre') ?? false;
-    const text = code ? line.replace(/^\n+/, '').replace(/\s+$/, '') : line.replace(/[ \t]*\n\s*/g, '\n').trim();
-    if (text.trim()) lines.push(text);
-    line = '';
-  };
-  for (const { node, text } of pieces) {
-    const row = closestRow(node);
-    if (row && excludedPartAt(node, row)) {
-      if (text.trim()) touched = true;
-      continue;
-    }
-    if (node.parentElement?.closest(NON_TEXT_SELECTOR)) continue;
-    let piece = text;
-    const formula = formulaRootAt(node);
-    if (formula) {
-      if (fullyCovered(formula)) {
-        if (written.has(formula)) continue;
-        written.add(formula);
-        piece = formulaSource(formula);
-      } else if (!node.parentElement?.closest(FORMULA_GLYPHS)) {
-        // A partly covered formula's MathML or TeX annotation. Dropping it is a cleaning too: the Range's own
-        // text (the cross-block paragraph's fallback) holds both copies, a triple (Task 15, I2).
-        if (text.trim()) touched = true;
-        continue;
-      }
-    }
-    const block = node.parentElement?.closest(BLOCK_SELECTOR) ?? null;
-    if (lastBlock !== undefined && block !== lastBlock) endLine();
-    line += piece;
-    lastBlock = block;
+function inCodeChrome(node: Text): boolean {
+  const el = node.parentElement;
+  if (!el || el.closest(BLOCK_SELECTOR)) return false;
+  for (let container: Element | null = el; container; container = container.parentElement) {
+    if (container.querySelector('pre')) return Array.from(container.querySelectorAll(BLOCK_SELECTOR)).every((b) => b.closest('pre'));
   }
-  endLine();
-  // Nothing excluded, no hidden copy dropped and no whole formula written: the browser's own selection text is right.
-  if (!touched && written.size === 0) return null;
-  const cleaned = lines.join('\n').trim();
-  return cleaned || null;
+  return false;
+}
+
+/**
+ * What the shared selection cleaning (highlightWithFormulas, the same as ChatGPT's) needs from this site:
+ * KaTeX's drawn part, the text the reader leaves out (an excluded part: a source chip, a tool row, the
+ * action bar; and code chrome), and code (a <pre>), whose whitespace is kept.
+ */
+const MIXED: MixedOptions = {
+  glyphs: FORMULA_GLYPHS,
+  leaveOut: (node: Text) => {
+    const row = closestRow(node);
+    return (row !== null && excludedPartAt(node, row) !== null) || inCodeChrome(node);
+  },
+  verbatim: 'pre',
+};
+
+/**
+ * The selection's text without the text of any excluded part it touches (a source chip, a tool
+ * row, the action bar) or code chrome, and with each whole formula written once as its TeX, or null when
+ * it touches none of those, no hidden copy of a formula and no whole formula (the browser's own selection
+ * text is then right). Null too when nothing but excluded text was selected. With `force` (a paragraph
+ * across blocks), the cleaned text even when nothing was cleaned.
+ *
+ * Written as the reader writes it, and as ChatGPT's cleaning writes it (formulaSelection.ts): one line per
+ * block, a table row one line with its cells joined by ' | ', code (a <pre>) verbatim; text inside
+ * style/script/template skipped; a KaTeX formula, which holds its text three times (MathML, TeX
+ * annotation, glyphs; failure-mode item 8), written once. A formula whose glyphs are all selected is its
+ * TeX source (`formulaSource`: `$…$`, `$$…$$`). A partly covered one keeps only the glyphs that were
+ * selected, never its MathML or TeX: the TeX of a part of a formula can't be cut out of the whole.
+ */
+function selectionWithoutExcluded(range: Range, force = false): string | null {
+  return highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force });
 }
 
 export const claudeAdapter: SiteAdapter = {
@@ -520,7 +496,15 @@ export const claudeAdapter: SiteAdapter = {
     // one-line "paragraph" would not even match the selection's own line breaks). Display math
     // inside a paragraph or list item is part of that block, as getBlocks indexes it.
     const indexed = block?.matches(DISPLAY_MATH) ? (block.parentElement?.closest(BLOCK_SELECTOR) ?? block) : block;
-    return indexed ? blockText(indexed, blockType(indexed)) : normalizeWhitespace(selectionWithoutExcluded(range) ?? range.toString());
+    if (indexed) return blockText(indexed, blockType(indexed));
+    // A selection across blocks of an answer: the same cleaned, line-keeping text as ChatGPT's (Task 15 P):
+    // one line per block, code verbatim, chips and code chrome left out, whole formulas as TeX.
+    const row = closestRow(range.commonAncestorContainer);
+    if (row && roleFromRow(row) === 'assistant') {
+      const cleaned = selectionWithoutExcluded(range, true);
+      if (cleaned) return cleaned;
+    }
+    return normalizeWhitespace(selectionWithoutExcluded(range) ?? range.toString());
   },
 
   getUserQuestionFor(assistantMessageId: string): QuestionLookup {

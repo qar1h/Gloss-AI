@@ -61,6 +61,7 @@ import {
   paragraphElementFor,
   paragraphText,
   questionSelection,
+  selectionLines,
   selectionWithoutExcluded,
   stepOf,
   userBlocks,
@@ -626,6 +627,9 @@ export const geminiAppAdapter: SiteAdapter = {
     if (answer) {
       const block = paragraphElementFor(anchor);
       if (block && answer.contains(block) && !exclusionAt(block, answer)) return paragraphText(block);
+      // A selection across blocks: the same cleaned, line-keeping text as ChatGPT's and claude.ai's (Task 15 P).
+      const lines = selectionLines(range);
+      if (lines) return lines;
     }
     const query = start?.closest(USER);
     if (query) {
