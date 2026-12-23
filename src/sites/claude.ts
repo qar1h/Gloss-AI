@@ -387,6 +387,16 @@ function excludedPartAt(node: Node, row: HTMLElement): ClaudeExclusion | null {
   return answer ? exclusionAt(node, answer) : null;
 }
 
+/**
+ * The one refusal getMessageForNode makes for a part of an answer: `node` is inside an excluded part (a tool
+ * row, a source chip, the action bar). Shared with adjustSelection, which moves an end out of exactly these
+ * parts (Task 15c fix 1), so the two cannot drift apart.
+ */
+function inExcludedPart(node: Node): boolean {
+  const row = closestRow(node);
+  return row !== null && excludedPartAt(node, row) !== null;
+}
+
 /** The body of an answer that `node` is in, or null (a question, an old-layout answer, a tool row, …). */
 function bodyAt(node: Node): Element | null {
   const answer = closestRow(node)?.querySelector(ASSISTANT_MESSAGE);
@@ -529,7 +539,7 @@ export const claudeAdapter: SiteAdapter = {
     if (!row) return null;
     // Inside an excluded part (a tool row, a source chip, the action bar): not the answer, so not
     // explainable. explainBlockedReason says why.
-    if (excludedPartAt(node, row)) return null;
+    if (inExcludedPart(node)) return null;
     const role = roleFromRow(row);
     const id = row.dataset.index;
     if (!role || id === undefined) return null;
@@ -693,7 +703,7 @@ export const claudeAdapter: SiteAdapter = {
     // selection wholly inside a part gets its reason (Task 15c fix 1).
     return trimToReadable(
       adjustSelectionAroundExclusions(range),
-      (node) => excludedElementAt(node) !== null,
+      inExcludedPart, // the very refusal getMessageForNode makes
       (node) => closestRow(node) !== null && !MIXED.leaveOut!(node) && !node.parentElement?.closest(ICON) && !node.parentElement?.closest(HIDDEN_TEXT),
     );
   },

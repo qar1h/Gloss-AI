@@ -217,8 +217,14 @@ describe('the Gemini app: a selection from an excluded part into readable text i
     const label = textsUnder(ordinary.querySelector('[data-suppress-highlight-to-ask]')!)[0]!;
     const code = textsUnder(ordinary.querySelector('pre')!)[0]!;
     const r = testRange(label, 0, code, Math.min(8, code.data.length));
-    expect(readFocalAtClick(r, r.toString())).not.toBeNull();
-    expect(readFocalAtClick(r, r.toString())!.raw.paragraph).toBe(a.getParagraphAround(testRange(code, 0, code, 1)));
+    const focal = readFocalAtClick(r, r.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.raw.paragraph).toBe(a.getParagraphAround(testRange(code, 0, code, 1)));
+    // No label text in what is sent or shown: the label ("Python") and its buttons' icon names.
+    const labelText = /Python|Code output|content_copy|arrow_circle_down/;
+    expect(ordinary.querySelector('[data-suppress-highlight-to-ask]')!.textContent).toMatch(/Python/);
+    for (const out of [focal!.raw.highlight, focal!.quote, focal!.raw.paragraph]) expect(out).not.toMatch(labelText);
+    expect(focal!.raw.highlight.trim()).toBe(code.data.slice(0, 8).trim());
     // Wholly inside the label: the general reason, as before.
     expect(whyNotExplainable(testRange(label, 0, label, label.data.length))).toMatch(/around the answer/);
   });
@@ -270,13 +276,19 @@ describe('ChatGPT: a selection from the widget\'s live part into readable text i
     await use('chatgpt');
     const { live, prior } = widgetCase();
     const last = live.at(-1)!;
-    const from = prior.data.length - 17; // "quadratic formula" 
+    const from = prior.data.length - 17; // "quadratic formula"
     const r = testRange(prior, from, last, last.data.length);
     // The widget's own formula (read) lies between: it is part of the words that remain.
     const focal = readFocalAtClick(r, r.toString());
     expect(focal).not.toBeNull();
     expect(focal!.raw.highlight).toMatch(/^quadratic formula:/);
-    expect(focal!.raw.highlight).not.toMatch(/Positive discriminant|Give feedback|b\^2-4ac=1>0/);
+    // No live-part text (caption values, slider labels, the feedback button) in the highlight, the quote
+    // or the <paragraph>; the trimmed end lands on the widget's own formula, so the <paragraph> is a
+    // multi-block cleaned text: the sentence, then that formula.
+    const liveText = /Positive discriminant|Give feedback|b\^2-4ac=1>0|x_1=1|x_2=2/;
+    expect(live.map((t) => t.data).join(' ')).toMatch(/Positive discriminant/);
+    for (const out of [focal!.raw.highlight, focal!.quote, focal!.raw.paragraph]) expect(out).not.toMatch(liveText);
+    expect(focal!.raw.paragraph).toMatch(/^quadratic formula:\n\$/);
   });
 
   it('wholly inside the live part: the widget reason, as before', async () => {
@@ -347,5 +359,140 @@ describe('claude.ai: a selection from a source chip or a tool row into the answe
     const from = words.data.trimEnd().length - 10;
     const r = testRange(words, from, title, title.data.length);
     expectSameAsWords(r, testRange(words, from, words, words.data.trimEnd().length));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Fix round 1 (review Minors 2 and 4): shapes that changed from a refusal to an explanation.
+
+/**
+ * A selection from an excluded part at the end of one message into the next message: explained from the
+ * message the first readable text is in (the next one), with the same highlight, quote and <paragraph> as
+ * selecting only those words, and no excluded text in the highlight, the quote, the <paragraph> or the
+ * message text sent.
+ */
+function expectCrossMessage(r: Range, words: Range, from: { id: string }, excluded: RegExp): void {
+  const focal = readFocalAtClick(r, r.toString());
+  expect(focal, 'explained, not refused').not.toBeNull();
+  const alone = readFocalAtClick(words, words.toString())!;
+  expect(focal!.message.id).toBe(alone.message.id);
+  expect(focal!.message.id).not.toBe(from.id); // the next message, not the one the drag started in
+  expect(focal!.message.role).toBe('user');
+  expect(focal!.raw.source.id).toBe(alone.message.id);
+  expect(collapse(focal!.raw.highlight)).toBe(collapse(alone.raw.highlight));
+  expect(collapse(focal!.quote)).toBe(collapse(alone.quote));
+  expect(focal!.raw.paragraph).toBe(alone.raw.paragraph);
+  for (const out of [focal!.raw.highlight, focal!.quote, focal!.raw.paragraph, focal!.raw.source.text]) expect(out).not.toMatch(excluded);
+}
+
+describe('a selection from an excluded part at the end of one message into the next message (Minor 2)', () => {
+  const CONTENT = '/app/094cb6d8f56722b5';
+  const QUESTION_SEL = 'section[data-test-id="user-query"]';
+  const ANSWER_SEL = 'section[data-test-id="model-response"]';
+  /** The first readable words of question `i` (0-based) of the 2026-12 content capture. */
+  const questionWords = (doc: Document, i: number) => {
+    const q = Array.from(doc.querySelectorAll(QUESTION_SEL))[i]!;
+    const t = readableIn(q).find((x) => x.data.trim().length > 8)!;
+    return { t, words: testRange(t, 0, t, 12) };
+  };
+
+  it('the Gemini app: from answer 1\'s action bar (its icon names) into question 2 (gemini-app-2026-12-content.html)', async () => {
+    const a = await use('gemini-app');
+    const doc = loadDom(read('gemini-app-2026-12-content.html'), CONTENT);
+    const answer = Array.from(doc.querySelectorAll(ANSWER_SEL))[0]!;
+    const bar = answer.querySelector('[data-testid="chat-response-action-bar"]')!;
+    const icon = textsUnder(bar)[0]!;
+    expect(icon.data).toMatch(/^[a-z_]+$/); // an icon name ("thumb_up")
+    const { t, words } = questionWords(doc, 1);
+    const from = a.getMessageForNode(readableIn(answer)[0]!)!;
+    expectCrossMessage(testRange(icon, 0, t, 12), words, from, /thumb_up|thumb_down|content_copy|more_vert|refresh/);
+  });
+
+  it('the Gemini app: from code the model ran at the end of answer 1 into question 2 (the ran block of 2026-12-ran-code put at the end of the content capture\'s first answer)', async () => {
+    const a = await use('gemini-app');
+    // No capture has ran code followed by another turn: the ran block of one 2026-12 capture is put at the
+    // end of the first answer body of another, same layout.
+    const ran = loadDom(read('gemini-app-2026-12-ran-code.html'), '/app/x').querySelector('[data-testid="ice-code-block"]')!.outerHTML;
+    const doc = loadDom(read('gemini-app-2026-12-content.html'), CONTENT);
+    const answer = Array.from(doc.querySelectorAll(ANSWER_SEL))[0]!;
+    answer.querySelector('[data-model-response-turn-id]')!.insertAdjacentHTML('beforeend', ran);
+    const block = answer.querySelector('[data-testid="ice-code-block"]')!;
+    const toggle = textsUnder(block.querySelector('[data-testid="toggle-code-button"]')!)[0]!;
+    const { t, words } = questionWords(doc, 1);
+    const from = a.getMessageForNode(readableIn(answer)[0]!)!;
+    expect(from.role).toBe('assistant');
+    expect(a.getMessageContent(from.element)).not.toMatch(/Show code|import math/); // still left out of its answer
+    expectCrossMessage(testRange(toggle, 0, t, 12), words, from, /Show code|import math|Code output|thumb_up|content_copy/);
+    // Wholly inside the ran block: the ran-code reason, as before.
+    const last = textsUnder(block).at(-1)!;
+    expect(whyNotExplainable(testRange(toggle, 0, last, last.data.length))).toMatch(RAN);
+  });
+
+  /** claude-conversation-2026-12.html: the time in answer 1's action bar, and question 2's visible text. */
+  function claudeCase(a: Required<SiteAdapter>) {
+    const doc = loadDom(read('claude-conversation-2026-12.html'), '/chat/x');
+    const row = (i: number) => doc.querySelector(`[data-testid="transcript-row"][data-index="${i}"]`)!;
+    const bar = row(1).querySelector('[data-testid="message-actions"]')!;
+    const time = textsUnder(bar).find((x) => /ago|now/.test(x.data))!;
+    // The question's visible text: before it sits a hidden "You said: …" summary for screen readers (.sr-only).
+    const q = textsUnder(row(2)).find((x) => x.data.trim().length > 8 && !x.parentElement!.closest('.sr-only'))!;
+    expect(q.data).toBe('make one in java');
+    const from = a.getMessageForNode(textsUnder(row(1).querySelector('[data-cds="Prose"]')!)[0]!)!;
+    expect(from.id).toBe('1');
+    return { r: testRange(time, 0, q, 12), words: testRange(q, 0, q, 12), from };
+  }
+
+  it('claude.ai: from answer 1\'s action bar (its time) into question 2: question 2 is explained, with no action-bar text (claude-conversation-2026-12.html)', async () => {
+    const a = await use('claude');
+    const { r, words, from } = claudeCase(a);
+    const focal = readFocalAtClick(r, r.toString());
+    expect(focal, 'explained, not refused').not.toBeNull();
+    const alone = readFocalAtClick(words, words.toString())!;
+    expect(focal!.message.id).toBe('2');
+    expect(focal!.message.id).toBe(alone.message.id);
+    expect(focal!.message.id).not.toBe(from.id);
+    expect(focal!.message.role).toBe('user');
+    expect(focal!.raw.paragraph).toBe(alone.raw.paragraph);
+    expect(focal!.raw.source.text).toBe(alone.raw.source.text);
+    for (const out of [focal!.raw.highlight, focal!.quote, focal!.raw.paragraph, focal!.raw.source.text]) expect(out).not.toMatch(/ago|just now/);
+  });
+
+  // OPEN, found by this round's test, NOT caused by Task 15c: the user row's hidden "You said: …" summary
+  // (.sr-only, outside the question text the reader reads) is in the highlight of any drag that crosses into
+  // a question from above (the highlight came out "You said: make one in java make one in"). A drag from
+  // answer 1's own text into question 2 gives it too. Written as an expected failure: it starts failing
+  // (and should become a plain test) the day the summary is left out of claude.ai highlights.
+  it.fails('claude.ai, open: that highlight is only the question words (the hidden "You said: …" summary leaks into it today)', async () => {
+    const a = await use('claude');
+    const { r, words } = claudeCase(a);
+    expect(collapse(readFocalAtClick(r, r.toString())!.raw.highlight)).toBe(collapse(readFocalAtClick(words, words.toString())!.raw.highlight));
+  });
+
+  // ChatGPT: the widget's live part is the only part a click is refused for, and in its one capture
+  // (chatgpt-code-math-table.html) the widget sits in the middle of an answer, so this shape does not exist
+  // there without rebuilding the page.
+});
+
+describe('the Gemini app: a drag that starts on a drawn list number (Minor 4)', () => {
+  it('"1." of the content capture\'s numbered list, into its item: explained from the item, as the reader writes it', async () => {
+    const a = await use('gemini-app');
+    const doc = loadDom(read('gemini-app-2026-12-content.html'), '/app/094cb6d8f56722b5');
+    const marker = Array.from(doc.querySelectorAll('li > [data-hide-from-message-actions]')).find((m) => m.textContent!.trim() === '1.')!;
+    const item = marker.parentElement!;
+    const number = textsUnder(marker)[0]!;
+    const text = readableIn(item)[0]!;
+    expect(text.data).toMatch(/^Push the shifter/);
+    const r = testRange(number, 0, text, 8);
+    expect(a.getMessageForNode(r.startContainer), 'a start on the marker alone is refused').toBeNull();
+    expect(messageAtStart(r), 'the click now finds the answer').not.toBeNull();
+    const focal = readFocalAtClick(r, r.toString())!;
+    expect(focal).not.toBeNull();
+    expect(focal.message.role).toBe('assistant');
+    // One block, nothing the cleaning drops (the reader writes a number there too), so the highlight is
+    // the browser's own selection text, as for any selection inside one block.
+    expect(focal.raw.highlight).toBe(r.toString());
+    expect(focal.raw.paragraph).toBe(a.getParagraphAround(testRange(text, 0, text, 1)));
+    // Wholly on the marker: the general reason, as before.
+    expect(whyNotExplainable(testRange(number, 0, number, number.data.length))).toMatch(/around the answer/);
   });
 });

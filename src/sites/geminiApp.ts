@@ -53,7 +53,7 @@ import {
   QUESTION_SECTION,
   accountAnswer,
   accountUser,
-  adjustSelectionAroundExcluded,
+  adjustSelectionAroundChips,
   answerBlocks,
   exclusionAt,
   formulaRootAt,
@@ -68,7 +68,7 @@ import {
   type ExclusionReason,
   type TextAccount,
 } from './geminiAppBlocks';
-import { formulaSelected } from './formulaSelection';
+import { formulaSelected, trimToReadable } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -571,6 +571,18 @@ function infoLineNote(answer: Element): string | null {
     : 'there is a status line under this answer, so it may not be complete';
 }
 
+/**
+ * The one refusal getMessageForNode makes for a part of a message: `node` is inside an excluded part of it
+ * (code the model ran, a card, an image, the thinking panel, a label, a list marker, …). Shared with
+ * adjustSelection, which moves an end out of exactly these parts (Task 15c fix 1), so the two cannot drift
+ * apart (a refused start that is never moved would bring live check 16 back).
+ */
+function inExcludedPart(node: Node): boolean {
+  const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const element = start?.closest(MESSAGE);
+  return !!element && exclusionAt(node, element) !== null;
+}
+
 const REASONS: Record<ExclusionReason, string> = {
   thinking: "This is the model's thinking, not its answer, so I don't explain it. Highlight text in the answer instead.",
   card: "This is an interactive card, which I don't read. Highlight the text around it instead.",
@@ -599,7 +611,7 @@ export const geminiAppAdapter: SiteAdapter = {
     if (!element) return null;
     // Inside an excluded part (thinking, a card, a source title, a suggested question, …): not the
     // message's content, so not explainable. explainBlockedReason says why.
-    if (exclusionAt(node, element)) return null;
+    if (inExcludedPart(node)) return null;
     const snapshot = readSnapshot();
     const id = snapshot?.byElement.get(element);
     const role = roleOf(element);
@@ -843,7 +855,11 @@ export const geminiAppAdapter: SiteAdapter = {
   adjustSelection(range: Range): Range {
     // A chip edge moves outside the chip; an end still inside an excluded part moves onto the readable
     // text the selection holds, so only a selection wholly inside a part gets its reason (Task 15c fix 1).
-    return adjustSelectionAroundExcluded(range);
+    return trimToReadable(
+      adjustSelectionAroundChips(range),
+      inExcludedPart, // the very refusal getMessageForNode makes
+      (node) => node.parentElement?.closest(MESSAGE) != null,
+    );
   },
 
   getSelectionChipRects(): DOMRect[] {

@@ -372,8 +372,21 @@ function answerRowOf(range: Range): Element | null {
   return row?.closest(ASSISTANT) ? row : null;
 }
 
-/** Text blocks inside a table cell, which the reader reads as part of their row (visitTable, rowText). */
-const ROW_TEXT_BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote';
+/**
+ * Text blocks inside a table cell that the reader reads only as part of their row (visitTable, rowText).
+ * Not a list item: a list in a cell is also indexed as blocks of its own (visitNested -> visitList), so an
+ * item's <paragraph> is the item, as indexed (Task 15c fix round 1). No capture has a list in a cell.
+ */
+const ROW_TEXT_BLOCKS = 'p, h1, h2, h3, h4, h5, h6, blockquote';
+
+/**
+ * The one refusal getMessageForNode makes for a part of a message: the learning widget's live part. Shared
+ * with adjustSelection, which moves an end out of exactly these parts (Task 15c fix 1), so the two cannot
+ * drift apart (a refused start that is never moved would bring live check 16 back).
+ */
+function inUnreadWidgetPart(node: Node): boolean {
+  return widgetPartAt(node) === 'unread';
+}
 
 /**
  * A selection across cells of one table row of an answer: written as the cleaned row (Task 15c fix 2),
@@ -399,7 +412,7 @@ export const chatgptAdapter: SiteAdapter = {
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
     const element = start?.closest<HTMLElement>(`${USER}, ${ASSISTANT}`);
     if (!element) return null;
-    if (widgetPartAt(node) === 'unread') return null; // not read, so not explained (explainBlockedReason says why)
+    if (inUnreadWidgetPart(node)) return null; // not read, so not explained (explainBlockedReason says why)
     const snapshot = readSnapshot();
     const id = snapshot?.byElement.get(element);
     const role = roleOf(element);
@@ -426,7 +439,8 @@ export const chatgptAdapter: SiteAdapter = {
     const anchor = range.commonAncestorContainer;
     const block = answerBlockOf(range);
     // Inside one table row, in a cell's text or across cells: the whole row, as it is indexed (as on
-    // claude.ai and the Gemini app). A cell's `p` is part of the row's block, not a block of its own.
+    // claude.ai and the Gemini app). A cell's `p` (heading, quote) is part of the row's block, not a block
+    // of its own; a list or code in a cell is read as blocks of their own and keeps its own <paragraph>.
     const row = answerRowOf(range);
     if (row && (!block || (row.contains(block) && block.matches(ROW_TEXT_BLOCKS)))) return tableRowText(row);
     if (block) return blockElementText(block, range.startContainer);
@@ -647,7 +661,7 @@ export const chatgptAdapter: SiteAdapter = {
     // 15c fix 1). Readable: in a question or an answer, and not text the reader leaves out.
     return trimToReadable(
       range,
-      (node) => widgetPartAt(node) === 'unread',
+      inUnreadWidgetPart, // the very refusal getMessageForNode makes
       (node) => !MIXED.leaveOut(node) && node.parentElement?.closest(`${USER}, ${ASSISTANT}`) != null,
     );
   },

@@ -128,6 +128,18 @@ describe('I1: a table selection keeps its rows', () => {
     }
   });
 
+  it('a list inside a cell is indexed as blocks of its own (visitNested), so a selection in its item has that item as its <paragraph>, not the row (Task 15c fix round 1, Minor 5)', () => {
+    // Hand-built: no ChatGPT capture has a list in a table cell.
+    const doc = loadDom(ANSWER('<table><tbody><tr><td><p>Cell words</p></td><td><ul><li>Item in a cell</li></ul></td></tr></tbody></table>'));
+    const message = adapter.getMessageContent(doc.querySelector<HTMLElement>('[data-markdown-text-style]')!);
+    expect(message.split('\n\n')).toContain('- Item in a cell'); // its own block
+    const item = textsOf(doc.querySelector('li')!)[0]!;
+    expect(adapter.getParagraphAround(range(item, 0, item, 4, item, 'Item'))).toBe('Item in a cell');
+    // A cell's <p> is still part of its row's block.
+    const cell = textsOf(doc.querySelector('td p')!)[0]!;
+    expect(adapter.getParagraphAround(range(cell, 0, cell, 4, cell, 'Cell'))).toMatch(/^Cell words \| /);
+  });
+
   it('a selection inside one cell keeps the browser text; its <paragraph> is the whole row, as indexed (Task 15c fix 2)', () => {
     const doc = loadDom(mathHtml, chat);
     const cell = Array.from(doc.querySelectorAll('td')).find((c) => c.textContent === '(1, -3, 2)')!;

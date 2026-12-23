@@ -36,7 +36,7 @@
 
 import type { Block } from '../rag/types';
 import { withListMarker } from './listMarkers';
-import { acrossCellsOfOneRow, cellSeparator, comparePoints, selectedText, trimToReadable } from './formulaSelection';
+import { acrossCellsOfOneRow, cellSeparator, comparePoints, selectedText } from './formulaSelection';
 import { NON_TEXT_SELECTOR, isNonText, readableText } from './nonText';
 import { firstClass } from './structure';
 
@@ -954,22 +954,6 @@ export function adjustSelectionAroundChips(range: Range): Range {
   if (startChip) adjusted.setStartAfter(startChip);
   if (endChip) adjusted.setEndBefore(endChip);
   return adjusted;
-}
-
-/**
- * The selection the click reads (SiteAdapter.adjustSelection): adjustSelectionAroundChips, then an end that
- * still lies inside any excluded part (code the model ran, a card, an image, a label, a list marker, …)
- * moved onto the readable message text the selection holds (trimToReadable, v12 Task 15c fix 1). So a drag
- * from "Show code" into the next paragraph explains that paragraph's words, and only a selection that lies
- * wholly inside a part gets its reason.
- */
-export function adjustSelectionAroundExcluded(range: Range): Range {
-  const known = new Map<Element, ExcludedPart | null>(); // one walk up per parent, not per text node
-  return trimToReadable(
-    adjustSelectionAroundChips(range),
-    (node) => excludedPartAt(node, known) !== null,
-    (node) => node.parentElement?.closest(MESSAGE_ELEMENT) != null,
-  );
 }
 
 // ---------------------------------------------------------------------------------------------
