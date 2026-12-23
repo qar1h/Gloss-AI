@@ -12,13 +12,17 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parseHTML } from 'linkedom';
 import type { PopupHandle } from './popup';
+import type { ExplainButtonHandle } from './explainButton';
 import { initialThreadState, threadReduce } from '../threadState';
-import { GUARD_HANDBACK_EVENT, POPUP_HOST_TAG, installPageKeyGuard } from '../pageKeyGuard';
+import { BUTTON_HOST_TAG, GUARD_HANDBACK_EVENT, POPUP_HOST_TAG, installPageKeyGuard } from '../pageKeyGuard';
 import { installPhasedDispatch } from './phasedEvents.testkit';
 
 installPhasedDispatch();
 
 let popup: PopupHandle;
+let button: ExplainButtonHandle;
+let buttonHost: HTMLElement;
+let buttonContainer: HTMLElement;
 let host: HTMLElement;
 let container: HTMLElement;
 let doc: Document;
@@ -61,12 +65,40 @@ beforeAll(async () => {
   container = document.createElement('div') as unknown as HTMLElement;
   host.append(container);
   document.body.append(host as never);
-  g.createShadowRootUi = async (_ctx: unknown, options: { onMount: (c: HTMLElement, s: { host: HTMLElement }) => void }) => ({
-    mount: () => options.onMount(container, { host }),
+  // Task 16c: the Explain button too, under a host with its real tag.
+  buttonHost = document.createElement(BUTTON_HOST_TAG) as unknown as HTMLElement;
+  buttonContainer = document.createElement('div') as unknown as HTMLElement;
+  buttonHost.append(buttonContainer);
+  document.body.append(buttonHost as never);
+  g.createShadowRootUi = async (_ctx: unknown, options: { name: string; onMount: (c: HTMLElement, s: { host: HTMLElement }) => void }) => ({
+    mount: () =>
+      options.name === BUTTON_HOST_TAG ? options.onMount(buttonContainer, { host: buttonHost }) : options.onMount(container, { host }),
   });
+  g.MutationObserver = class {
+    observe(): void {}
+    disconnect(): void {}
+  };
+  Object.assign(window, { requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined });
   const { createPopup } = await import('./popup');
+  const { createExplainButton } = await import('./explainButton');
   popup = await createPopup({} as never);
+  button = await createExplainButton({} as never, () => undefined, {});
 });
+
+/** A stand-in for the selection's Range (as in explainButton.test.ts): on screen, not collapsed. */
+const at = { top: 100, bottom: 120, left: 100, right: 300 };
+function buttonUp(): void {
+  const r = {
+    collapsed: false,
+    startContainer: { isConnected: true },
+    getBoundingClientRect: () => ({ ...at, width: at.right - at.left, height: at.bottom - at.top }),
+    getClientRects: () => [r.getBoundingClientRect()],
+    cloneRange: () => r,
+  };
+  button.show({ range: r as unknown as Range, rect: { ...at } }, 'light');
+}
+const explain = () => buttonContainer.querySelector('.explain-button') as HTMLButtonElement;
+const buttonShown = () => explain().classList.contains('visible');
 
 const askButton = () => container.querySelector('.popup-ask') as HTMLButtonElement;
 const composer = () => container.querySelector('.popup-composer') as HTMLElement;
@@ -112,6 +144,7 @@ function countBoxFocus(): void {
 
 beforeEach(() => {
   popup.close();
+  button.hide();
   seen = [];
 });
 
@@ -233,5 +266,54 @@ describe('the hand-back: "/" taken by the guard still runs our "/" behaviour, ex
     explained();
     host.dispatchEvent(new (win.CustomEvent as unknown as typeof CustomEvent)(GUARD_HANDBACK_EVENT, { detail: { key: '/' } }));
     expect(composer().hidden).toBe(true);
+  });
+});
+
+describe('the guard on the Explain button host (Task 16c, live check V12-U7c)', () => {
+  it('"a", "Z", "7", "?" and "/" on the Explain button: prevented, no page listener sees them (ChatGPT\'s window capture one included), and the button stays shown', () => {
+    buttonUp();
+    expect(buttonShown()).toBe(true);
+    for (const k of ['a', 'Z', '7', '?', '/']) expect(key(explain(), 'keydown', k).defaultPrevented, k).toBe(true);
+    expect(seen).toEqual([]);
+    expect(buttonShown()).toBe(true);
+  });
+
+  it('a "/" taken on the Explain button is handed back to nothing: an open popup\'s box stays closed', () => {
+    explained();
+    buttonUp();
+    countBoxFocus();
+    const handBacks: string[] = [];
+    const record = (event: Event) => handBacks.push(String((event as CustomEvent).detail));
+    host.addEventListener(GUARD_HANDBACK_EVENT, record);
+    buttonHost.addEventListener(GUARD_HANDBACK_EVENT, record);
+    key(explain(), 'keydown', '/');
+    host.removeEventListener(GUARD_HANDBACK_EVENT, record);
+    buttonHost.removeEventListener(GUARD_HANDBACK_EVENT, record);
+    expect(handBacks).toEqual([]);
+    expect(composer().hidden).toBe(true);
+    expect(askButton().hidden).toBe(false);
+    expect(boxFocuses).toBe(0);
+  });
+
+  it('its own keys are left alone: Enter, Space and Tab reach the page unprevented; Escape hides it and reaches the page', () => {
+    buttonUp();
+    for (const k of ['Enter', ' ', 'Tab']) expect(key(explain(), 'keydown', k).defaultPrevented, JSON.stringify(k)).toBe(false);
+    expect(buttonShown()).toBe(true);
+    const escape = key(explain(), 'keydown', 'Escape');
+    expect(escape.defaultPrevented).toBe(false);
+    expect(buttonShown()).toBe(false);
+    expect(seen.filter((line) => line.endsWith('window capture'))).toEqual([
+      'keydown Enter window capture', 'keydown   window capture', 'keydown Tab window capture', 'keydown Escape window capture',
+    ]);
+  });
+
+  it('a key from the page with the button showing is untouched', () => {
+    buttonUp();
+    const pageBox = doc.createElement('textarea');
+    doc.body.append(pageBox);
+    const down = key(pageBox, 'keydown', 'a');
+    pageBox.remove();
+    expect(down.defaultPrevented).toBe(false);
+    expect(seen).toEqual(['keydown a window capture', 'keydown a document capture', 'keydown a document bubble', 'keydown a window bubble']);
   });
 });
