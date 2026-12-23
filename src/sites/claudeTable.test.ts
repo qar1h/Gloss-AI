@@ -96,6 +96,37 @@ describe('claude.ai reads a table: one list-item block per row, cells joined wit
     expect(adapter.getFormulaHighlight(range)).toBeNull(); // the browser's own text ("Right")
   });
 
+  // Fix 1 of the review (Minor 1). Neither layout below is in any capture: the real captured table is put
+  // inside a list item, and a <p> into a cell, as getBlocks already supports both.
+  it('a table inside a list item, a selection from the header into a row: one line per row, never the item', () => {
+    const doc = loadDom(read('claude-table.html'));
+    const li = answerRow(doc).querySelector('li')!;
+    const itemText = adapter.getParagraphAround(testRange(textsUnder(li)[0]!, 0, textsUnder(li)[0]!, 1));
+    const table = answerRow(doc).querySelector('.md-table-scroll')!;
+    li.appendChild(table);
+    expect(adapter.getMessageBlocks(answerRow(doc)).map((b) => b.text)).toEqual(expect.arrayContaining(ROWS));
+    const head = textsUnder(table.querySelector('thead tr')!)[0]!;
+    const cell = textsUnder(table.querySelectorAll('tbody tr')[0]!.children[0]!)[0]!;
+    const range = testRange(head, 0, cell, cell.data.length);
+    const expected = `${ROWS[0]}\nPythagorean theorem`;
+    expect(adapter.getParagraphAround(range)).toBe(expected);
+    expect(adapter.getFormulaHighlight(range)).toBe(expected);
+    expect(adapter.getSelectionText(range)).toBe(expected);
+    // Inside one cell of that table: the row, as indexed (not the list item, whose text leaves the table out).
+    const one = testRange(cell, 0, cell, 4);
+    expect(adapter.getParagraphAround(one)).toBe(ROWS[1]);
+    expect(itemText).not.toContain('|');
+  });
+
+  it('a <p> inside a cell: the <paragraph> of a highlight there is its row, as indexed', () => {
+    const doc = loadDom(read('claude-table.html'));
+    const cell = answerRow(doc).querySelectorAll('tbody tr')[0]!.children[2]!;
+    cell.innerHTML = '<p>Right triangles only</p>';
+    expect(adapter.getMessageBlocks(answerRow(doc)).map((b) => b.text)).toContain(ROWS[1]);
+    const t = textsUnder(cell)[0]!;
+    expect(adapter.getParagraphAround(testRange(t, 0, t, 5))).toBe(ROWS[1]);
+  });
+
   it('a selection across a whole row: highlight, quote and <paragraph> are the row as indexed', () => {
     const doc = loadDom(read('claude-table.html'));
     const tr = answerRow(doc).querySelectorAll('tbody tr')[0]!;

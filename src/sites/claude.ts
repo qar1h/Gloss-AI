@@ -493,7 +493,16 @@ function selectionWithoutExcluded(range: Range, force = false): string | null {
 function selectionBlock(range: Range): Element | null {
   const common = range.commonAncestorContainer;
   if (!common || !closestRow(common)) return null;
-  return elementOf(common)?.closest(BLOCK_SELECTOR) ?? null;
+  const el = elementOf(common);
+  const block = el?.closest(BLOCK_SELECTOR) ?? null;
+  if (!el || !block || block.matches('pre')) return block;
+  // As getBlocks indexes a table (Task 15b fix 2): a block inside a row is part of the row, and a
+  // selection inside a table but across rows is across blocks, even when the table sits in a list item
+  // or a quote (whose own text leaves the table out). Neither layout is in a capture.
+  const row = el.closest(TABLE_ROW);
+  if (row) return row;
+  const table = el.closest('table');
+  return table && block.contains(table) ? null : block;
 }
 
 /** A selection inside an answer that lies in no one block: it crosses blocks (getParagraphAround's multi-block case). */
