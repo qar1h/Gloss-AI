@@ -406,3 +406,22 @@ Deferred (Minor):
 - The box's identification by `composedPath()[0]` assumes an open shadow root (WXT's default), as `slashIsOurs` already does.
 
 Final checks at e4d244b: 1994 tests in 92 files pass, compile clean, build check passes, golden snapshot unchanged.
+
+## Task 16b: an early page-world key guard on ChatGPT (2026-12-24)
+
+Live re-check at e4d244b (logged-in ChatGPT, the Gemini app): V12-U7a passed on both ("/" with Simplify or the header focused opens and focuses our box; the composer stays empty); V12-U7b passed on the Gemini app and for typing in our box on ChatGPT; V12-X7a passed (the Pythagorean slider widget has no caption, so a slider's letter label "a": the widget reason with ⓘ, `.popup-banner-text` weight 400). **V12-U7b FAILED on ChatGPT:** "a" with Simplify or the header focused was typed into ChatGPT's composer. The user's logging: at window capture `prevented=false, activeElement=HIGHLIGHT-EXPLAINER-POPUP`; from document capture on, `prevented=true, activeElement=` ChatGPT's composer. A ChatGPT window capture keydown listener, registered before our content script (document_idle), moves focus and inserts the character itself (the case Task 16a predicted). The user asked for the early page-world script.
+
+Built in Task 16b (e0d4c4c, a63b8d8, 8376365, 311f0fc; Opus review approved, 0 Critical, 0 Important, 3 Minor):
+- `pageKeyGuard` as a second content script, `world: 'MAIN'`, `runAt: 'document_start'`, **chatgpt.com only** (ruling: the only site that needs it; Google pages enforce Trusted Types on page-world code; cost if wrong: one more `matches` entry). A window capture keydown listener registered before ChatGPT's takes typing keys (one character, no Ctrl/Meta/Alt; AltGr counts as typing) and "/" when the target is our popup host and focus is not our text box: preventDefault + stopImmediatePropagation. Leaves Space, Enter, Escape, Tab, arrows, every other key our popup handles, and IME composition. The decision is a pure function, tested directly.
+- Hand-back: stopping at window capture in the page world also stops our content script's listeners, so the guard dispatches a CustomEvent with a string detail on our host; the popup runs the existing "/" behaviour (tests: "/" handled exactly once; removing the stop or the hand-back fails them). Typing keys are handed back only to reset the 16a "/" keyup latch. The 16a isolated-world guards are kept (other sites, later listeners).
+- The guard holds no data, settings or key, calls no `chrome.*`, logs nothing, and only reads the active element / composed path and dispatches the one event. The page can remove it or spoof the event; a spoofed event is ignored unless the popup is visible and at worst opens our own box.
+- Built manifest: the new script is MAIN world, document_start, chatgpt.com only; the existing content script entry is identical to a build without it.
+- CLAUDE.md: the Trusted Types gotcha names this one page-world script and why it exists.
+
+Deferred (Minor, from the review):
+- A "/" taken while the popup is not yet (or no longer) visible is handled zero times (eaten, nothing typed, nothing opened). Harmless; the hand-back comment could say it is intended.
+- The Explain button host is not guarded (brief scope). Live line V12-U7c; widen only if it leaks.
+- macOS Option+letter types with `altKey` and is not taken (Windows-only user; matches "no Alt").
+- Live-only proofs: a page-world stopImmediatePropagation stops the content script's listeners, and the page-world CustomEvent reaches the content script with its string detail (V12-U7a on ChatGPT shows both).
+
+Final checks at 311f0fc: 2061 tests in 95 files pass, compile clean, build check passes, golden snapshot unchanged.

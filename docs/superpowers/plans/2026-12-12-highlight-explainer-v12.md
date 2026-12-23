@@ -1237,6 +1237,7 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-U7: **/** with the popup focused opens the box.
   - V12-U7a (Task 16a fix 1, found live 2026-12-23: ChatGPT also typed "/" into its composer): the same on ChatGPT and the Gemini app, with focus on Simplify, then on the header: nothing appears in the site's composer.
   - V12-U7b (Task 16a fix round 1): press "a" with focus on Simplify, then on the header (ChatGPT and the Gemini app): nothing appears in the site's composer. Then type "abc" in our box: it appears there.
+  - V12-U7c (Task 16b review, Minor 2): on ChatGPT, Tab to the Explain button (selection showing) and press "a": nothing appears in ChatGPT's composer. If it does, the page-world guard's host check widens to the button (a one-line change).
 - V12-U8: no button on an error banner or the first-run card.
 
 **Placement (section 1):**
