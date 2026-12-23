@@ -1373,7 +1373,7 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 
 **Formulas (section 6), reading `__glossPrompt()`'s `<highlight>`:**
 - V12-M1: word + whole inline formula + word: `$…$` between the words.
-- V12-M2: a selection starting inside a formula: that formula raw, whole ones replaced.
+- V12-M2: a selection starting inside a formula: that formula as its glyphs, once (not its MathML and glyphs together), whole ones replaced by TeX (changed in Task 15, I2).
 - V12-M3: a whole formula alone: still its TeX.
 
 **claude.ai tool-use answers (section 14), claude.ai only, light and dark:**
@@ -1385,7 +1385,7 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-C6: a web-search answer with source chips: `__glossPrompt()` shows the sentences without "sciencedaily.com +3"-style text.
 - V12-C7: highlight only a source chip: the one-sentence reason.
 - V12-C8: open a tool row (click it so its details show), then `__glossPrompt()` on that answer: the same text as before opening it.
-- V12-C9 (found live 2026-12-13, Task 0b fix 2): drag from the blank space right after a paragraph that ends in a source chip ("…sciencedaily.com +3") into the next paragraph. The range starts inside the chip at its very end (the " +3" text node, offset 3), so no chip character is selected: a normal explanation, not the source-link reason. The mirror: a drag that ends right before a chip (offset 0 of the chip's first text node): a normal explanation. A selection that really includes chip or tool-row characters keeps the V12-C2/C7 behaviour. **Passed live 2026-12-13** (the drag, done twice, and the mirror; words plus a visible chip explained with the chip left out). The tool-row variant (a drag starting just after a closed tool row's title) is **not reachable by mouse**: claude.ai does not let a selection start there (the drag selects nothing; one ending there snaps back to the text). It rests on its unit tests (`claudeSelectionEdge.test.ts`).
+- V12-C9 (found live 2026-12-13, Task 0b fix 2): drag from the blank space right after a paragraph that ends in a source chip ("…sciencedaily.com +3") into the next paragraph. The range starts inside the chip at its very end (the " +3" text node, offset 3), so no chip character is selected: a normal explanation, not the source-link reason. The mirror: a drag that ends right before a chip (offset 0 of the chip's first text node): a normal explanation. A selection that really includes chip or tool-row characters plus answer words is explained from the words, with the chip or tool-row text left out (changed in Task 15c, which reverses Task 0b fix 2's refusal; see V12-H14); a selection wholly inside a chip or tool row keeps the V12-C2/C7 reason. **Passed live 2026-12-13** (the drag, done twice, and the mirror; words plus a visible chip explained with the chip left out). The tool-row variant (a drag starting just after a closed tool row's title) is **not reachable by mouse**: claude.ai does not let a selection start there (the drag selects nothing; one ending there snaps back to the text). It rests on its unit tests (`claudeSelectionEdge.test.ts`).
 - V12-C10: highlight the action bar's timestamp ("2 minutes ago"): a one-sentence reason, not an explanation (new in Task 0b, intended). **Not reachable by mouse** (2026-12-13): claude.ai does not let a selection start on the action bar. It rests on its unit test.
 
 **Task G: the Gemini app's 2026-12 layout (the Gemini app only, light and dark; reload the tab after the update):**
@@ -1430,6 +1430,32 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
   - V12-G11d: in a question with an empty line between two lines of code (not captured yet): the empty line is still there, once, in `<user_question>`. If not, capture that question (unformatted).
   - V12-G11e: copy the same lines (indented code, several lines) from an editor, PASTE them as a question and send it. When the answer is finished, `__glossPrompt()` on a highlight in that answer: the `<user_question>` section keeps the line breaks (a pasted question may be built differently from a typed one; not captured yet).
   - V12-G11f: the same pasted question: the indented lines keep the spaces at their start. If either fails, capture that question (unformatted).
+
+**Highlight text and selections (Tasks 13–15c), reading `__glossPrompt()` or the debug log; the highlight, the popup quote, `<paragraph>` and the message are each their own place to look:**
+- V12-H1: select from one paragraph into the next: one line per paragraph in the highlight.
+  - V12-H1a: the same in the popup quote.
+- V12-H2: select across two list items: one line per item, no blank line between.
+- V12-H3: select from a paragraph into a code block: one line per block, code indentation kept.
+- V12-H4: select two lines inside one code block: the browser's own text, indentation kept.
+- V12-H5: select across cells of ONE table row, with no formula in it: the cleaned row, cells joined with " | ", no tabs.
+  - V12-H5a: the same with a formula in the row: the formula once, as TeX, inside the row.
+  - V12-H5b: `<paragraph>` for that selection is the whole row; a selection of the whole row sends no repeated `<paragraph>`.
+  - V12-H5c: select inside one cell only: the browser's own text.
+- V12-H6: select across two or more rows: one line per row with " | ".
+- V12-H7: (C) explain near a table: `<message_being_explained>` holds the table, one row per line with " | ", header first.
+- V12-H8: (C) in a long chat with a table, `__glossSearch('<a word only in the table>')` finds the table's chunk.
+- V12-H9: (A, 2026-12 layout) an answer with ran code, "Show code" collapsed: `<message_being_explained>` has no "Show code", no ran code and no output.
+  - V12-H9a: the same answer with "Show code" open: the message is identical.
+  - V12-H9b: an ordinary code block in that answer is still in the message.
+- V12-H10: (A) select from "Show code" into the next paragraph: an explanation (not the ran-code reason) of the paragraph's words only.
+  - V12-H10a: the same in the popup quote.
+  - V12-H10b: the mirror, from a paragraph into the ran block: an explanation of the paragraph's words only.
+- V12-H11: (A) highlight wholly inside the ran code, or on "Python" / "Code output": the ran-code reason.
+- V12-H12: drag from the end of an answer into the next question: no "You said:", "ChatGPT said:", time or button text in the highlight.
+  - V12-H12a: the same in the popup quote.
+- V12-H13: (G) drag from the interactive widget's captions or sliders into the text after it ("Where:"): an explanation of the readable words only, no widget live-part text.
+- V12-H14: (C) drag from words before a source chip, across the chip, into the next words: an explanation, with the chip's text not in the highlight or the quote (changed in Task 15c).
+- V12-H15: (A) a question's Expand arrow or copy button gives a reason worded for the question. **Not testable by hand** (2026-12-23: the buttons can't be selected alone, and a drag onto the arrow clicks it). Rests on tests.
 
 **First run and leftovers:**
 - V12-K1: key removed: the first-run card; nothing sent (no request in the service worker's Network panel).
