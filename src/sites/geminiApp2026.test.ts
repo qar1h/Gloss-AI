@@ -477,18 +477,35 @@ describe.each(['sources', 'sources-reloaded'] as const)('the %s fixture: chips a
 });
 
 describe('a highlight in the parts around an answer', () => {
-  it('the action bar, the code label, a list marker and the question buttons: the general reason', () => {
+  it('the action bar, the code label and a list marker: the general reason', () => {
     const doc = showFixture('content');
     for (const selector of [
       '[data-testid="chat-response-action-bar"] button span',
       '[data-testid="code-block"] > [data-suppress-highlight-to-ask] span',
       'ol li > [data-hide-from-message-actions] span',
-      '[data-testid="user-turn-actions"] button span',
     ]) {
       const el = doc.querySelector(selector)!;
       expect(el, selector).not.toBeNull();
       expect(adapter.getMessageForNode(el), selector).toBeNull();
       expect(adapter.explainBlockedReason!(el), selector).toMatch(/around the answer/);
+    }
+  });
+
+  // Task 15b fix 4 (review Minor 3): a button under or beside the question is not "around the answer".
+  it('the question expand toggle and the question buttons: a reason worded for the question', () => {
+    for (const [name, selector] of [
+      ['ran-code', '[data-testid="user-prompt-collapse-toggle"] span span'],
+      ['ran-code', '[data-testid="user-turn-actions"] button span'],
+      ['content', '[data-testid="user-turn-actions"] button span'],
+    ] as const) {
+      const doc = showFixture(name);
+      const el = doc.querySelector(selector)!;
+      expect(el, selector).not.toBeNull();
+      expect(adapter.getMessageForNode(el), selector).toBeNull();
+      const why = adapter.explainBlockedReason!(el)!;
+      expect(why, selector).toMatch(/question/);
+      expect(why, selector).not.toMatch(/answer/);
+      expect(why, selector).not.toMatch(/\bGemini\b(?! app| API)/);
     }
   });
 

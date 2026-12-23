@@ -793,9 +793,11 @@ export const geminiAppAdapter: SiteAdapter = {
     const within = page === NEW_LAYOUT ? start.closest(CONVERSATION) : turn.element.parentElement;
     const excluded = exclusionAt(node, within);
     if (excluded) {
-      return excluded.reason
-        ? REASONS[excluded.reason]
-        : 'This is part of the page around the answer (a label, a source, a suggestion or a notice), not the answer itself, so there is nothing to explain.';
+      if (excluded.reason) return REASONS[excluded.reason];
+      // A part of a question's own section (its copy and edit buttons, the Expand arrow, an attachment's
+      // name) is not "around the answer" (Task 15b fix 4).
+      if (start.closest(USER)) return 'This is part of the page around your question (a button or an attached file), not the question itself, so there is nothing to explain.';
+      return 'This is part of the page around the answer (a label, a source, a suggestion or a notice), not the answer itself, so there is nothing to explain.';
     }
 
     const messageEl = start.closest(MESSAGE);
