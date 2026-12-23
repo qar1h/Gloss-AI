@@ -152,6 +152,7 @@ import { followAnchor, type FollowAction } from './follow';
 import { REANCHOR_RETRY_MS } from './anchor';
 import { POPUP_STYLE } from './popupStyle';
 import { themeCss, type ThemeName } from './theme';
+import { GUARD_HANDBACK_EVENT, POPUP_HOST_TAG } from '../pageKeyGuard';
 
 const THINKING = '<p class="popup-loading">Thinking…</p>';
 const READING_THE_CHAT = 'Reading the chat…';
@@ -1622,10 +1623,30 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     }
     event.preventDefault();
     event.stopImmediatePropagation();
+    runSlash();
+  }
+
+  /** What a taken "/" does: opens the box, or moves into it when it is already open. */
+  function runSlash(): void {
     slashTaken = true;
     if (!askEl || !composerEl || !inputEl) return;
     if (!askEl.hidden) openBox();
     else if (!composerEl.hidden) inputEl.focus({ preventScroll: true });
+  }
+
+  /**
+   * A key ChatGPT's early page-world guard took (Task 16b, `content/pageKeyGuard.ts`): it prevented and
+   * stopped the keydown on window before any other listener, ours included (so onSlash and the root's
+   * handler never see it), and hands it back here as an event on our host, its `detail` the key. A "/"
+   * runs the "/" behaviour; any other taken key (a typing key: the popup has no letter shortcuts) only ends
+   * a taken "/", as any keydown does in onSlash. Ignored while the popup is not shown (the page can
+   * dispatch this event too: at worst it opens our own box).
+   */
+  function onGuardHandBack(event: Event): void {
+    const key = (event as CustomEvent<unknown>).detail;
+    if (typeof key !== 'string' || !popupEl?.classList.contains('visible')) return;
+    if (key === '/') runSlash();
+    else slashTaken = false;
   }
 
   /** The release of a "/" taken above (M8: the page's shortcuts listen for keyups too). */
@@ -1730,12 +1751,13 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   }
 
   const ui = await createShadowRootUi(ctx, {
-    name: 'highlight-explainer-popup',
+    name: POPUP_HOST_TAG, // 'highlight-explainer-popup', never renamed (CLAUDE.md); the page-world guard finds it by it
     position: 'inline',
     anchor: 'body',
     css: `${themeCss()}\n${POPUP_STYLE}`,
     onMount(container, shadow) {
       hostEl = shadow.host as HTMLElement;
+      hostEl.addEventListener(GUARD_HANDBACK_EVENT, onGuardHandBack);
 
       const popup = document.createElement('div');
       popup.className = 'popup';

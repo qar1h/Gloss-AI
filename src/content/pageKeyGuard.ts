@@ -85,7 +85,7 @@ export function guardTakes(event: GuardKey, path: readonly unknown[]): boolean {
  * Registers the guard: one window capture-phase keydown listener. Called once, at document_start in the
  * page world, before the page's own scripts. `win` is a parameter for tests.
  */
-export function installPageKeyGuard(win: Window): void {
+export function installPageKeyGuard(win: Window & typeof globalThis): void {
   const CustomEventCtor = win.CustomEvent;
   win.addEventListener(
     'keydown',
