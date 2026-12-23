@@ -137,4 +137,31 @@ describe('claude.ai reads a table: one list-item block per row, cells joined wit
     expect(adapter.getSelectionText(range)).toBe(ROWS[1]);
     expect(adapter.getParagraphAround(range)).toBe(ROWS[1]);
   });
+
+  // Final review Minor 1. No capture has a <br> or two <p> in a cell (Claude does write <br> in markdown
+  // cells); they are put into one cell of the real capture. Before, textContent glued the words ("ab").
+  describe('words in a cell are not glued at a <br> or between two <p> (final review Minor 1)', () => {
+    const cases: Array<[string, string]> = [
+      ['a <br>', 'Right triangles<br>only'],
+      ['two <p>', '<p>Right triangles</p><p>only</p>'],
+    ];
+    for (const [name, html] of cases) {
+      it(`${name} in a cell: the index and the <paragraph> of a one-row selection keep the words apart`, () => {
+        const doc = loadDom(read('claude-table.html'));
+        const cell = answerRow(doc).querySelectorAll('tbody tr')[0]!.children[2]!;
+        cell.innerHTML = html;
+        const row = 'Pythagorean theorem | $a^2 + b^2 = c^2$ | Right triangles only';
+        expect(adapter.getMessageBlocks(answerRow(doc)).map((b) => b.text)).toContain(row);
+        const t = textsUnder(cell)[0]!;
+        expect(adapter.getParagraphAround(testRange(t, 0, t, 5))).toBe(row);
+      });
+    }
+
+    it('a <br> in an ordinary paragraph is a space too', () => {
+      const doc = loadDom(read('claude-table.html'));
+      const p = answerRow(doc).querySelector('p')!;
+      p.innerHTML = 'first line<br>second line';
+      expect(adapter.getMessageBlocks(answerRow(doc)).map((b) => b.text)).toContain('first line second line');
+    });
+  });
 });

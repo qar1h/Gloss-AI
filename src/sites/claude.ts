@@ -308,7 +308,17 @@ function inlineText(el: Element): string {
   clone.querySelectorAll('pre, table').forEach((block) => block.remove());
   writeFormulas(clone);
   stripNonText(clone);
+  separateWords(clone);
   return normalizeWhitespace(clone.textContent ?? '');
+}
+
+/** In a detached copy: a <br> is a space, and a block inside (a cell's <p>, a <li>, ...) is followed by one, so words never glue. */
+function separateWords(clone: Element): void {
+  const doc = clone.ownerDocument;
+  for (const br of Array.from(clone.querySelectorAll('br'))) br.replaceWith(doc.createTextNode(' '));
+  for (const block of Array.from(clone.querySelectorAll('p, div, li, ul, ol, blockquote, h1, h2, h3, h4, h5, h6'))) {
+    block.after(doc.createTextNode(' '));
+  }
 }
 
 /**

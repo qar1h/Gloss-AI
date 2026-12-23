@@ -11,8 +11,11 @@ import { hashText } from './hash';
 //     dropped (sites/claude.ts). claude.ai's stored chunks of messages with math held each formula
 //     three times and missed every display equation.
 //   4 (2026-12-23): claude.ai tables are read, one block per row (sites/claude.ts). claude.ai's stored
-//     chunks of messages with a table had no table at all.
-export const CHUNKER_VERSION = 4;
+//     chunks of messages with a table had no table at all. The same bump covered the Gemini app's 2026-12
+//     ran-code exclusion (different block text for the same page; that index lives for one page load).
+//   5 (2026-12-24): claude.ai inline text keeps words apart at a <br> and between block children, e.g. a
+//     table cell with a <br> or two <p> (sites/claude.ts); they were glued ("ab") before.
+export const CHUNKER_VERSION = 5;
 
 const MAX_CHUNK_WORDS = 180;
 const MERGE_THRESHOLD_WORDS = 20;
