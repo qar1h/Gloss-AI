@@ -236,6 +236,8 @@ describe('the popup host: our own keys still work', () => {
     explained();
     key(simplify(), 'keydown', 'Escape');
     expect(popupEl().classList.contains('visible')).toBe(false);
+    // The page's capture listeners see it (it is not a typing key); the root stops it, so no bubble one does.
+    expect(seen).toEqual(['keydown Escape document capture', 'keydown Escape body capture']);
   });
 
   it('Enter and Space on the Ask button open the box', () => {

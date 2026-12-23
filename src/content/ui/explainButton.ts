@@ -462,6 +462,8 @@ export async function createExplainButton(
   function onButton(event: Event): boolean {
     return hostEl !== null && event.composedPath().includes(hostEl);
   }
+  // index.ts creates the button before the popup, so this listener runs before the popup's `onSlash`: a key
+  // taken here never reaches it and does not reset the popup's "/" latch (harmless: a stray "/" keyup from the popup stays ours).
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keypress', onKeyPress, true);
   ctx.onInvalidated?.(() => {
