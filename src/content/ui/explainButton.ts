@@ -35,6 +35,7 @@ import { createCoverage, lineCovered, type CoverVerdict } from './coverage';
 import { whereIs } from './follow';
 import { viewportSize, type Rect } from './placement';
 import { nestedBands, outsideBand, scrollingAncestors, windowScrolls } from './scrollClip';
+import { BUTTON_HOST_TAG, isTypingKey } from '../pageKeyGuard';
 
 const STYLE = `
   .explain-button {
@@ -203,7 +204,7 @@ export async function createExplainButton(
   const conversation = options.container ?? (() => null);
 
   const ui = await createShadowRootUi(ctx, {
-    name: 'highlight-explainer-button',
+    name: BUTTON_HOST_TAG, // 'highlight-explainer-button', never renamed (CLAUDE.md); the page-world guard finds it by it
     position: 'inline',
     anchor: 'body',
     css: `${themeCss()}\n${STYLE}`,
@@ -434,12 +435,38 @@ export async function createExplainButton(
   // can't hide it from us. Only hides: no preventDefault, no stopPropagation, the selection is left alone, and the
   // page still gets its Escape. Skipped while an IME is composing (Escape cancels the composition).
   // Task 12: a hide, so no scroll or mutation brings it back; the next selection change or reshow does.
+  //
+  // Task 16c (live check V12-U7c): a typing key or "/" pressed with focus on the button is ours and never
+  // the page's: prevented and stopped here, before every document and bubble listener (on claude.ai one on
+  // the bubble path typed a character pressed on our popup into its composer, ignoring preventDefault;
+  // ChatGPT's window capture listener, which comes before this one, is the page-world guard's,
+  // `content/pageKeyGuard.ts`). The button has no letter or "/" behaviour, so nothing of ours is lost.
+  // Space and Enter (its click), Escape (above) and Tab are not typing keys and are left as they were.
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && !event.isComposing) hide();
+    if (event.key === 'Escape' && !event.isComposing) {
+      hide();
+      return;
+    }
+    if (onButton(event) && isTypingKey(event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
   };
+  // Any keypress on the button is kept from the page too (the popup's 16a pattern: ChatGPT has a window
+  // keypress listener that focuses its composer when focus is not editable). Only stopped, never
+  // prevented, so the button's own Enter and Space still click it.
+  const onKeyPress = (event: KeyboardEvent): void => {
+    if (onButton(event)) event.stopImmediatePropagation();
+  };
+  /** The key's target (the focused element) is in our button's host. */
+  function onButton(event: Event): boolean {
+    return hostEl !== null && event.composedPath().includes(hostEl);
+  }
   window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keypress', onKeyPress, true);
   ctx.onInvalidated?.(() => {
     window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('keypress', onKeyPress, true);
     hide();
   });
 

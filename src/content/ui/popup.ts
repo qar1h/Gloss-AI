@@ -152,7 +152,7 @@ import { followAnchor, type FollowAction } from './follow';
 import { REANCHOR_RETRY_MS } from './anchor';
 import { POPUP_STYLE } from './popupStyle';
 import { themeCss, type ThemeName } from './theme';
-import { GUARD_HANDBACK_EVENT, POPUP_HOST_TAG } from '../pageKeyGuard';
+import { GUARD_HANDBACK_EVENT, POPUP_HOST_TAG, isTypingKey } from '../pageKeyGuard';
 
 const THINKING = '<p class="popup-loading">Thinking…</p>';
 const READING_THE_CHAT = 'Reading the chat…';
@@ -1589,13 +1589,13 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   }
 
   /**
-   * A plain "/" pressed with focus in the popup, outside the box (a key event's target is the focused
+   * A typing key (one printable character, no Ctrl, Meta or Alt but AltGr, not during IME composition;
+   * "/" is one) pressed with focus in the popup, outside the box (a key event's target is the focused
    * element; the composed path names the host from any listener, inside the shadow root or on window).
-   * In the box it is just a character.
+   * In the box it is just a character. The same rule as ChatGPT's page-world guard (`isTypingKey`).
    */
-  function slashIsOurs(event: KeyboardEvent): boolean {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || composing(event)) return false;
-    return inPopupOutsideBox(event);
+  function keyIsOurs(event: KeyboardEvent): boolean {
+    return isTypingKey(event) && inPopupOutsideBox(event);
   }
 
   /** The key's target (the focused element) is in the popup and is not our text box. */
@@ -1609,21 +1609,27 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   let slashTaken = false;
 
   /**
-   * "/" while focus is in the popup opens the box or moves into it (Task 16a fix 1). Heard on window in
-   * the CAPTURE phase (registered once, below), where it stops. A stop on the way up (on the popup root,
-   * as before) comes after every capture-phase page listener: ChatGPT has keydown listeners in the
-   * capture phase on window and document, and with the old stop it still typed "/" into its composer
-   * (V12-U7). Neither typed nor seen by the page, even when there is nothing to open yet. Also on the
-   * popup root, which only matters where the window listener is not there.
+   * A typing key or "/" while focus is in the popup, outside the box, is ours and never the page's; "/"
+   * opens the box or moves into it (Task 16a fix 1). Heard on window in the CAPTURE phase (registered once,
+   * below), where it is prevented and stopped, before every document and bubble listener. A stop on the
+   * way up (on the popup root, as before) comes after every capture-phase page listener: ChatGPT has
+   * keydown listeners in the capture phase on window and document, and with the old stop it still typed
+   * "/" into its composer (V12-U7). Task 16c: every typing key, not only "/": on claude.ai a listener on
+   * the bubble path between our host and document ignored our preventDefault, focused its composer and
+   * typed the character there (V12-U7b). A page window capture listener registered before ours is the
+   * one thing this cannot beat (ChatGPT's: the page-world guard, `content/pageKeyGuard.ts`). Neither
+   * typed nor seen by the page, even when there is nothing to open yet. Also on the popup root, which
+   * only matters where the window listener is not there (once it ran, the root never sees the key).
    */
   function onSlash(event: KeyboardEvent): void {
-    if (!slashIsOurs(event)) {
+    if (!keyIsOurs(event)) {
       slashTaken = false; // any other keydown ends a taken "/": its keyup never came back to us (review Minor 1)
       return;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    runSlash();
+    if (event.key === '/') runSlash();
+    else slashTaken = false; // a letter is no shortcut of ours: it only ends a taken "/", as any keydown does
   }
 
   /** What a taken "/" does: opens the box, or moves into it when it is already open. */
@@ -1993,8 +1999,9 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   });
   ui.mount();
 
-  // Task 16a fix 1: "/" from inside the popup, stopped before any page listener but a window-capture one
-  // the page registered before us (we load at document_idle), the Explain button's Escape pattern (B10).
+  // Task 16a fix 1 (and 16c: every typing key): "/" and typing keys from inside the popup, stopped before
+  // any page listener but a window-capture one the page registered before us (we load at document_idle),
+  // the Explain button's Escape pattern (B10).
   // Registered once, at content-script start rather than at each open, to come before as many page
   // listeners as possible. Both only act on keys whose composed path holds our host.
   window.addEventListener('keydown', onSlash, true);
