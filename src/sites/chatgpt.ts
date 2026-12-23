@@ -41,7 +41,8 @@ import {
   userBlocks,
   widgetPartAt,
 } from './chatgptBlocks';
-import { acrossCellsOfOneRow, formulaSelected, highlightWithFormulas, trimToReadable } from './formulaSelection';
+import { acrossCellsOfOneRow, formulaSelected, highlightWithFormulas, selectedText, trimToReadable } from './formulaSelection';
+import { NON_TEXT_SELECTOR } from './nonText';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -392,12 +393,49 @@ function answerRowOf(range: Range): Element | null {
 const ROW_TEXT_BLOCKS = 'p, h1, h2, h3, h4, h5, h6, blockquote';
 
 /**
- * The one refusal getMessageForNode makes for a part of a message: the learning widget's live part. Shared
- * with adjustSelection, which moves an end out of exactly these parts (Task 15c fix 1), so the two cannot
- * drift apart (a refused start that is never moved would bring live check 16 back).
+ * A point in a turn beside its messages: inside the turn (`[data-turn-key]`) but in neither the question
+ * bubble nor the answer. Nothing there is read: an empty spacer at the top of the answer's half of the turn
+ * (seen live 2026-12-24, no capture has it), the gap between the question and the answer, the hidden role
+ * heading, the timestamp, the empty action bars. Keyed on structure only, never on a spacer's classes.
  */
-function inUnreadWidgetPart(node: Node): boolean {
-  return widgetPartAt(node) === 'unread';
+function besideMessages(node: Node): boolean {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  return el?.closest(TURN) != null && el.closest(`${USER}, ${ASSISTANT}`) == null;
+}
+
+/**
+ * The one refusal getMessageForNode makes: a point beside the messages of a turn, or in the learning
+ * widget's live part. Shared with adjustSelection, which moves an end out of exactly these places (Task 15c
+ * fix 1; the spacer fix, 2026-12-24), so the two cannot drift apart (a refused start that is never moved
+ * would bring live check 16 back).
+ */
+function notRead(node: Node): boolean {
+  return besideMessages(node) || widgetPartAt(node) === 'unread';
+}
+
+/** Readable text: in a question or an answer, and not text the reader leaves out. */
+function isReadable(node: Text): boolean {
+  return !MIXED.leaveOut(node) && node.parentElement?.closest(`${USER}, ${ASSISTANT}`) != null;
+}
+
+/**
+ * The text of `range` that lies outside `words` (a copy of it with an end moved by adjustSelection), not
+ * counting whitespace and style/script text: what a moved end skipped over.
+ */
+function skippedText(range: Range, words: Range): Text[] {
+  const pieces = selectedText(range);
+  const movedStart = words.startContainer !== range.startContainer || words.startOffset !== range.startOffset;
+  const movedEnd = words.endContainer !== range.endContainer || words.endOffset !== range.endOffset;
+  const from = movedStart ? pieces.findIndex((p) => p.node === words.startContainer) : 0;
+  const to = movedEnd ? pieces.findIndex((p) => p.node === words.endContainer) : pieces.length - 1;
+  return [...pieces.slice(0, Math.max(from, 0)), ...pieces.slice(to + 1)]
+    .filter((p) => p.text.trim() && !p.node.parentElement?.closest(NON_TEXT_SELECTOR))
+    .map((p) => p.node);
+}
+
+/** A selection with an end beside the messages of a turn (adjustSelection moves it). */
+function endsBesideMessages(range: Range): boolean {
+  return !!range.startContainer && !!range.endContainer && (besideMessages(range.startContainer) || besideMessages(range.endContainer));
 }
 
 /**
@@ -419,12 +457,31 @@ function acrossAnswerBlocks(range: Range): boolean {
   return el?.closest(ASSISTANT) != null && answerBlockOf(range) === null && answerRowOf(range) === null;
 }
 
+/**
+ * The highlight for a selection read as it is (both ends on read text, or a part's own reason): a whole
+ * formula as its TeX; else words with whole formulas (each as its TeX) and without a citation pill's text,
+ * or null. Across blocks of an answer, always the reader's lines, as on claude.ai and the Gemini app (Task
+ * 15b fix 1): the browser's own text puts an empty line after a block with a margin. Counted by BLOCK, never
+ * by line: a code block's CodeMirror lines are lines of one block. Across cells of one table row, always the
+ * cleaned row, with or without a formula (Task 15c fix 2): the browser's text has tabs there.
+ */
+function highlightOf(range: Range): string | null {
+  const formula = formulaSelected(range, formulaRootAt);
+  if (formula) return formulaSource(formula);
+  return (
+    highlightWithFormulas(range, formulaRootAt, formulaSource, MIXED) ??
+    (acrossAnswerBlocks(range) || acrossAnswerCells(range) ? highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true }) : null)
+  );
+}
+
 export const chatgptAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
+    // Beside the messages of a turn, or in the widget's live part: not read, so not explained
+    // (explainBlockedReason says why). adjustSelection moves a selection's end out of exactly these.
+    if (notRead(node)) return null;
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
     const element = start?.closest<HTMLElement>(`${USER}, ${ASSISTANT}`);
     if (!element) return null;
-    if (inUnreadWidgetPart(node)) return null; // not read, so not explained (explainBlockedReason says why)
     const snapshot = readSnapshot();
     const id = snapshot?.byElement.get(element);
     const role = roleOf(element);
@@ -656,17 +713,14 @@ export const chatgptAdapter: SiteAdapter = {
   },
 
   getFormulaHighlight(range: Range): string | null {
-    const formula = formulaSelected(range, formulaRootAt);
-    if (formula) return formulaSource(formula);
-    // Words with whole formulas (each as its TeX) and without a citation pill's text, or null. Across
-    // blocks of an answer, always the reader's lines, as on claude.ai and the Gemini app (Task 15b fix 1):
-    // the browser's own text puts an empty line after a block with a margin. Counted by BLOCK, never by
-    // line: a code block's CodeMirror lines are lines of one block. Across cells of one table row, always
-    // the cleaned row, with or without a formula (Task 15c fix 2): the browser's text has tabs there.
-    return (
-      highlightWithFormulas(range, formulaRootAt, formulaSource, MIXED) ??
-      (acrossAnswerBlocks(range) || acrossAnswerCells(range) ? highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true }) : null)
-    );
+    // An end beside the messages of a turn (a spacer, the role heading; the spacer fix): the words the
+    // selection reaches, exactly as if it had started (ended) on them. What the moved end skipped is
+    // whitespace or text the cleaning leaves out (adjustSelection skips nothing else); when it held such
+    // text, the browser's own selection text carries it, so the cleaned words are returned instead.
+    const words = endsBesideMessages(range) ? chatgptAdapter.adjustSelection!(range) : range;
+    const highlight = highlightOf(words);
+    if (highlight !== null || words === range) return highlight;
+    return skippedText(range, words).length > 0 ? highlightWithFormulas(words, formulaRootAt, formulaSource, { ...MIXED, force: true }) : null;
   },
 
   getSelectionText(range: Range): string | null {
@@ -674,14 +728,13 @@ export const chatgptAdapter: SiteAdapter = {
   },
 
   adjustSelection(range: Range): Range {
-    // An end inside the learning widget's live part (refused by getMessageForNode) moves onto the readable
-    // text the selection also holds; only a selection wholly inside that part gets the widget reason (Task
-    // 15c fix 1). Readable: in a question or an answer, and not text the reader leaves out.
-    return trimToReadable(
-      range,
-      inUnreadWidgetPart, // the very refusal getMessageForNode makes
-      (node) => !MIXED.leaveOut(node) && node.parentElement?.closest(`${USER}, ${ASSISTANT}`) != null,
-    );
+    // An end beside the messages of a turn (the spacer fix) or inside the learning widget's live part
+    // (Task 15c fix 1), both refused by getMessageForNode, moves onto the readable text the selection also
+    // holds; only a selection with nothing readable keeps its reason.
+    const moved = trimToReadable(range, notRead /* the very refusal getMessageForNode makes */, isReadable);
+    // Text beside the messages that no rule leaves out is never skipped: it may be an answer in a layout
+    // we have not seen (v8, B5), so such a selection keeps the unfamiliar-layout reason and its log.
+    return moved === range || skippedText(range, moved).every((t) => MIXED.leaveOut(t)) ? moved : range;
   },
 
   // The reader's notes about code it could not read: left out of the search query (Task 15, M-b).
