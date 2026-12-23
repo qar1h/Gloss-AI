@@ -650,13 +650,21 @@ export function userBlocks(query: Element, trace?: Trace): Block[] {
 // ---------------------------------------------------------------------------------------------
 // Around a selection
 
-/** The nearest excluded part that `node` is inside (up to, not past, `within`), or null. */
+/**
+ * The excluded part that `node` is inside (up to, not past, `within`), or null: the nearest one, unless
+ * an enclosing part has a popup reason and the nearest has none. A code label inside code the model ran
+ * is then that code's ("Python" there gets the ran-code reason, Task 15b fix 3), as the accounting already
+ * marks everything under the outer part.
+ */
 export function exclusionAt(node: Node, within: Element | null = null): Exclusion | null {
+  let nearest: Exclusion | null = null;
   for (let el = node.nodeType === 1 ? (node as Element) : node.parentElement; el && el !== within; el = el.parentElement) {
     const excluded = exclusionOf(el);
-    if (excluded) return excluded;
+    if (!excluded) continue;
+    if (excluded.reason) return excluded;
+    nearest ??= excluded;
   }
-  return null;
+  return nearest;
 }
 
 const PARAGRAPH_ELEMENTS = 'pre, .math-block, div[data-math], tr, li, p, h1, h2, h3, h4, h5, h6, blockquote';

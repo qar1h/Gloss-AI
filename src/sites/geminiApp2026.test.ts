@@ -544,6 +544,21 @@ describe.each(['ran-code', 'ran-code-open'] as const)('the %s fixture: code the 
     }
   });
 
+  it('a label inside the ran block ("Python", "Code output") gets the ran-code reason too (Task 15b fix 3)', () => {
+    const doc = showFixture(name);
+    const ran = doc.querySelector(RAN)!;
+    const labels = Array.from(ran.querySelectorAll('[data-suppress-highlight-to-ask] > span')).filter((s) => !s.closest('button'));
+    expect(labels.map((l) => l.textContent!.trim())).toEqual(['Python', 'Code output']);
+    for (const label of labels) {
+      const t = textsUnder(label)[0]!;
+      expect(adapter.getMessageForNode(t)).toBeNull();
+      expect(adapter.explainBlockedReason!(t)).toMatch(ranReason);
+    }
+    // The ordinary block's label keeps the general reason.
+    const ordinary = Array.from(doc.querySelectorAll('[data-testid="code-block"]')).find((cb) => !cb.closest(RAN))!;
+    expect(adapter.explainBlockedReason!(textsUnder(ordinary.querySelector('[data-suppress-highlight-to-ask] > span')!)[0]!)).toMatch(/around the answer/);
+  });
+
   it('a selection from "Show code" into the next paragraph: highlight and quote are only the paragraph words', () => {
     const doc = showFixture(name);
     const ran = doc.querySelector(RAN)!;

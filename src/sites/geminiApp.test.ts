@@ -530,6 +530,17 @@ describe('a highlight inside an excluded part gets a reason, never an explanatio
     expect(adapter.explainBlockedReason(pre)).toBeNull();
   });
 
+  it('a label inside the ran block ("Python", "Code output") gets the ran-code reason, not the general one (Task 15b fix 3)', () => {
+    const doc = showFixture('ran-code');
+    const ran = doc.querySelector('.code-result-divider')!.closest('code-block')!;
+    const labels = [...ran.querySelectorAll('.code-block-decoration')];
+    expect(labels.map((l) => l.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Python', 'Code output']);
+    for (const label of labels) expect(blocked(label)).toMatch(/code the model ran/);
+    // An ordinary block's label keeps the general reason: no enclosing part has one.
+    const ordinary = [...doc.querySelectorAll('code-block')].find((cb) => !cb.querySelector('.code-result-divider'))!;
+    expect(blocked(ordinary.querySelector('.code-block-decoration')!)).toMatch(/around the answer/);
+  });
+
   it('the thinking panel (synthetic text in a real turn\'s empty panel)', () => {
     showFixture('code');
     const panel = docOf().querySelector('thinking-overlay')!;
