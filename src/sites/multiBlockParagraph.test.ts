@@ -170,6 +170,8 @@ describe('the Gemini app: a multi-block <paragraph>', () => {
     const out = adapter.getParagraphAround(between(before, after));
     expect(out).not.toContain('1000th prime');
     expect(out).not.toContain('Code output');
+    // No line left over from the ran block's code: its seams were once kept as control characters (Task 15b item 2).
+    expect(out).not.toMatch(new RegExp(`${String.fromCharCode(1)}|^\\s*$`, 'm'));
     expect(out.split('\n').length).toBeGreaterThanOrEqual(2);
   });
 });

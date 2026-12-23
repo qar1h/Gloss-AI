@@ -37,6 +37,8 @@ const CHAT = {
   sources: 'c39cfc4f2ee3e372',
   'multiline-question': '23f632c32f5eff30',
   'sources-reloaded': 'c39cfc4f2ee3e372', // the same chat after a reload: no data-stream-* attributes
+  'ran-code': '9124dafd6e5f4c2f', // code the model ran, "Show code" closed
+  'ran-code-open': '9124dafd6e5f4c2f', // the same answer, "Show code" open
 } as const;
 type Name = keyof typeof CHAT;
 const fixtureHtml = (name: Name) => readFileSync(resolve(__dirname, '../../fixtures', `gemini-app-2026-12-${name}.html`), 'utf8');
@@ -165,7 +167,7 @@ describe('the content fixture (3 turns: lists and a table, code, math)', () => {
   });
 
   it('reports nothing unread on any of the four captures (the live accounting)', () => {
-    for (const name of ['content', 'sources', 'stopped'] as const) {
+    for (const name of ['content', 'sources', 'stopped', 'ran-code', 'ran-code-open'] as const) {
       showFixture(name);
       expect(adapter.getAllMessages().length, name).toBeGreaterThan(0);
       expect(adapter.getUnrecognizedRowIds(), name).toEqual([]);
@@ -510,6 +512,66 @@ describe('a highlight in the parts around an answer', () => {
     expect(adapter.getMessageForNode(p)).not.toBeNull();
     expect(adapter.explainBlockedReason!(p)).toBeNull();
     expect(adapter.explainBlockedReason!(doc.querySelector('article > h1')!)).toMatch(/not part of a chat message/);
+  });
+});
+
+// v12 Task 15b item 2: code the model ran in the 2026-12 layout (`[data-testid="ice-code-block"]`).
+describe.each(['ran-code', 'ran-code-open'] as const)('the %s fixture: code the model ran is left out (decision 8)', (name) => {
+  const RAN = '[data-testid="ice-code-block"]';
+  const ranReason = /code the model ran/;
+
+  it('the whole message has no toggle label, ran code or output; the ordinary code block is in it', () => {
+    const doc = showFixture(name);
+    const [, answer] = adapter.getAllMessages();
+    const content = adapter.getMessageContent(answer!.element);
+    expect(content).not.toMatch(/Show code|Hide code|code_off|Code output|c = math\.sqrt|\n5\.0\n/);
+    const ordinary = Array.from(doc.querySelectorAll('[data-testid="code-block"]')).find((cb) => !cb.closest(RAN))!;
+    expect(content).toContain(ordinary.querySelector('pre')!.textContent!.split('\n').find((l) => l.includes('def '))!.trimEnd());
+  });
+
+  it('a highlight in the toggle, the ran code or its output gets the ran-code reason', () => {
+    const doc = showFixture(name);
+    const ran = doc.querySelector(RAN)!;
+    for (const el of [
+      ran.querySelector('[data-testid="toggle-code-button"] span')!,
+      ran.querySelector('[data-testid="toggle-code-button"] span[aria-hidden="true"]')!,
+      ran.querySelector('pre code')!,
+      ran.querySelector('[aria-label="Code output"] pre')!,
+    ]) {
+      const t = textsUnder(el)[0]!;
+      expect(adapter.getMessageForNode(t)).toBeNull();
+      expect(adapter.explainBlockedReason!(t)).toMatch(ranReason);
+    }
+  });
+
+  it('a selection from "Show code" into the next paragraph: highlight and quote are only the paragraph words', () => {
+    const doc = showFixture(name);
+    const ran = doc.querySelector(RAN)!;
+    const toggle = textsUnder(ran.querySelector('[data-testid="toggle-code-button"]')!)[0]!;
+    const after = Array.from(doc.querySelectorAll(`${ANSWER} p`)).find((p) => !ran.contains(p) && textsUnder(p).length > 0)!;
+    const first = textsUnder(after)[0]!;
+    const end = Math.min(20, first.data.length);
+    const range = testRange(toggle, 0, first, end);
+    const words = first.data.slice(0, end).trim();
+    expect(words.length).toBeGreaterThan(5);
+    expect(adapter.getFormulaHighlight(range)).toBe(words);
+    expect(adapter.getSelectionText(range)).toBe(words);
+    expect(adapter.getParagraphAround(range)).toBe(words);
+  });
+
+  it('a selection from the paragraph before the ran block to the one after: those two lines, nothing between', () => {
+    const doc = showFixture(name);
+    const ran = doc.querySelector(RAN)!;
+    const intro = doc.createElement('p');
+    intro.textContent = 'Intro words.';
+    ran.before(intro);
+    const after = Array.from(doc.querySelectorAll(`${ANSWER} p`)).find((p) => p !== intro && !ran.contains(p) && textsUnder(p).length > 0)!;
+    const last = textsUnder(after).at(-1)!;
+    const range = testRange(intro.firstChild!, 0, last, last.data.length);
+    const expected = `Intro words.\n${adapter.getParagraphAround(testRange(last, 0, last, 1))}`;
+    expect(adapter.getFormulaHighlight(range)).toBe(expected);
+    expect(adapter.getSelectionText(range)).toBe(expected);
+    expect(adapter.getParagraphAround(range)).toBe(expected);
   });
 });
 

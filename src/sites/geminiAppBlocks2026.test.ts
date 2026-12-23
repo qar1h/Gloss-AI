@@ -29,7 +29,9 @@ import {
 import type { Block } from '../rag/types';
 
 const FIXTURES = resolve(__dirname, '../../fixtures');
-const NEW_FIXTURES = ['content', 'multiline-question', 'sources', 'sources-reloaded', 'stopped', 'streaming'].map((n) => `gemini-app-2026-12-${n}.html`);
+const NEW_FIXTURES = ['content', 'multiline-question', 'ran-code', 'ran-code-open', 'sources', 'sources-reloaded', 'stopped', 'streaming'].map(
+  (n) => `gemini-app-2026-12-${n}.html`,
+);
 
 function parse(html: string): Document {
   return parseHTML(`<!doctype html><html><body>${html}</body></html>`).document as unknown as Document;
@@ -281,6 +283,63 @@ describe('the 2026-12 exclusions on the real fixtures', () => {
   });
 });
 
+// v12 Task 15b item 2 (live check of c5412da): in the 2026-12 layout code the model ran sits in
+// `div[data-testid="ice-code-block"]`: a "Show code" toggle (a button whose text is "Show code" plus the
+// Material icon name "code"), then a panel with the code (`[data-testid="code-block"]`, like an ordinary
+// code block) and its output (`role=region`, "Code output"). The panel is in the page whether "Show code"
+// is open or not (only `aria-hidden`, `inert` and `aria-expanded` change). The old rule (a `code-block`
+// tag holding `.code-result-divider`) matched nothing there, so the toggle text, the code and its output
+// were read into the message ("Show codecode\nimport math …5.0"), the index and every prompt. Decision 8
+// stands: left out whole, decided per block, never by view state.
+describe('code the model ran (2026-12): left out whole, the ordinary code block beside it read', () => {
+  const [closed, open] = ['ran-code', 'ran-code-open'].map((n) => `gemini-app-2026-12-${n}.html`);
+
+  it.each([closed!, open!])('%s: no toggle label, no ran code, no output; the ordinary block is read exactly', (name) => {
+    const answer = answersOf(fixtureDoc(name))[0]!;
+    const ran = answer.querySelector('[data-testid="ice-code-block"]')!;
+    expect(ran.querySelector('[data-testid="toggle-code-button"]')).not.toBeNull();
+    const ranPre = ran.querySelectorAll('pre');
+    expect(ranPre).toHaveLength(2); // the code and its output, in the page even when closed
+    const blocks = answerBlocks(answer);
+    const text = joined(blocks);
+    expect(text).not.toMatch(/Show code|Hide code|code_off|Code output/);
+    expect(text).not.toContain('c = math.sqrt');
+    const ordinary = Array.from(answer.querySelectorAll('[data-testid="code-block"]')).filter((cb) => !ran.contains(cb));
+    expect(ordinary).toHaveLength(1);
+    const code = blocks.filter((b) => b.type === 'code');
+    expect(code).toEqual([{ type: 'code', text: ordinary[0]!.querySelector('pre')!.textContent!.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '') }]);
+    const account = accountAnswer(answer);
+    const inRan = account.filter((a) => ran.contains(a.node));
+    expect(inRan.length).toBeGreaterThan(5);
+    expect(new Set(inRan.map((a) => a.mark))).toEqual(new Set(['excluded code the model ran']));
+    expect(blocks.length).toBeGreaterThan(3);
+  });
+
+  it('the closed and the open capture read to the same blocks (the rule ignores view state)', () => {
+    expect(answerBlocks(answersOf(fixtureDoc(open!))[0]!)).toEqual(answerBlocks(answersOf(fixtureDoc(closed!))[0]!));
+  });
+
+  it('flipping the view state in place changes nothing', () => {
+    const answer = answersOf(fixtureDoc(closed!))[0]!;
+    const before = answerBlocks(answer);
+    const panel = answer.querySelector('[data-testid="ice-code-block"] [inert]')!;
+    expect(panel.getAttribute('aria-hidden')).toBe('true');
+    panel.removeAttribute('inert');
+    panel.setAttribute('aria-hidden', 'false');
+    answer.querySelector('[data-testid="toggle-code-button"]')!.setAttribute('aria-expanded', 'true');
+    expect(answerBlocks(answer)).toEqual(before);
+  });
+
+  it('the rule is per block: an ordinary 2026-12 code block is never matched', () => {
+    for (const name of NEW_FIXTURES) {
+      for (const cb of Array.from(fixtureDoc(name).querySelectorAll('[data-testid="code-block"]'))) {
+        if (cb.closest('[data-testid="ice-code-block"]')) continue;
+        expect(exclusionOf(cb)?.name, name).not.toBe('code the model ran');
+      }
+    }
+  });
+});
+
 // A reload drops every data-stream-* attribute (seen live 2026-12-20: the same chat had them right after
 // streaming and none after a reload), so nothing that is read may depend on one.
 describe('the same text with and without the data-stream-* attributes', () => {
@@ -423,6 +482,7 @@ describe('an unknown part in the 2026-12 layout', () => {
       'citation chip',
       'list marker',
       'table options',
+      'question expand toggle',
     ];
     for (const name of names) {
       const e = EXCLUSIONS.find((x) => x.name === name);

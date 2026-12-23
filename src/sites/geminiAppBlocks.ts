@@ -169,9 +169,16 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     // (`ran-code`, 2026-12-04) has ran code and an ordinary code block in the same answer, and the
     // ordinary one must still be read. Structural, so it does not depend on "Show code", which only
     // flips `display` (decision 8: never key off view state). Confirmed in two captures.
-    matches: (el) => el.tagName.toLowerCase() === 'code-block' && el.querySelector('.code-result-divider') !== null,
-    why: "the model's own working, like thinking, plus its output; hidden until asked for (decision 8)",
-    seenIn: f('math', 'ran-code'),
+    // The 2026-12 layout (v12 Task 15b item 2; 2026-12-ran-code, closed, and 2026-12-ran-code-open, the
+    // same answer opened): `div[data-testid="ice-code-block"]` holds the "Show code" toggle (a button,
+    // its text "Show code" plus the icon name "code"), then the code (`[data-testid="code-block"]`, the
+    // same as an ordinary block, so never the key) and its output (a `Code output` region). The whole
+    // part is in the page open or closed; only `aria-hidden`, `inert` and `aria-expanded` change, and
+    // nothing here reads them. An ordinary code block is not inside one, so this is still per block.
+    matches: (el) =>
+      (el.tagName.toLowerCase() === 'code-block' && el.querySelector('.code-result-divider') !== null) || el.matches('[data-testid="ice-code-block"]'),
+    why: "the model's own working, like thinking, plus its output and the toggle that shows it; hidden until asked for (decision 8)",
+    seenIn: f('math', 'ran-code', '2026-12-ran-code', '2026-12-ran-code-open'),
     holdsText: true,
     reason: 'ran-code',
   },
@@ -273,6 +280,15 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     matches: (el) => el.matches('[data-hide-from-message-actions]') && el.parentElement?.tagName.toLowerCase() === 'li',
     why: "a list item's bullet or number, drawn by the site; the reader writes the marker itself",
     seenIn: f('2026-12-content', '2026-12-sources', '2026-12-sources-reloaded'),
+    holdsText: true,
+  },
+  {
+    name: 'question expand toggle',
+    // A long question is drawn cut short with this button under it; its text is the icon name
+    // ("keyboard_arrow_down"). The question's whole text is in its lines either way.
+    matches: sel('[data-testid="user-prompt-collapse-toggle"]'),
+    why: 'the "Expand" button under a long question; its icon name is text ("keyboard_arrow_down")',
+    seenIn: f('2026-12-ran-code', '2026-12-ran-code-open'),
     holdsText: true,
   },
   {
@@ -792,7 +808,10 @@ function readSelection(range: Range): SelectionReading {
       if (!marker && found.exclusion !== NON_TEXT_EXCLUSION && text.trim()) excluded.push(node);
       piece = marker ? `${text}${SEAM}` : SEAM;
     }
-    const at = paragraphElementFor(node);
+    // An excluded part belongs to the block it sits in (a chip to its paragraph, a marker to its item),
+    // never to a block inside it: the `pre` of code the model ran is not code to keep verbatim, and its
+    // seams would stay in the text as control characters (Task 15b item 2).
+    const at = paragraphElementFor(found ? found.element : node);
     const inCode = at?.tagName.toLowerCase() === 'pre';
     if (at !== block) {
       if (!inCode && !piece.replace(SEAM, '').trim()) continue; // the space (or an excluded part) between two blocks
