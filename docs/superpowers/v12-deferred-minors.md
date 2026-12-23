@@ -490,3 +490,5 @@ Deferred (Minor):
 - An unreachable null fallback in the Gemini app's move path has no comment.
 
 Final checks at bb7fc0b: 2120 tests in 97 files pass, compile clean, build check passes, golden snapshot and `CHUNKER_VERSION` unchanged.
+
+Live re-check of the spacer fix (2026-12-24): PASS. ChatGPT, a real mouse drag from the spacer into the first paragraph is explained, with the highlight, message and surrounding sections identical to a selection started on the heading. claude.ai and the Gemini app: a mouse cannot start a selection there (Chrome snaps the start into the answer's or the question's text); scripted ranges at offset 0 of claude.ai's answer content container and the Gemini app's model-response section are explained (claude.ai: `<paragraph>` the whole first block). Ordinary selections unchanged on all three sites. "Exactly between two turns": no mouse drag can start there on any site; left pinned by tests.
