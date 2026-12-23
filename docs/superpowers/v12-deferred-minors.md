@@ -470,3 +470,23 @@ Open, need a live probe before any fix (review Minors 3 and 4):
 Live lines for the fix wave (not yet run): Space on the focused Explain button on claude.ai opens the popup and types nothing; the toolbar icon opens the settings; `__glossSearch` on a fully indexed chat has no scroll hint; a claude.ai table with a `<br>` in a cell reads its words apart (if one is at hand).
 
 Final checks at 42fb019: 2096 tests in 96 files pass, compile clean, build check "14 files, no characters Chrome rejects", golden snapshot unchanged.
+
+## Live checks of the final fixes, and the spacer fix (2026-12-24)
+
+PASS: Space on the focused Explain button on claude.ai opens the popup and types nothing; the toolbar icon opens the settings; `__glossSearch` on a fully indexed chat has no scroll hint. Not run: a claude.ai table with a `<br>` in a cell (no such chat; rests on the tests).
+Probes (final review Minors 3 and 4): on ChatGPT, Ctrl+V with Simplify focused and a file dropped on the popup header reach nothing (no fix needed). **A drag starting in the gap above an answer was REFUSED** ("an unfamiliar message layout"): the selection started in an empty spacer DIV at the top of the answer turn, below the question bubble (`anchorOffset` 0); the same words started on the heading explained normally.
+
+Fixed (d3780d7, 4933caa; fix round 1 bb7fc0b; Opus review approved with 4 Minor, all fixed; scoped re-review approved):
+- **ChatGPT:** the shared refuse/move predicate now also covers a point inside a turn but outside both the question bubble and the answer; the start moves to the first readable words. Keyed on structure, never the spacer's generated or Tailwind class. A move goes ahead only if everything it skips is text cleaning already drops (the hidden role heading, the timestamp); any other text there keeps the "unfamiliar message layout" reason and its log (a layout we have not seen).
+- **The Gemini app had the same shape:** a drag starting in the gap between question and answer was refused (both layouts), and one ending in the empty placeholder under an answer got a `<paragraph>` of only the selected words. Same fix and guard; the guard's exclusion arm is tested with disclaimer text inserted into the real, empty `model-response-disclaimers` element.
+- **claude.ai** never refused (the row is the message), but a drag from the empty `<i>` at the top of an answer row got a `<paragraph>` of only the selected words instead of the code block. A text-less point beside the message text is now moved onto the words (move only, never refuse: refusing a readable row would be silence there).
+- Fix round 1: after a move, a highlight inside one block kept the moved range's own text only in a question bubble (keeps typed line breaks); answers keep the cleaned text (raw range text would run CodeMirror lines together). claude.ai (highlight) and the Gemini app (quote) also lost the break; all three now share `highlightAfterMove`, used only when an end of the selection is beside the messages. Each tested for exact equality with a selection started on the words.
+- No capture has the spacer (seen live 2026-12-24): the tests insert an empty `<div class="w-full shrink-0 h-4">` into a real ChatGPT capture, where it was seen. No capture has a multi-line ChatGPT or claude.ai question: a `\n` is inserted (the Gemini app uses a real one).
+
+Deferred (Minor):
+- A point exactly BETWEEN two turns or rows (in no turn) is still refused as "not part of a chat message" on every site, pinned by tests; whether a mouse drag can start there is unconfirmed.
+- On claude.ai the move rule covers more than the refuse rule (deliberate, see above).
+- The answer-side choice after a move (cleaned text) rests on reasoning: the tests cannot reproduce the browser's own selection text.
+- An unreachable null fallback in the Gemini app's move path has no comment.
+
+Final checks at bb7fc0b: 2120 tests in 97 files pass, compile clean, build check passes, golden snapshot and `CHUNKER_VERSION` unchanged.

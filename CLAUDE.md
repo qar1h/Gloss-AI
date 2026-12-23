@@ -329,7 +329,7 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
   - **Key isolation:** a character key or "/" pressed on our popup or Explain button never types into the chat (their keyups still reach the page): a content-script `window` capture guard on all three sites, plus a page-world guard on ChatGPT (see "Known limitations").
   - **Live confirmations of old open items:** v10's T9 (the "N earlier follow-ups left out" note) and Task 4's V6a ("+1 more").
   - **Not re-run in the final pass:** the claude.ai light look (cited from the other two sites); the Gemini app's G3 (a stopped answer) and G6 (source chips), which rest on their 2026-12-20 runs. Deferred items (the popup over the composer, a few table and selection shapes with no capture, tested only on edited fixtures) are listed in the v12 notes.
-  - Final state: 2096 tests in 96 files pass; the toolbar icon opens the settings.
+  - Final state: 2120 tests in 97 files pass; the toolbar icon opens the settings.
 - **v11 summary (what it delivered):**
   - **A third site, the Gemini app** (`src/sites/geminiApp.ts`, `geminiAppBlocks.ts`, 13 fixtures):
     - explicit, tested exclusions (thinking, cards, inserted and generated images, code the model ran, source chips, …), with every text node of every fixture accounted for;
