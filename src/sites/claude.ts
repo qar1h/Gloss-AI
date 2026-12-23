@@ -27,6 +27,10 @@
 // is read once, from its TeX source, as `$…$` (`$$…$$` for display math), and display math is a
 // block of its own. Before this every formula was read three times and display math was dropped.
 //
+// Tables (claude-table.html, 2026-12-23; claudeTable.test.ts): a `table` inside `div.md-table-scroll`,
+// its cells holding their text directly. Each row is one `list-item` block, cells joined with ' | ',
+// header first, as ChatGPT and the Gemini app read a row. Before this every table was left out.
+//
 // Tool use (claude-tool-use.html, claude-tool-use-2.html, 2026-12-13; claudeToolUse.test.ts): an
 // answer that used a tool holds tool rows (`[data-testid="TurnStatus"]`: "Searched the web", "Used a
 // tool", a status line) between, and even before, its Proses. Every body (an outer Prose outside
@@ -79,7 +83,13 @@ const DISPLAY_MATH = '.katex-display';
 const FORMULA = '.katex';
 const TEX_SOURCE = 'annotation[encoding="application/x-tex"]';
 const FORMULA_GLYPHS = '.katex-html';
-const BLOCK_SELECTOR = `p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, ${DISPLAY_MATH}`;
+/**
+ * A table row is a block (v12 Task 15b item 1, claude-table.html): a table's cells hold their text
+ * directly, in none of the other tags, so before this every table was left out of the message, the
+ * nearby messages and the index. A row is read as ChatGPT's and the Gemini app's readers read one.
+ */
+const TABLE_ROW = 'tr';
+const BLOCK_SELECTOR = `p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, ${TABLE_ROW}, ${DISPLAY_MATH}`;
 /**
  * The site's own chip on a selection ("Reply", "Read aloud"; fixture claude-chip.html, P2 2026-12-13):
  * a fixed `div[data-selection-tooltip]`, the last child of <body>, holding the toolbar. Only ever moves
@@ -273,6 +283,7 @@ function blockType(el: Element): BlockType {
     case 'PRE': return 'code';
     case 'BLOCKQUOTE': return 'blockquote';
     case 'LI': return 'list-item';
+    case 'TR': return 'list-item'; // a table row, the block type ChatGPT's and the Gemini app's readers use for one
     case 'P': return 'paragraph';
     default: return 'heading'; // H1-H6
   }
@@ -286,12 +297,28 @@ function blockText(el: Element, type: BlockType): string {
     const formula = el.querySelector(FORMULA);
     return formula ? formulaSource(formula) : '';
   }
+  if (el.matches(TABLE_ROW)) return rowText(el);
+  return inlineText(el);
+}
+
+/** A block's own text on one line: source chips, code blocks and tables (blocks of their own) left out, formulas as TeX. */
+function inlineText(el: Element): string {
   const clone = el.cloneNode(true) as Element;
   clone.querySelectorAll(EXCLUDED_SELECTOR).forEach((x) => x.remove()); // source chips (claudeExclusions.ts)
-  clone.querySelectorAll('pre').forEach((pre) => pre.remove());
+  clone.querySelectorAll('pre, table').forEach((block) => block.remove());
   writeFormulas(clone);
   stripNonText(clone);
   return normalizeWhitespace(clone.textContent ?? '');
+}
+
+/**
+ * A table row: its cells' text joined with ' | ', header cells too, as ChatGPT's and the Gemini app's
+ * readers write a row; an empty cell keeps its slot ("A |  | C"). Empty when every cell is.
+ */
+function rowText(row: Element): string {
+  const cells = Array.from(row.children).filter((c) => /^(td|th)$/i.test(c.tagName));
+  const values = cells.map((c) => inlineText(c));
+  return values.some(Boolean) ? values.join(' | ').trim() : '';
 }
 
 /**
@@ -310,13 +337,19 @@ function getBlocks(messageRoot: HTMLElement): Block[] {
     if (excluded && messageRoot.contains(excluded)) return false; // e.g. an opened tool row inside a body (not seen)
     if (el.tagName === 'PRE') return true;
     if (el.closest('pre')) return false;
+    // A row always wins, as a <pre> does: a table inside a list item or a quote is read row by row, and
+    // inlineText leaves it out of the item's own text. A block inside a cell is part of its row.
+    if (el.matches(TABLE_ROW)) return true;
+    if (el.parentElement?.closest(TABLE_ROW)) return false;
     const ancestorBlock = el.parentElement?.closest(BLOCK_SELECTOR);
     return !(ancestorBlock && messageRoot.contains(ancestorBlock));
   });
-  return kept.map((el) => {
+  return kept.flatMap((el): Block[] => {
     const type = blockType(el);
+    const text = blockText(el, type);
+    if (el.tagName === 'TR') return text ? [{ type, text }] : []; // an all-empty row is no block, as on the other sites
     // A nested <li> is never kept (its outer item owns its text), so only top-level items get a marker.
-    return { type, text: type === 'list-item' ? withListMarker(el, blockText(el, type)) : blockText(el, type) };
+    return [{ type, text: type === 'list-item' ? withListMarker(el, text) : text }];
   });
 }
 

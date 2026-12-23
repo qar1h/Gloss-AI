@@ -10,7 +10,9 @@ import { hashText } from './hash';
 //   3 (2026-12-12): claude.ai math is read once from its TeX source, and display math is no longer
 //     dropped (sites/claude.ts). claude.ai's stored chunks of messages with math held each formula
 //     three times and missed every display equation.
-export const CHUNKER_VERSION = 3;
+//   4 (2026-12-23): claude.ai tables are read, one block per row (sites/claude.ts). claude.ai's stored
+//     chunks of messages with a table had no table at all.
+export const CHUNKER_VERSION = 4;
 
 const MAX_CHUNK_WORDS = 180;
 const MERGE_THRESHOLD_WORDS = 20;

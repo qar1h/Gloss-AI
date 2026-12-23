@@ -110,8 +110,22 @@ describe('claude.ai math is read once, from its TeX source', () => {
 
 describe('no words lost: every word of every claude.ai message reaches the reader', () => {
   // claude-message.html is a bare reply (no transcript row), so the adapter cannot read it as a message.
-  const FIXTURES = ['short-chat.html', 'long-chat-with-code.html', 'claude-conversation-2026-12.html', 'claude-math.html'];
-  const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, .katex-display';
+  // claude-table.html (v12 Task 15b item 1): a table, with a code block in the same answer. Table text
+  // must reach the reader. Before item 1 this check could not see it go missing: tables had no fixture,
+  // and its code-chrome rule (below, until then "text outside a block whose parent holds a <pre>")
+  // dropped a whole table from the EXPECTED words whenever the answer also had a code block, as the
+  // claude-table.html answer does. The rule is now the adapter's own (inCodeChrome), and a row is a block.
+  const FIXTURES = ['short-chat.html', 'long-chat-with-code.html', 'claude-conversation-2026-12.html', 'claude-math.html', 'claude-table.html'];
+  const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, tr, .katex-display';
+
+  /** Code-block chrome, as the adapter judges it: outside every block, and the nearest container holding a <pre> holds no other block. */
+  function isCodeChrome(el: Element): boolean {
+    if (el.closest(BLOCKS)) return false;
+    for (let container: Element | null = el; container; container = container.parentElement) {
+      if (container.querySelector('pre')) return Array.from(container.querySelectorAll(BLOCKS)).every((b) => b.closest('pre'));
+    }
+    return false;
+  }
 
   /** The words a reader of the page sees in a message, formulas written as the reader writes them. */
   function expectedWords(content: Element): string[] {
@@ -123,13 +137,12 @@ describe('no words lost: every word of every claude.ai message reaches the reade
     for (const k of Array.from(clone.querySelectorAll('.katex'))) {
       k.replaceWith(clone.ownerDocument.createTextNode(`$${k.querySelector('annotation')!.textContent!.trim()}$`));
     }
-    // Code-block chrome (language label, Copy button) is left out on purpose (v5): text outside
-    // every block whose nearest container also holds a <pre>.
+    // Code-block chrome (language label, Copy button) is left out on purpose (v5).
     for (const el of Array.from(clone.querySelectorAll('*'))) {
-      if (el.closest(BLOCKS) || el.querySelector(BLOCKS)) continue;
-      const container = el.parentElement;
-      if (container && container.querySelector('pre') && !el.closest('pre')) el.remove();
+      if (!el.querySelector(BLOCKS) && isCodeChrome(el)) el.remove();
     }
+    // A cell is drawn apart from the next one, though no whitespace may sit between them in the DOM.
+    for (const cell of Array.from(clone.querySelectorAll('td, th'))) cell.append(clone.ownerDocument.createTextNode(' '));
     return (clone.textContent ?? '').split(/\s+/).filter(Boolean);
   }
 
@@ -159,9 +172,7 @@ describe('no words lost: every word of every claude.ai message reaches the reade
           if (!n.textContent!.trim()) continue;
           const p = n.parentElement!;
           if (p.closest(BLOCKS) || p.closest('style, script, noscript, template')) continue;
-          let container: Element | null = p;
-          while (container && container !== content && !container.querySelector('pre')) container = container.parentElement;
-          expect(container && container !== content ? 'code chrome' : `outside any block at ${p.tagName}`, name).toBe('code chrome');
+          expect(isCodeChrome(p) ? 'code chrome' : `outside any block at ${p.tagName}`, name).toBe('code chrome');
         }
       }
     }
