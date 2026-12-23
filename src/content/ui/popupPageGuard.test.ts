@@ -7,7 +7,8 @@
 // capture phase, as ChatGPT's), then the popup (our content script, document_idle). The dispatch has real
 // phases (phasedEvents.testkit.ts); the host is an element with the popup's real tag and a plain container
 // inside it stands in for WXT's shadow root (no retargeting, so a composed path shows the real target, as
-// an open shadow root does in the page world).
+// an open shadow root does in the page world). Task 16c: the Explain button too, under its own real tag
+// (live check V12-U7c: "a" on it was typed into ChatGPT's composer).
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parseHTML } from 'linkedom';
