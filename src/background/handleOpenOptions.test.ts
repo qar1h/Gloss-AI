@@ -13,6 +13,7 @@ const OPTIONS_URL = 'chrome-extension://abc/options.html';
 
 function fakeBrowser(options: { contexts?: { tabId: number; windowId: number }[] | null; focusedWindow?: number } = {}) {
   const listeners: Listener[] = [];
+  const clicks: Array<() => void> = [];
   const openOptionsPage = vi.fn(async () => undefined);
   const create = vi.fn(async (_props: { url: string }) => ({ id: 9 }));
   const tabsUpdate = vi.fn(async () => ({}));
@@ -25,10 +26,11 @@ function fakeBrowser(options: { contexts?: { tabId: number; windowId: number }[]
       getURL: (path: string) => `chrome-extension://abc${path}`,
       ...(options.contexts === null ? {} : { getContexts }),
     },
+    action: { onClicked: { addListener: (l: () => void) => void clicks.push(l) } },
     tabs: { create, update: tabsUpdate },
     windows: { getLastFocused: async () => ({ id: options.focusedWindow ?? 1 }), update: windowsUpdate },
   };
-  return { listeners, openOptionsPage, create, tabsUpdate, windowsUpdate, getContexts };
+  return { listeners, clicks, openOptionsPage, create, tabsUpdate, windowsUpdate, getContexts };
 }
 
 let info: MockInstance;
@@ -158,5 +160,16 @@ describe('registerOpenOptionsListener', () => {
     expect(fake.openOptionsPage).not.toHaveBeenCalled();
     expect(sendResponse).not.toHaveBeenCalled();
     expect(info).not.toHaveBeenCalled();
+  });
+});
+
+describe('registerActionClickListener (final review Minor 8)', () => {
+  it('a click on the toolbar icon opens the settings through the same path', async () => {
+    const fake = fakeBrowser();
+    const { registerActionClickListener } = await import('./handleOpenOptions');
+    registerActionClickListener();
+    expect(fake.clicks).toHaveLength(1);
+    fake.clicks[0]!();
+    await vi.waitFor(() => expect(fake.openOptionsPage).toHaveBeenCalledTimes(1));
   });
 });

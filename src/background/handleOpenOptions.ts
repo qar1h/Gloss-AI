@@ -112,3 +112,11 @@ export function registerOpenOptionsListener(): void {
     },
   );
 }
+
+/** A click on the toolbar icon opens the settings, by the same path as the popup's "Open settings" (the action has no popup page). */
+export function registerActionClickListener(): void {
+  browser.action.onClicked.addListener(() => {
+    console.info('[gloss-ai] toolbar icon clicked.');
+    void openOptions();
+  });
+}
