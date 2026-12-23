@@ -36,7 +36,7 @@
 
 import type { Block } from '../rag/types';
 import { withListMarker } from './listMarkers';
-import { cellSeparator, comparePoints, selectedText, trimToReadable } from './formulaSelection';
+import { acrossCellsOfOneRow, cellSeparator, comparePoints, selectedText, trimToReadable } from './formulaSelection';
 import { NON_TEXT_SELECTOR, isNonText, readableText } from './nonText';
 import { firstClass } from './structure';
 
@@ -900,7 +900,9 @@ export function selectionLines(range: Range): string | null {
  * The selection's text as the highlight and the quote send it: without the excluded parts it covers
  * (readSelection), with each whole formula written once as its source, and one line per block. Null when
  * it covers none of those, lies inside one block and so needs no cleaning (the browser's own selection
- * text is then right), or covers nothing else.
+ * text is then right), or covers nothing else. A selection across cells of one table row is one block
+ * (the row) but is always its cleaned row, cells joined with ' | ' (Task 15c fix 2, as on claude.ai and
+ * ChatGPT): the browser's text has tabs between the cells. Inside one cell it is the browser's text.
  *
  * Across blocks the reader's lines are used even when nothing was cleaned (Task 15b item 3): the
  * browser's own text puts an empty line after a block with a margin, and in the 2026-12 layout every list
@@ -912,7 +914,7 @@ export function selectionWithoutExcluded(range: Range): string | null {
   const reading = readSelection(range);
   if (!reading.text) return null;
   if (reading.excluded.length > 0 || reading.formulas > 0 || reading.copies > 0) return reading.text;
-  return reading.lines > 1 && !inQuestion(range) ? reading.text : null;
+  return (reading.lines > 1 || acrossCellsOfOneRow(range)) && !inQuestion(range) ? reading.text : null;
 }
 
 /** Whether a selection lies inside a question (either layout). */

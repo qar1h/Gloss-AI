@@ -128,12 +128,13 @@ describe('I1: a table selection keeps its rows', () => {
     }
   });
 
-  it('a selection inside one cell is unchanged', () => {
+  it('a selection inside one cell keeps the browser text; its <paragraph> is the whole row, as indexed (Task 15c fix 2)', () => {
     const doc = loadDom(mathHtml, chat);
     const cell = Array.from(doc.querySelectorAll('td')).find((c) => c.textContent === '(1, -3, 2)')!;
     const t = textsOf(cell)[0]!;
     const r = range(t, 0, t, 5, t, '(1, -');
     expect(adapter.getFormulaHighlight(r)).toBeNull(); // nothing to clean: the browser's text is right
-    expect(adapter.getParagraphAround(r)).toBe('(1, -3, 2)');
+    // The cell's <p> is part of its row's one block (visitTable), as on claude.ai and the Gemini app.
+    expect(adapter.getParagraphAround(r)).toBe('(1, -3, 2) | $x^2-3x+2=0$ | 1, 2');
   });
 });

@@ -167,6 +167,20 @@ export function cellSeparator(from: Element, to: Element): string {
 }
 
 /**
+ * Whether a selection runs across cells of ONE table row: its common ancestor is the row itself (or a
+ * part of it between the cells), not a cell. Such a selection is written as the cleaned row on every site
+ * (v12 Task 15c fix 2, the controller's ruling): cells joined with ' | ', whole formulas as TeX, an empty
+ * middle cell keeping its slot. The browser's own text has tabs between the cells and, for a formula, all
+ * its copies. A selection inside one cell is inside one block and keeps the browser's text.
+ */
+export function acrossCellsOfOneRow(range: SelectionBoundaries): boolean {
+  const common = range.commonAncestorContainer;
+  if (!common) return false;
+  const el = common.nodeType === 1 ? (common as Element) : common.parentElement;
+  return el?.closest('tr, td, th')?.tagName.toLowerCase() === 'tr';
+}
+
+/**
  * The selected text with each WHOLE formula written once as its source (`formulaSource`, the way the
  * site's reader writes it into the message: `$…$`, `$$…$$`), so the highlight is found inside the
  * paragraph and the message. A formula is whole when every text node of its drawn part is selected in

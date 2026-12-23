@@ -41,7 +41,7 @@ import {
   userBlocks,
   widgetPartAt,
 } from './chatgptBlocks';
-import { formulaSelected, highlightWithFormulas, trimToReadable } from './formulaSelection';
+import { acrossCellsOfOneRow, formulaSelected, highlightWithFormulas, trimToReadable } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -363,8 +363,8 @@ function answerBlockOf(range: Range): Element | null {
 }
 
 /**
- * The one table row of an answer a selection lies in (across its cells), or null. A row is one block of
- * the reader's, though not in blockElementFor's list (Task 15b fix 5).
+ * The one table row of an answer a selection lies in (in one of its cells or across them), or null. A row
+ * is one block of the reader's, though not in blockElementFor's list (Task 15b fix 5).
  */
 function answerRowOf(range: Range): Element | null {
   const anchor = range.commonAncestorContainer;
@@ -372,9 +372,20 @@ function answerRowOf(range: Range): Element | null {
   return row?.closest(ASSISTANT) ? row : null;
 }
 
+/** Text blocks inside a table cell, which the reader reads as part of their row (visitTable, rowText). */
+const ROW_TEXT_BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote';
+
+/**
+ * A selection across cells of one table row of an answer: written as the cleaned row (Task 15c fix 2),
+ * never the browser's text, whose cells are separated by tabs.
+ */
+function acrossAnswerCells(range: Range): boolean {
+  return answerRowOf(range) !== null && acrossCellsOfOneRow(range);
+}
+
 /**
  * A selection inside an answer that lies in no one block: it crosses blocks (getParagraphAround's
- * multi-block case). Across cells of one table row is inside one block (the row).
+ * multi-block case). Inside one table row (in a cell or across cells) is inside one block (the row).
  */
 function acrossAnswerBlocks(range: Range): boolean {
   const anchor = range.commonAncestorContainer;
@@ -414,10 +425,11 @@ export const chatgptAdapter: SiteAdapter = {
   getParagraphAround(range: Range): string {
     const anchor = range.commonAncestorContainer;
     const block = answerBlockOf(range);
-    if (block) return blockElementText(block, range.startContainer);
-    // Across cells of one table row: the whole row, as it is indexed (as on claude.ai and the Gemini app).
+    // Inside one table row, in a cell's text or across cells: the whole row, as it is indexed (as on
+    // claude.ai and the Gemini app). A cell's `p` is part of the row's block, not a block of its own.
     const row = answerRowOf(range);
-    if (row) return tableRowText(row);
+    if (row && (!block || (row.contains(block) && block.matches(ROW_TEXT_BLOCKS)))) return tableRowText(row);
+    if (block) return blockElementText(block, range.startContainer);
     // A selection across blocks has no block of its own: its paragraph is the same cleaned, line-keeping
     // text as the highlight (pills and code chrome left out, whole formulas as TeX), never raw textContent.
     if (acrossAnswerBlocks(range)) {
@@ -617,10 +629,11 @@ export const chatgptAdapter: SiteAdapter = {
     // Words with whole formulas (each as its TeX) and without a citation pill's text, or null. Across
     // blocks of an answer, always the reader's lines, as on claude.ai and the Gemini app (Task 15b fix 1):
     // the browser's own text puts an empty line after a block with a margin. Counted by BLOCK, never by
-    // line: a code block's CodeMirror lines are lines of one block.
+    // line: a code block's CodeMirror lines are lines of one block. Across cells of one table row, always
+    // the cleaned row, with or without a formula (Task 15c fix 2): the browser's text has tabs there.
     return (
       highlightWithFormulas(range, formulaRootAt, formulaSource, MIXED) ??
-      (acrossAnswerBlocks(range) ? highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true }) : null)
+      (acrossAnswerBlocks(range) || acrossAnswerCells(range) ? highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true }) : null)
     );
   },
 

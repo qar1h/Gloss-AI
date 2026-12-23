@@ -45,7 +45,7 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
-import { comparePoints, formulaSelected, highlightWithFormulas, selectedText, trimToReadable, type MixedOptions } from './formulaSelection';
+import { acrossCellsOfOneRow, comparePoints, formulaSelected, highlightWithFormulas, selectedText, trimToReadable, type MixedOptions } from './formulaSelection';
 import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, outermostExcludedElementAt, withoutExcluded } from './claudeExclusions';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
@@ -512,6 +512,17 @@ function acrossAnswerBlocks(range: Range): boolean {
   return row !== null && roleFromRow(row) === 'assistant' && selectionBlock(range) === null;
 }
 
+/**
+ * A selection across cells of one table row of an answer: written as the cleaned row (Task 15c fix 2), as
+ * on ChatGPT and the Gemini app, never the browser's text, whose cells are separated by tabs. Its
+ * <paragraph> is still the row (selectionBlock).
+ */
+function acrossAnswerCells(range: Range): boolean {
+  if (!range.commonAncestorContainer) return false;
+  const row = closestRow(range.commonAncestorContainer);
+  return row !== null && roleFromRow(row) === 'assistant' && acrossCellsOfOneRow(range);
+}
+
 export const claudeAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
     const row = closestRow(node);
@@ -693,8 +704,9 @@ export const claudeAdapter: SiteAdapter = {
     // Not one formula: the selection's own text, unless it touches an excluded part (a source chip,
     // a tool row), whose text is then dropped from the highlight (null when it touches none). Across
     // blocks of an answer, always the reader's lines, as on ChatGPT and the Gemini app (Task 15b fix 1):
-    // the browser's own text puts an empty line after a block with a margin.
-    return selectionWithoutExcluded(range) ?? (acrossAnswerBlocks(range) ? selectionWithoutExcluded(range, true) : null);
+    // the browser's own text puts an empty line after a block with a margin. Across cells of one table
+    // row, always the cleaned row (Task 15c fix 2).
+    return selectionWithoutExcluded(range) ?? (acrossAnswerBlocks(range) || acrossAnswerCells(range) ? selectionWithoutExcluded(range, true) : null);
   },
 
   // The popup quote is what the prompt sends (v12 Task 13): without this hook it fell back to the

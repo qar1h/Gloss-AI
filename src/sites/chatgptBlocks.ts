@@ -353,8 +353,9 @@ function visitTable(table: Element, out: Block[]): void {
 }
 
 /**
- * The table row a node is in, or null: a row is one indexed block (visitTable), so a selection across its
- * cells lies inside one block (Task 15b fix 5).
+ * The table row a node is in, or null: a row is one indexed block (visitTable), so the <paragraph> of a
+ * selection in it is the row (Task 15b fix 5); across its cells the highlight is the cleaned row (Task 15c
+ * fix 2).
  */
 export function tableRowFor(node: Node): Element | null {
   const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
