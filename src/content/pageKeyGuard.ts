@@ -9,12 +9,18 @@
  * character itself, before any listener of ours can stop it. The main chat changed (v1 rule).
  *
  * What it does: a printable typing key or "/" (no Ctrl, Meta or Alt; not Space; not during IME composition)
- * whose target is inside our popup host and is not editable (our text box is the only editable element in
- * the popup) is prevented and stopped there, so no page listener of any world sees it and nothing is
- * typed. Because the stop also stops our own content script's listeners (they are on the same event),
- * the key is handed back to the content script as a CustomEvent with a fixed name on the host, its
- * `detail` the key string (a string crosses worlds; an object might not). The popup runs its "/"
- * behaviour from it (`popup.ts`). Everything else, focus on the page or in our box, is untouched.
+ * whose target is inside one of our hosts (the popup, or since Task 16c the Explain button) and is not
+ * editable (our text box is the only editable element in either) is prevented and stopped there, so no
+ * page listener of any world sees it and nothing is typed. Because the stop also stops our own content
+ * script's listeners (they are on the same event), a key taken in the popup is handed back to the content
+ * script as a CustomEvent with a fixed name on the popup host, its `detail` the key string (a string
+ * crosses worlds; an object might not). The popup runs its "/" behaviour from it (`popup.ts`). A key taken
+ * on the Explain button is not handed back: the button does nothing with a typing key or "/".
+ * Everything else, focus on the page or in our box, is untouched.
+ *
+ * Task 16c (live check V12-U7c, 2026-12-24): with the Explain button focused, "a" was typed into ChatGPT's
+ * composer (the same window capture listener), and the button hid, because moving focus to the composer
+ * moved the page's selection and our selection handling hid the button for it.
  *
  * The page can see and tamper with this code. So it holds no data and no settings, calls no `chrome.*`
  * API, logs nothing, and touches no DOM beyond reading the event's composed path and dispatching that one
@@ -23,6 +29,9 @@
 
 /** The popup's custom element tag (WXT's `name` in `popup.ts`). Never renamed (CLAUDE.md). */
 export const POPUP_HOST_TAG = 'highlight-explainer-popup';
+
+/** The Explain button's custom element tag (WXT's `name` in `explainButton.ts`). Never renamed (CLAUDE.md). */
+export const BUTTON_HOST_TAG = 'highlight-explainer-button';
 
 /** The event the guard dispatches on our popup host, with the taken key as its string `detail`. */
 export const GUARD_HANDBACK_EVENT = 'gloss-ai:popup-key';
@@ -63,14 +72,17 @@ function isEditable(node: unknown): boolean {
   return (node as { isContentEditable?: unknown } | null)?.isContentEditable === true;
 }
 
-/** Where our popup host sits in a composed path, or -1. */
+/** Where one of our hosts (the popup or the Explain button) sits in a composed path, or -1. */
 function hostIndex(path: readonly unknown[]): number {
-  return path.findIndex((node) => localNameOf(node) === POPUP_HOST_TAG);
+  return path.findIndex((node) => {
+    const name = localNameOf(node);
+    return name === POPUP_HOST_TAG || name === BUTTON_HOST_TAG;
+  });
 }
 
 /**
  * Take this keydown: a typing key (including "/") whose target, the first node of its composed path, is
- * inside our popup host and is not editable. The shadow root is open (WXT's default), so the page world's
+ * inside one of our hosts and is not editable. The shadow root is open (WXT's default), so the page world's
  * composed path shows the real target; if the target is the host itself (a closed root, nothing to tell
  * the box from a control by), the key is left alone, so typing in the box can never be blocked.
  */
@@ -79,6 +91,12 @@ export function guardTakes(event: GuardKey, path: readonly unknown[]): boolean {
   const at = hostIndex(path);
   if (at <= 0) return false;
   return !isEditable(path[0]);
+}
+
+/** The popup host a taken key goes back to, or null (a key taken on the Explain button goes back to nothing). */
+export function handBackHost(path: readonly unknown[]): EventTarget | null {
+  const at = hostIndex(path);
+  return at >= 0 && localNameOf(path[at]) === POPUP_HOST_TAG ? (path[at] as EventTarget) : null;
 }
 
 /**
@@ -94,8 +112,7 @@ export function installPageKeyGuard(win: Window & typeof globalThis): void {
       if (!guardTakes(event, path)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const host = path[hostIndex(path)] as EventTarget;
-      host.dispatchEvent(new CustomEventCtor(GUARD_HANDBACK_EVENT, { detail: event.key }));
+      handBackHost(path)?.dispatchEvent(new CustomEventCtor(GUARD_HANDBACK_EVENT, { detail: event.key }));
     },
     true,
   );
