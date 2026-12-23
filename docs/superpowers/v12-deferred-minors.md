@@ -449,3 +449,24 @@ Deferred (Minor):
 Task 16 passed on all three sites. CLAUDE.md "Current status" marks v12 complete (v6 next), with a v12 summary and four new Known limitations: text inside a text box (the widget's slider values); the popup can cover the composer; Tab does not reach the Explain button; the page-world script on ChatGPT.
 
 Final checks at fac0c64: 2090 tests in 96 files pass, compile clean, build check passes, golden snapshot unchanged.
+
+## Final whole-branch review (2026-12-24) and its fix wave
+
+Final review (Opus, 18b681d..d396d80; the 40 commits since Task 15's review read in full, the rest for integration): **ready to merge**, 0 Critical, 0 Important, 9 Minor. None of the deferred or parked items here must be fixed before merge; the rulings checked against the code need no revisiting.
+
+Fixed in one wave (ba3df9a, 0eeb5b6, 4035db4, 4daa784, 42fb019; scoped re-review approved, no new issues):
+- Minor 1: claude.ai inline text glued words at a `<br>` and between two block children (`<td>a<br>b</td>` read "ab"), reachable through every table now that tables are read. The fix applies to all claude.ai inline text (a `<br>` in an ordinary paragraph glued words the same way). `CHUNKER_VERSION` 5, so claude.ai chats are re-chunked once. No capture has one: tested by inserting a `<br>` and a two-`<p>` cell into `claude-table.html`.
+- Minor 2: Space and Enter keydowns on the focused Explain button no longer bubble to the page (as the popup root, Task 14 M8); they still activate it.
+- Minor 5: CLAUDE.md's key-isolation bullet says the keys never TYPE into the chat; their keyups still reach the page.
+- Minor 6 (W1, open since Task 0b): `__glossSearch` / `__glossHybrid` no longer suggest scrolling when every message is indexed.
+- Minor 7: `chunker.ts`'s version comments name the Gemini app's 2026-12 ran-code exclusion under v4 and the `<br>` fix under v5.
+- Minor 8: the toolbar icon opens the settings page through the existing `openOptions()` (no new permission, no popup page).
+- Minor 9: the mojibake in `claudeToolUse.test.ts` restored.
+
+Open, need a live probe before any fix (review Minors 3 and 4):
+- Paste and drop on popup controls outside the box are not isolated: Ctrl+V with focus on Simplify, or a file dropped on the popup header, may reach the page (ChatGPT has a page-wide drop zone). Probe on ChatGPT; if either reaches the composer, stop `paste`, `drop` and `dragover` from our popup host as the box already does.
+- ChatGPT: a selection whose start lands outside both question and answer (a turn's hidden role heading, the gap between turns) is still refused though readable words follow (predates v12; a mouse drag may not reach it). If a live drag from above an answer is refused, widen the refusal predicate passed to `trimToReadable`.
+
+Live lines for the fix wave (not yet run): Space on the focused Explain button on claude.ai opens the popup and types nothing; the toolbar icon opens the settings; `__glossSearch` on a fully indexed chat has no scroll hint; a claude.ai table with a `<br>` in a cell reads its words apart (if one is at hand).
+
+Final checks at 42fb019: 2096 tests in 96 files pass, compile clean, build check "14 files, no characters Chrome rejects", golden snapshot unchanged.

@@ -324,12 +324,12 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
   - **The Explain button vs the sites' own chips** (Ask ChatGPT, Ask Gemini, Reply): placed clear of them, re-placed on zoom, hidden when its words go under the site's header or composer.
   - **Friendly errors:** a bad key, quota (per-minute vs daily), network, timeout, server errors (including a 503 inside the stream), safety blocks: one plain sentence plus Try again or Open settings; raw details only in the console. A first-run card when no key is set.
   - **Highlight text, the same on all three sites:** one line per block across blocks; the browser's own text inside one block; table rows as "cell | cell"; whole formulas as TeX, partial ones as their glyphs once; excluded parts (chips, tool rows, ran code, widget live parts, question chrome) left out, and their reason given only when nothing readable is left.
-  - **Reader fixes found on the way:** claude.ai tool-use rows and source chips; claude.ai tables (never read before; `CHUNKER_VERSION` 4); the Gemini app's 2026-12 layout and its ran-code blocks (`ice-code-block`), both of which had leaked or been missed.
+  - **Reader fixes found on the way:** claude.ai tool-use rows and source chips; claude.ai tables (never read before; `CHUNKER_VERSION` 4), and words no longer glued at a `<br>` or between block children in claude.ai text (`CHUNKER_VERSION` 5); the Gemini app's 2026-12 layout and its ran-code blocks (`ice-code-block`), both of which had leaked or been missed.
   - **The extension renamed to Gloss-AI** (stored names kept; see "Development gotchas").
   - **Key isolation:** a character key or "/" pressed on our popup or Explain button never types into the chat (their keyups still reach the page): a content-script `window` capture guard on all three sites, plus a page-world guard on ChatGPT (see "Known limitations").
   - **Live confirmations of old open items:** v10's T9 (the "N earlier follow-ups left out" note) and Task 4's V6a ("+1 more").
   - **Not re-run in the final pass:** the claude.ai light look (cited from the other two sites); the Gemini app's G3 (a stopped answer) and G6 (source chips), which rest on their 2026-12-20 runs. Deferred items (the popup over the composer, a few table and selection shapes with no capture, tested only on edited fixtures) are listed in the v12 notes.
-  - Final state: 2090 tests in 96 files pass.
+  - Final state: 2096 tests in 96 files pass; the toolbar icon opens the settings.
 - **v11 summary (what it delivered):**
   - **A third site, the Gemini app** (`src/sites/geminiApp.ts`, `geminiAppBlocks.ts`, 13 fixtures):
     - explicit, tested exclusions (thinking, cards, inserted and generated images, code the model ran, source chips, …), with every text node of every fixture accounted for;
