@@ -489,6 +489,20 @@ function selectionWithoutExcluded(range: Range, force = false): string | null {
   return highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force });
 }
 
+/** The one block a selection lies in, or null when it lies in none (across blocks, or outside a row). */
+function selectionBlock(range: Range): Element | null {
+  const common = range.commonAncestorContainer;
+  if (!common || !closestRow(common)) return null;
+  return elementOf(common)?.closest(BLOCK_SELECTOR) ?? null;
+}
+
+/** A selection inside an answer that lies in no one block: it crosses blocks (getParagraphAround's multi-block case). */
+function acrossAnswerBlocks(range: Range): boolean {
+  if (!range.commonAncestorContainer) return false;
+  const row = closestRow(range.commonAncestorContainer);
+  return row !== null && roleFromRow(row) === 'assistant' && selectionBlock(range) === null;
+}
+
 export const claudeAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
     const row = closestRow(node);
@@ -515,7 +529,7 @@ export const claudeAdapter: SiteAdapter = {
   },
 
   getParagraphAround(range: Range): string {
-    let block = closestRow(range.commonAncestorContainer) ? elementOf(range.commonAncestorContainer)?.closest(BLOCK_SELECTOR) : null;
+    let block = selectionBlock(range);
     // A selection across two bodies of a tool-use answer (or from a body into a tool row): the
     // paragraph is the block where it starts, so no tool-row text gets into it.
     if (!block && range.startContainer && range.endContainer) {
@@ -532,8 +546,7 @@ export const claudeAdapter: SiteAdapter = {
     if (indexed) return blockText(indexed, blockType(indexed));
     // A selection across blocks of an answer: the same cleaned, line-keeping text as ChatGPT's (Task 15 P):
     // one line per block, code verbatim, chips and code chrome left out, whole formulas as TeX.
-    const row = closestRow(range.commonAncestorContainer);
-    if (row && roleFromRow(row) === 'assistant') {
+    if (acrossAnswerBlocks(range)) {
       const cleaned = selectionWithoutExcluded(range, true);
       if (cleaned) return cleaned;
     }
@@ -662,8 +675,10 @@ export const claudeAdapter: SiteAdapter = {
     const formula = formulaSelected(range, formulaRootAt);
     if (formula) return formulaSource(formula);
     // Not one formula: the selection's own text, unless it touches an excluded part (a source chip,
-    // a tool row), whose text is then dropped from the highlight (null when it touches none).
-    return selectionWithoutExcluded(range);
+    // a tool row), whose text is then dropped from the highlight (null when it touches none). Across
+    // blocks of an answer, always the reader's lines, as on ChatGPT and the Gemini app (Task 15b fix 1):
+    // the browser's own text puts an empty line after a block with a margin.
+    return selectionWithoutExcluded(range) ?? (acrossAnswerBlocks(range) ? selectionWithoutExcluded(range, true) : null);
   },
 
   // The popup quote is what the prompt sends (v12 Task 13): without this hook it fell back to the

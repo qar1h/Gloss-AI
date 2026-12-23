@@ -353,6 +353,21 @@ function short(key: string): string {
   return key.length > 12 ? `${key.slice(0, 8)}…` : key;
 }
 
+/** The one answer block a selection lies in, or null. (A partial stand-in range with no boundaries counts as one block: the old path.) */
+function answerBlockOf(range: Range): Element | null {
+  const block = blockElementFor(range.commonAncestorContainer);
+  const oneBlock = block && (!range.startContainer || !range.endContainer || (block.contains(range.startContainer) && block.contains(range.endContainer)));
+  return block?.closest(ASSISTANT) && oneBlock ? block : null;
+}
+
+/** A selection inside an answer that lies in no one block: it crosses blocks (getParagraphAround's multi-block case). */
+function acrossAnswerBlocks(range: Range): boolean {
+  const anchor = range.commonAncestorContainer;
+  if (!anchor) return false;
+  const el = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
+  return el?.closest(ASSISTANT) != null && answerBlockOf(range) === null;
+}
+
 export const chatgptAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
@@ -383,14 +398,11 @@ export const chatgptAdapter: SiteAdapter = {
 
   getParagraphAround(range: Range): string {
     const anchor = range.commonAncestorContainer;
-    const block = blockElementFor(anchor);
-    // (A partial stand-in range with no boundaries counts as one block: the old path.)
-    const oneBlock = block && (!range.startContainer || !range.endContainer || (block.contains(range.startContainer) && block.contains(range.endContainer)));
-    if (block?.closest(ASSISTANT) && oneBlock) return blockElementText(block, range.startContainer);
+    const block = answerBlockOf(range);
+    if (block) return blockElementText(block, range.startContainer);
     // A selection across blocks has no block of its own: its paragraph is the same cleaned, line-keeping
     // text as the highlight (pills and code chrome left out, whole formulas as TeX), never raw textContent.
-    const startEl = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
-    if (startEl?.closest(ASSISTANT)) {
+    if (acrossAnswerBlocks(range)) {
       const cleaned = highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true });
       if (cleaned) return cleaned;
     }
@@ -584,8 +596,14 @@ export const chatgptAdapter: SiteAdapter = {
   getFormulaHighlight(range: Range): string | null {
     const formula = formulaSelected(range, formulaRootAt);
     if (formula) return formulaSource(formula);
-    // Words with whole formulas (each as its TeX) and without a citation pill's text, or null.
-    return highlightWithFormulas(range, formulaRootAt, formulaSource, MIXED);
+    // Words with whole formulas (each as its TeX) and without a citation pill's text, or null. Across
+    // blocks of an answer, always the reader's lines, as on claude.ai and the Gemini app (Task 15b fix 1):
+    // the browser's own text puts an empty line after a block with a margin. Counted by BLOCK, never by
+    // line: a code block's CodeMirror lines are lines of one block.
+    return (
+      highlightWithFormulas(range, formulaRootAt, formulaSource, MIXED) ??
+      (acrossAnswerBlocks(range) ? highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true }) : null)
+    );
   },
 
   getSelectionText(range: Range): string | null {
