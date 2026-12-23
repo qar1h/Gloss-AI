@@ -30,6 +30,8 @@ import {
   CODE_BETWEEN_NOT_ON_PAGE,
   PARTIAL_CODE_PLACEHOLDER,
   blockElementFor,
+  tableRowFor,
+  tableRowText,
   blockElementText,
   formulaRootAt,
   inCitation,
@@ -360,12 +362,25 @@ function answerBlockOf(range: Range): Element | null {
   return block?.closest(ASSISTANT) && oneBlock ? block : null;
 }
 
-/** A selection inside an answer that lies in no one block: it crosses blocks (getParagraphAround's multi-block case). */
+/**
+ * The one table row of an answer a selection lies in (across its cells), or null. A row is one block of
+ * the reader's, though not in blockElementFor's list (Task 15b fix 5).
+ */
+function answerRowOf(range: Range): Element | null {
+  const anchor = range.commonAncestorContainer;
+  const row = anchor ? tableRowFor(anchor) : null;
+  return row?.closest(ASSISTANT) ? row : null;
+}
+
+/**
+ * A selection inside an answer that lies in no one block: it crosses blocks (getParagraphAround's
+ * multi-block case). Across cells of one table row is inside one block (the row).
+ */
 function acrossAnswerBlocks(range: Range): boolean {
   const anchor = range.commonAncestorContainer;
   if (!anchor) return false;
   const el = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
-  return el?.closest(ASSISTANT) != null && answerBlockOf(range) === null;
+  return el?.closest(ASSISTANT) != null && answerBlockOf(range) === null && answerRowOf(range) === null;
 }
 
 export const chatgptAdapter: SiteAdapter = {
@@ -400,6 +415,9 @@ export const chatgptAdapter: SiteAdapter = {
     const anchor = range.commonAncestorContainer;
     const block = answerBlockOf(range);
     if (block) return blockElementText(block, range.startContainer);
+    // Across cells of one table row: the whole row, as it is indexed (as on claude.ai and the Gemini app).
+    const row = answerRowOf(range);
+    if (row) return tableRowText(row);
     // A selection across blocks has no block of its own: its paragraph is the same cleaned, line-keeping
     // text as the highlight (pills and code chrome left out, whole formulas as TeX), never raw textContent.
     if (acrossAnswerBlocks(range)) {

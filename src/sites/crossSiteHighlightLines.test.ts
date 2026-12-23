@@ -180,3 +180,49 @@ describe('M-c still holds: a <paragraph> equal to the highlight is not sent twic
     }
   });
 });
+
+// Fix 5 (re-review Minor): a selection across cells of ONE table row is inside one block (the row, as
+// every reader indexes it), so on every site it keeps the browser's own text, and its <paragraph> is the
+// whole row as indexed. ChatGPT's block lookup has no row, so fix 1 counted it as crossing blocks and gave
+// the cleaned part ("Number | Reversed"). Across two rows: one line per row (unchanged).
+describe('one table row: the browser text on all three sites, the <paragraph> the whole row', () => {
+  const cellText = (cell: Element) => visible(cell)[0]!;
+  /** First cell to second cell of `row`, and the row as the reader indexes it. */
+  function oneRow(a: Required<SiteAdapter>, row: Element, rowBlock: string) {
+    const cells = Array.from(row.children);
+    const r = testRange(cellText(cells[0]!), 0, cellText(cells[1]!), cellText(cells[1]!).data.length);
+    return { highlight: a.getFormulaHighlight(r), quote: a.getSelectionText(r), paragraph: a.getParagraphAround(r), rowBlock };
+  }
+
+  it('ChatGPT (chatgpt-conversation.html): one row is null (browser text), two rows are one line per row', async () => {
+    const doc = loadDom(read('chatgpt-conversation.html'), '/c/x');
+    const a = await use('chatgpt');
+    const rows = Array.from(doc.querySelectorAll(`${CHATGPT_ANSWER} tr`));
+    const out = oneRow(a, rows[1]!, '121 | 121 | ✅ Yes');
+    expect(out.highlight).toBeNull();
+    expect(out.quote).toBeNull();
+    expect(out.paragraph).toBe(out.rowBlock);
+    const header = Array.from(rows[0]!.children);
+    const end = cellText(rows[1]!.children[1]!);
+    const two = testRange(cellText(header[0]!), 0, end, end.data.length);
+    expect(a.getFormulaHighlight(two)).toBe('Number | Reversed | Palindrome?\n121 | 121');
+    expect(a.getParagraphAround(two)).toBe(a.getFormulaHighlight(two));
+  });
+
+  it('the same on claude.ai (claude-table.html) and the Gemini app (2026-12 content)', async () => {
+    {
+      const doc = loadDom(read('claude-table.html'), '/chat/x');
+      const a = await use('claude');
+      const out = oneRow(a, doc.querySelector('thead tr')!, 'Name | Formula | Note');
+      expect([out.highlight, out.quote, out.paragraph]).toEqual([null, null, out.rowBlock]);
+    }
+    {
+      const doc = loadDom(read('gemini-app-2026-12-content.html'), '/app/094cb6d8f56722b5');
+      const a = await use('gemini-app');
+      const row = doc.querySelector('section[data-test-id="model-response"] tbody tr')!;
+      const out = oneRow(a, row, a.getParagraphAround(testRange(cellText(row.children[0]!), 0, cellText(row.children[0]!), 1)));
+      expect(out.rowBlock).toMatch(/ \| .* \| /);
+      expect([out.highlight, out.quote, out.paragraph]).toEqual([null, null, out.rowBlock]);
+    }
+  });
+});

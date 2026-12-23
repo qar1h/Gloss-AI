@@ -332,14 +332,38 @@ function visitNested(el: Element, out: Block[]): void {
   }
 }
 
+const TABLE_ROW = 'tr';
+
+function cellsOf(row: Element): Element[] {
+  return Array.from(row.children).filter((c) => /^(td|th)$/i.test(c.tagName));
+}
+
+/** A table row's block text: its cells joined with ' | ', '' when every cell is empty. */
+function rowText(row: Element): string {
+  const values = cellsOf(row).map((c) => textOf(c, 'table'));
+  return values.some(Boolean) ? values.join(' | ').trim() : '';
+}
+
 function visitTable(table: Element, out: Block[]): void {
-  for (const row of Array.from(table.querySelectorAll('tr'))) {
+  for (const row of Array.from(table.querySelectorAll(TABLE_ROW))) {
     if (row.closest('table') !== table) continue; // a nested table's rows are read when we reach it
-    const cells = Array.from(row.children).filter((c) => /^(td|th)$/i.test(c.tagName));
-    const values = cells.map((c) => textOf(c, 'table'));
-    if (values.some(Boolean)) push(out, 'list-item', values.join(' | ').trim());
-    for (const cell of cells) visitNested(cell, out);
+    push(out, 'list-item', rowText(row));
+    for (const cell of cellsOf(row)) visitNested(cell, out);
   }
+}
+
+/**
+ * The table row a node is in, or null: a row is one indexed block (visitTable), so a selection across its
+ * cells lies inside one block (Task 15b fix 5).
+ */
+export function tableRowFor(node: Node): Element | null {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  return el?.closest(TABLE_ROW) ?? null;
+}
+
+/** A table row's text, exactly as the reader puts it in its block. */
+export function tableRowText(row: Element): string {
+  return rowText(row);
 }
 
 /** An element that is part of a line of text: no block inside it, not code. */
