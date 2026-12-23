@@ -1235,6 +1235,8 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-U5: type something, Esc and click elsewhere in the popup: the text stays.
 - V12-U6: after sending, the box stays open.
 - V12-U7: **/** with the popup focused opens the box.
+  - V12-U7a (Task 16a fix 1, found live 2026-12-23: ChatGPT also typed "/" into its composer): the same on ChatGPT and the Gemini app, with focus on Simplify, then on the header: nothing appears in the site's composer.
+  - V12-U7b (Task 16a fix round 1): press "a" with focus on Simplify, then on the header (ChatGPT and the Gemini app): nothing appears in the site's composer. Then type "abc" in our box: it appears there.
 - V12-U8: no button on an error banner or the first-run card.
 
 **Placement (section 1):**
@@ -1334,7 +1336,7 @@ From about 2026-12-16 the Gemini app renders chats with a new structure, and eve
 - V12-X5a (item 5): a per-day quota 429 (if one happens): the banner "You've reached the Gemini API's free daily limit. It resets tomorrow." shows at once, with no Try again; the service worker shows one request, not five.
 - V12-X5b (item 5): a per-minute 429: the per-minute sentence with Try again, after the retries (unchanged).
 - V12-X6 (item 6): a local failure before the call (hard to force; for example the chat index unreadable): "Something went wrong while preparing the explanation." with Try again. A failure of the call itself still names the Gemini API.
-- V12-X7a (item 7, popup): highlight something that can't be explained (a claude.ai tool row or source chip, the Gemini app's thinking, ChatGPT's interactive widget): the reason shows with the ⓘ icon, in normal-weight text, in a grey box; no warning icon, no bold.
+- V12-X7a (item 7, popup): highlight something that can't be explained (a claude.ai tool row or source chip, the Gemini app's thinking, ChatGPT's interactive widget: a CAPTION line such as "Positive discriminant: 2 real roots" or a slider's letter label; a slider's VALUE is a text box, which Chrome never reports as a page selection, so it shows no button: a known limitation, Task 16a): the reason shows with the ⓘ icon, in normal-weight text, in a grey box; no warning icon, no bold.
 - V12-X7b (item 7): a real failure (a wrong key) still shows the warning icon and the bold sentence.
 
 **Batch A fix round 2 (2026-12-15, I1, M1, M3, M5, M6):**

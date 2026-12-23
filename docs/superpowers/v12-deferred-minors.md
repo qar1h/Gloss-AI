@@ -384,3 +384,25 @@ Deferred (Minor):
 - Not captured, tested on edited pages only: a formula in a table on the Gemini app (2026-12); ran code followed by another turn; the thinking panel (synthetic text in a real panel).
 
 Final checks at 628a93b: 1974 tests in 90 files pass, compile clean, build check passes, golden snapshot unchanged.
+
+## Task 16 live pass (2026-12-23) and Task 16a
+
+PASS (the user's smart pass, re-running what changed since the last runs): ChatGPT light+dark B1/T10, T4/T5/T8, V1-V5, V11, V15, V16, U3-U7, P1/P1a, D1/D2/D4-D8/D13, X2a, F1/F2, S1; claude.ai dark C3, C6, C8, C9/H14; the Gemini app dark+light B1/B2, V1/V3, U3-U6, G1, G1a, G1b, G2b (10000-based numbers, order and labels right), G7, G7a, G9, G10/G10a, H2, H10, H10b ("/" opens our box, no leak into the Gemini app's composer); and the user's own lines B0b/B0c, B6/P9, P2, P8, P3, D9, P6, D12, D15, P13f, P13h, V10, L2, E1a/b, E3, E4, E5/Y1a-d, K1, K2, Z4, X1b, Y5b/Z3, X3b/c, T6.
+- **T9 confirmed live** (open since v10): after 9 follow-ups the footer reads "4 earlier follow-ups left out to fit the thread budget".
+- **V6a "+1 more" confirmed live** (open since Task 4): a 16-message ChatGPT chat, the last question edited, a jump to the top, Explain: the short line "This part of the chat isn't connected…", ⓘ "+1 more", the full note starting "This chat changed earlier on this page…".
+- A mid-stream 503 seen twice live ("code 503, status UNAVAILABLE, after 26 text chunks"): the temporary-problem message, the typed question back in the box, Try again worked.
+- C2: a claude.ai tool row's text can't be selected (a double-click selects nothing), so no button; harmless.
+- Cited, not re-run: the claude.ai light look (passed on ChatGPT and the Gemini app); G3 and G6 (passed 2026-12-20; no chat at hand with a stopped answer or source chips).
+- Confirmed still open (finding 3): placed below the highlight, the popup can cover the site's composer (ChatGPT and the Gemini app). The deferred Task 10 item: the popup's off-screen rule has the header/composer gap and could reuse `scrollClip.ts`.
+
+Fixed in Task 16a (ca424be, 3e37908; fix round 1 e4d244b; Opus review approved with 4 Minor, scoped re-review approved):
+- **Fix 1 (finding 1):** with focus on a popup control, "/" opened our box but ALSO typed "/" into ChatGPT's composer (the v1 rule: the main chat is never changed). Cause: `onSlash` stopped the key in the bubble phase on the popup, after ChatGPT's capture-phase listeners (probed on the logged-out page: three on window, eight on document). Now a `window` capture-phase keydown/keyup listener, registered once at content-script start and scoped to events whose composed path is in our popup host, takes "/" (stopImmediatePropagation) and runs our own handler. **Inference, not verified on a logged-in ChatGPT:** a window capture listener ChatGPT registers before document_idle would still run first; the remedy then is a document_start guard script (a manifest change), not built. Side effect: "/" in a popup with nothing to open yet (loading) no longer reaches the page.
+- **Fix round 1 (review Minor 2):** ChatGPT's window keypress listener types any character into its composer when the focused element is not editable, and with focus in our shadow root that is our host. A window capture-phase keypress stop now hides every keypress from inside the popup except our own text box (stop only, never preventDefault, so Enter/Space still activate our buttons; nothing of ours listens to keypress). Minor 1: the "/" keyup latch resets on any keydown that is not ours.
+- **Fix 2 (finding 2), no production change:** a slider VALUE in ChatGPT's widget is the text of an `<input type="text">` (no text node in the fixture); Chromium reports a selection inside a text box as collapsed, so no button has shown there since v1 (v11's B2c checked a caption). Ruling: not built (a selection inside a text box is not the page's selection on any site); V12-X7a reworded to a caption; a Known-limitations line. New `src/content/excludedPartButton.test.ts` proves, through the code that decides the button, that a selection wholly inside an excluded part shows the button and gets its reason on all three sites (ChatGPT captions and slider labels; claude.ai chip and tool row; the Gemini app ran code, card, inserted image), and pins the slider-value limitation. (Commit 3e37908's title reads as a behaviour fix; it is tests only.)
+
+Deferred (Minor):
+- Space, Enter and Escape on popup controls still reach the page's capture-phase listeners (the same gap as "/"); moving them to window capture would stop our own handlers (send, Ask, the grip). No harm seen.
+- A plain letter's keydown (not its keypress) on a popup control still reaches the page; only a site acting on a letter's keydown would notice.
+- The box's identification by `composedPath()[0]` assumes an open shadow root (WXT's default), as `slashIsOurs` already does.
+
+Final checks at e4d244b: 1994 tests in 92 files pass, compile clean, build check passes, golden snapshot unchanged.
