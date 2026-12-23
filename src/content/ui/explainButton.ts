@@ -223,6 +223,11 @@ export async function createExplainButton(
       // (because the button sits outside the selected range), which would wipe the
       // selection before the click handler below ever runs.
       button.addEventListener('mousedown', (event) => event.preventDefault());
+      // Space and Enter are the button's activation keys: kept from the page's bubble-path listeners (claude.ai
+      // has one that types into its composer and ignores defaultPrevented), never prevented, so they still click.
+      button.addEventListener('keydown', (event) => {
+        if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
+      });
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         onClick();

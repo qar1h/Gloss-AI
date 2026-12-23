@@ -286,6 +286,15 @@ describe('the Explain button host: a typing key or "/" never reaches the page (V
     expect(seen).toEqual([]);
   });
 
+  it('Space and Enter on the button never reach a page bubble listener (final review Minor 2), and are not prevented', () => {
+    buttonUp();
+    for (const k of ['Enter', ' ']) {
+      seen = [];
+      expect(key(explain(), 'keydown', k).defaultPrevented, JSON.stringify(k)).toBe(false);
+      expect(seen.filter((line) => line.endsWith('bubble')), JSON.stringify(k)).toEqual([]);
+    }
+  });
+
   it('"/" on the button with a popup open does nothing to the popup (the button has no "/" behaviour)', () => {
     explained();
     buttonUp();
