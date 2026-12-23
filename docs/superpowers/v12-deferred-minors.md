@@ -341,3 +341,26 @@ Deferred (Minor, not fixed):
 - A `<br>` inside a claude.ai answer glues the words on either side, in the reader as before (pre-existing, no fixture has one).
 
 Final checks at c5412da: 1856 tests in 85 files pass, compile clean, build check "13 files, no characters Chrome rejects", golden test unchanged.
+
+## Live check of c5412da (2026-12-23, 1536 x 695) and Task 15b
+
+PASS: 1-8, 11 (ChatGPT); 12-18 (claude.ai); 19-21 (the Gemini app); 24, 25; 26 (the Gemini app `__glossPrompt` "Understanding Volcanoes": message 10015, question 10014, recent 10013, excerpts in chat order, highlight and paragraph right; `__glossSearch`/`__glossHybrid` clean on all three sites). Check 6 showed the browser's own selection text held a partial formula twice ("c=a2+b2 c= a2+b2"), so sending the cleaned text (I2) is right.
+Partial: 9 (the marker shows in `<paragraph>` and the message, but ChatGPT's code box keeps a selection inside itself, so no selection reached the hidden part); 10 (no chat long enough to leave full-chat mode; left to the tests).
+
+Failures, fixed in Task 15b (5ce47df, c131d42, c3c1771; fixtures 4f5bd92; fix round 1 f3daf24..20ed3b8; fix round 2 7a40913; Opus review, two scoped re-reviews, approved):
+- **Item 1, claude.ai tables (recurring-failure-mode class):** claude.ai's reader never read tables (`BLOCK_SELECTOR` had no table), so a table was missing from the whole message, nearby messages and the index, with no warning. Now one `list-item` block per row, cells ' | ', header first, formulas once as TeX, empty cells keep their slot. `CHUNKER_VERSION` 4. Fixture `claude-table.html`. The "no words lost" test never checked tables (it counted a table as code chrome whenever the answer also had a code block); it now uses the adapter's rule. The golden snapshot did not change: `short-chat.html` has no real table (only a class string); a test transplants the captured table into it for the old layout.
+- **Item 2, the Gemini app 2026-12 ran code (recurring-failure-mode class):** the v11 rule (`code-block` + `.code-result-divider`) did not match the 2026-12 layout, so "Show code" plus the icon ligature ("Show codecode"), the ran code and its output entered the index and every prompt. Now `[data-testid="ice-code-block"]` is excluded (toggle, code, output), per block, never by `aria-hidden`/`inert`/`aria-expanded`; collapsed and open captures give identical output; the old rule still matches the old capture. Ruling (the user left it to the controller): keep the v11 decision, left out with no marker. Also fixed: a selection across ran code left U+0001 control characters as a line (both layouts); new named exclusion `question expand toggle` (`user-prompt-collapse-toggle`). Fixtures `gemini-app-2026-12-ran-code.html`, `-open.html`.
+- **Item 3, the Gemini app:** a selection across list items had a blank line between items; now one line per block (highlight, quote, `<paragraph>`), code keeps indentation and its own blank lines.
+- **Fix 1 (review Important):** on claude.ai and ChatGPT a multi-block highlight and quote used the browser's own text; now one line per block, as on the Gemini app (the user's ruling: all three sites alike). Counted by block, so two lines of one code block keep the browser's text; questions unchanged; M-c still drops an equal `<paragraph>`. Probe: 1,580 selections over 9 fixtures lost no non-whitespace character except the code language label (dropped on purpose).
+- **Fix 2:** claude.ai `<paragraph>` for a highlight in a table is its row as indexed, also for a table inside a list item or a `<p>` inside a cell (not in any capture; tested by transplanting the real table).
+- **Fix 3:** the Gemini app, "Python" and "Code output" inside ran code get the ran-code reason (the enclosing exclusion with a reason wins).
+- **Fix 4:** the Gemini app, reason-less excluded parts inside a question (Expand arrow, copy/edit buttons, attachment name) get a reason worded for the question (wider than asked; the re-review kept it).
+- **Fix 5:** ChatGPT, a selection across cells of one table row keeps the browser's own text, as on claude.ai and the Gemini app (ruling: the reviewer's recommendation); its `<paragraph>` is the whole row as indexed. Two or more rows: one line per row with ' | '.
+
+Deferred (Minor):
+- Old-layout claude.ai tables are covered only by a transplant, not a real capture.
+- The first code line of a highlight loses its leading indentation (the browser text does too; not a regression).
+- claude.ai: a selection from a list item's own text into a table inside that item gets the item's text as `<paragraph>` (same as a list item holding a code block; no capture).
+- ChatGPT: a table inside a list item or quote (no capture) would count a multi-row selection as one block.
+
+Final checks at 7a40913: 1906 tests in 88 files pass, compile clean, build check "13 files, no characters Chrome rejects", golden snapshot unchanged.
