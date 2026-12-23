@@ -1,14 +1,14 @@
 // claude.ai answers with tool-use rows and source chips (v12 Task 0b; plan section 14). Fixtures, two
 // throwaway chats captured 2026-12-13 by download:
 //   - claude-tool-use.html (the rainbow chat): answer 1 is the screen-reader heading, a tool row
-//     ("Settling where â€¦") BEFORE the first body, a body, a second tool row ("Used a tool"), a second
+//     ("Settling where …") BEFORE the first body, a body, a second tool row ("Used a tool"), a second
 //     body and the action bar; answer 3 is a plain single-body answer.
 //   - claude-tool-use-2.html: answer 1 is a web search (a lead-in body, a "Searched the web" row, then
 //     a body whose paragraphs end in source chips, `span[data-not-prose][data-citations]`); answer 3
 //     is an analysis-tool answer whose row is closed and holds only its title.
 // Before this, an answer with more than one outer Prose was refused ("more than one text body"), and
 // worse, its row had no role: never indexed, never a nearby message. And source chips were read into
-// their sentence ("â€¦ capture. sciencedaily.com +3"), the ChatGPT citation-pill bug of v11 again.
+// their sentence ("… capture. sciencedaily.com +3"), the ChatGPT citation-pill bug of v11 again.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
