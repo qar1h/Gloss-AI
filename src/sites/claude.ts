@@ -408,6 +408,24 @@ function inExcludedPart(node: Node): boolean {
 }
 
 /**
+ * A text-less point in a row beside its message's text: in the row, but in none of the elements the
+ * message is read from, and holding no text of its own (the empty `<i>` and spans at the top of a 2026-12
+ * row, a point between the row's parts). The v12 spacer fix (seen live on ChatGPT, 2026-12-24).
+ *
+ * NOT a refusal, unlike inExcludedPart: on claude.ai the row is the message, so getMessageForNode already
+ * finds the right one from here (and a selection wholly here has no reason to give). adjustSelection moves
+ * an end off such a point only so the click reads exactly what the words alone give: without the move, a
+ * drag from the top of a row into its first block got a <paragraph> of just the selected words instead of
+ * that block.
+ */
+function textlessBesideText(node: Node): boolean {
+  if (node.nodeType === 3 && (node as Text).data.trim()) return false;
+  const row = closestRow(node);
+  const role = row ? roleFromRow(row) : null;
+  return row !== null && role !== null && !contentElements(row, role).some((el) => el.contains(node));
+}
+
+/**
  * The part of a QUESTION row that `node` is in which is not the question (claudeExclusions.ts: the hidden
  * "You said: …" heading, the time and buttons), or null. Cleaning only (Task 15c fix round 2): a drag across
  * a question row leaves them out. The reader never read them (it reads the question's text element only).
@@ -721,9 +739,10 @@ export const claudeAdapter: SiteAdapter = {
     // A zero-width overlap with a part moves just outside it; an end still inside a part (characters of
     // a chip or a tool row selected) moves onto the answer text the selection also holds, so only a
     // selection wholly inside a part gets its reason (Task 15c fix 1).
+    // A text-less point beside the message's text (the spacer fix) moves onto the words the same way.
     return trimToReadable(
       adjustSelectionAroundExclusions(range),
-      inExcludedPart, // the very refusal getMessageForNode makes
+      (node) => inExcludedPart(node) /* the very refusal getMessageForNode makes */ || textlessBesideText(node),
       (node) => closestRow(node) !== null && !MIXED.leaveOut!(node) && !node.parentElement?.closest(ICON) && !node.parentElement?.closest(HIDDEN_TEXT),
     );
   },

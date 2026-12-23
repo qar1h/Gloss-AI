@@ -323,6 +323,22 @@ export function trimToReadable(range: Range, leftOut: (node: Node) => boolean, r
   return adjusted;
 }
 
+/**
+ * The text of `range` that lies outside `words` (a copy of it with an end moved, by trimToReadable),
+ * not counting whitespace and text in style/script/noscript/template: what a moved end skipped over. A
+ * site uses it to refuse a move that would skip text it does not know (the v12 spacer fix).
+ */
+export function skippedText(range: Range, words: Range): Text[] {
+  const pieces = selectedText(range);
+  const movedStart = words.startContainer !== range.startContainer || words.startOffset !== range.startOffset;
+  const movedEnd = words.endContainer !== range.endContainer || words.endOffset !== range.endOffset;
+  const from = movedStart ? pieces.findIndex((p) => p.node === words.startContainer) : 0;
+  const to = movedEnd ? pieces.findIndex((p) => p.node === words.endContainer) : pieces.length - 1;
+  return [...pieces.slice(0, Math.max(from, 0)), ...pieces.slice(to + 1)]
+    .filter((p) => p.text.trim() && !p.node.parentElement?.closest(NON_TEXT))
+    .map((p) => p.node);
+}
+
 /** The one formula that holds all of the selection's non-whitespace text, or null. */
 export function formulaSelected(range: SelectionBoundaries, formulaOf: (node: Node) => Element | null): Element | null {
   // A browser Range always has these; anything else (a partial stand-in) is "no formula", not a crash.

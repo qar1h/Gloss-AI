@@ -10,11 +10,15 @@
 // beside its messages, on no text of its own (a spacer, the gap between the question and the answer, the
 // turn's hidden role heading), moves to the first (last) readable text, and the click reads exactly what it
 // reads for a selection starting (ending) there. Never keyed on the spacer's class (generated styling).
+//
+// claude.ai and the Gemini app are checked for the same shape at the end of the file.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseHTML } from 'linkedom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { comparePoints } from './formulaSelection';
+import { exclusionAt } from './geminiAppBlocks';
 import { testRange, textsUnder } from './testRange';
 import type { SiteAdapter } from './types';
 
@@ -46,6 +50,7 @@ async function use(s: 'claude' | 'chatgpt' | 'gemini-app'): Promise<Required<Sit
   return a;
 }
 const indexIn = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode);
+const before = (a: Node, b: Node) => comparePoints(a, 0, b, 0) < 0;
 /** The browser's selection text, as the content script passes it (trimmed). */
 const textOf = (r: Range) => r.toString().trim();
 
@@ -221,5 +226,120 @@ describe('ChatGPT: a drag that starts beside the messages of a turn, on no text,
     const focal = expectSameAsControl(testRange(bar, 0, q, 5), testRange(q, 0, q, 5));
     expect(focal.message.role).toBe('user');
     expect(focal.message.id).not.toBe(a.getMessageForNode(textsUnder(answer1)[0]!)!.id);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// claude.ai: the message element is the whole row (closestRow), so a point inside a row is never "beside"
+// its message: the row's own text-less elements above the answer (an empty <i>, an empty span) are part of
+// the answer row, and the click already finds the answer. The test shows that, and that what the click
+// reads is exactly what the words alone give.
+
+describe('claude.ai: a drag from a text-less element at the top of an answer row', () => {
+  const ROW = '[data-testid="transcript-row"]';
+
+  it('claude-conversation-2026-12.html: from the empty <i> at the top of answer row 1 into its first paragraph: exactly as if started on the paragraph', async () => {
+    const a = await use('claude');
+    const doc = loadDom(read('claude-conversation-2026-12.html'), '/chat/x');
+    const row = doc.querySelector(`${ROW}[data-index="1"]`)!;
+    const article = row.querySelector('article')!;
+    const i = article.firstElementChild!;
+    expect(i.tagName).toBe('I');
+    expect(i.textContent).toBe('');
+    expect(a.getMessageForNode(i)?.id, 'the row is the message: the start is already in it').toBe('1');
+    // The answer's first readable words: it starts with a code block (whose label, "python", is chrome).
+    const first = textsUnder(row.querySelector('[data-cds="Prose"] pre')!).find((t) => /\w{3}/.test(t.data))!;
+    const s = first.data.search(/\S/);
+    expectSameAsControl(testRange(i, 0, first, s + 12), testRange(first, s, first, s + 12));
+  });
+
+  // Not changed, and not part of this fix (an open item for all three sites): a point BETWEEN two rows (or
+  // between two turns on ChatGPT) is in no row, so nothing says which message it belongs to. Pinned here so
+  // a change is deliberate. Whether a real drag can start there was not seen live.
+  it('the gap between two rows is in no row: refused with the not-a-message reason, as before', async () => {
+    await use('claude');
+    const doc = loadDom(read('claude-conversation-2026-12.html'), '/chat/x');
+    const row = doc.querySelector(`${ROW}[data-index="1"]`)!;
+    const first = textsUnder(row.querySelector('[data-cds="Prose"] pre')!).find((t) => /\w{3}/.test(t.data))!;
+    const r = testRange(row.parentNode!, indexIn(row), first, first.data.search(/\S/) + 12);
+    expect(readFocalAtClick(r, textOf(r))).toBeNull();
+    expect(whyNotExplainable(r)).toMatch(/not part of a chat message/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The Gemini app
+
+const SCROLLER = (inner: string) => `<infinite-scroller data-test-id="chat-history-container" class="chat-history">${inner}</infinite-scroller>`;
+function oldLayout(name: string): string {
+  const html = read(name);
+  return html.includes('<infinite-scroller') ? SCROLLER('') + html : SCROLLER('') + SCROLLER(html);
+}
+const readableIn = (root: Element) => textsUnder(root).filter((t) => !exclusionAt(t, null) && !t.parentElement!.closest('[data-math]'));
+
+describe('the Gemini app: a drag that starts beside the messages of a turn', () => {
+  it('the old layout (gemini-app-three-turns.html): from the gap between question 1 and answer 1 into the answer', async () => {
+    await use('gemini-app');
+    const doc = loadDom(oldLayout('gemini-app-three-turns.html'), '/app/98a367e48f8c978e');
+    const turn = doc.querySelector('div.conversation-container')!;
+    const answer = turn.querySelector('model-response')!;
+    const first = readableIn(answer.querySelector('message-content')!)[0]!; // the answer's first words
+    const s = first.data.search(/\S/);
+    const n = Math.min(first.data.length, s + 10);
+    const control = testRange(first, s, first, n);
+    expectSameAsControl(testRange(turn, indexIn(answer), first, n), control);
+  });
+
+  it('the old layout: from the empty placeholder under answer 1 (in the turn, real) into question 2', async () => {
+    await use('gemini-app');
+    const doc = loadDom(oldLayout('gemini-app-three-turns.html'), '/app/98a367e48f8c978e');
+    const [turn1, turn2] = Array.from(doc.querySelectorAll('div.conversation-container'));
+    const placeholder = Array.from(turn1!.children).find((c) => c.matches('div') && !c.matches('user-query, model-response'))!;
+    expect(placeholder.textContent!.trim()).toBe('');
+    const q = readableIn(turn2!.querySelector('user-query')!).find((t) => t.data.trim().length > 8)!;
+    const s = q.data.search(/\S/);
+    expectSameAsControl(testRange(placeholder, 0, q, s + 8), testRange(q, s, q, s + 8));
+  });
+
+  it('the old layout, the mirror: from answer 1\'s last words into the empty placeholder under it', async () => {
+    await use('gemini-app');
+    const doc = loadDom(oldLayout('gemini-app-three-turns.html'), '/app/98a367e48f8c978e');
+    const turn1 = doc.querySelector('div.conversation-container')!;
+    const placeholder = Array.from(turn1.children).find((c) => c.matches('div') && !c.matches('user-query, model-response'))!;
+    const answer = turn1.querySelector('model-response message-content')!;
+    const t = readableIn(answer).filter((x) => x.data.trim().length > 12 && before(x, placeholder)).at(-1)!;
+    const end = t.data.trimEnd().length;
+    const from = Math.max(0, end - 10);
+    expectSameAsControl(testRange(t, from, placeholder, 0), testRange(t, from, t, end));
+  });
+
+  it('the 2026-12 layout (gemini-app-2026-12-content.html): from the gap between question 1 and answer 1 into the answer', async () => {
+    await use('gemini-app');
+    const doc = loadDom(read('gemini-app-2026-12-content.html'), '/app/094cb6d8f56722b5');
+    const answer = doc.querySelector('section[data-test-id="model-response"]')!;
+    const first = readableIn(answer.querySelector('[data-model-response-turn-id]')!)[0]!; // the answer's first words
+    const s = first.data.search(/\S/);
+    const n = Math.min(first.data.length, s + 10);
+    expectSameAsControl(testRange(answer.parentNode!, indexIn(answer), first, n), testRange(first, s, first, n));
+  });
+
+  it('the old layout: a selection wholly in the empty placeholder keeps today\'s reason; unknown text beside the messages is never skipped', async () => {
+    await use('gemini-app');
+    const doc = loadDom(oldLayout('gemini-app-three-turns.html'), '/app/98a367e48f8c978e');
+    const [turn1, turn2] = Array.from(doc.querySelectorAll('div.conversation-container'));
+    const placeholder = Array.from(turn1!.children).find((c) => c.matches('div') && !c.matches('user-query, model-response'))!;
+    const inside = testRange(placeholder, 0, placeholder, 0);
+    expect(readFocalAtClick(inside, '')).toBeNull();
+    expect(whyNotExplainable(inside)).toMatch(/unfamiliar message layout/);
+    // Text in the turn that no exclusion names (inserted: no capture has any) may be a part of the chat we
+    // have not seen: a drag from it, or across it, keeps the unfamiliar-layout reason.
+    placeholder.insertAdjacentHTML('beforebegin', '<div><p>Words of an unknown part</p></div>');
+    const unknown = textsUnder(placeholder.previousElementSibling!)[0]!;
+    const q = readableIn(turn2!.querySelector('user-query')!).find((t) => t.data.trim().length > 8)!;
+    const s = q.data.search(/\S/);
+    for (const r of [testRange(unknown, 0, q, s + 8), testRange(turn1!, indexIn(placeholder.previousElementSibling!), q, s + 8)]) {
+      expect(readFocalAtClick(r, textOf(r))).toBeNull();
+      expect(whyNotExplainable(r)).toMatch(/unfamiliar message layout/);
+    }
   });
 });

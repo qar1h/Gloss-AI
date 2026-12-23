@@ -41,8 +41,7 @@ import {
   userBlocks,
   widgetPartAt,
 } from './chatgptBlocks';
-import { acrossCellsOfOneRow, formulaSelected, highlightWithFormulas, selectedText, trimToReadable } from './formulaSelection';
-import { NON_TEXT_SELECTOR } from './nonText';
+import { acrossCellsOfOneRow, formulaSelected, highlightWithFormulas, skippedText, trimToReadable } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -416,21 +415,6 @@ function notRead(node: Node): boolean {
 /** Readable text: in a question or an answer, and not text the reader leaves out. */
 function isReadable(node: Text): boolean {
   return !MIXED.leaveOut(node) && node.parentElement?.closest(`${USER}, ${ASSISTANT}`) != null;
-}
-
-/**
- * The text of `range` that lies outside `words` (a copy of it with an end moved by adjustSelection), not
- * counting whitespace and style/script text: what a moved end skipped over.
- */
-function skippedText(range: Range, words: Range): Text[] {
-  const pieces = selectedText(range);
-  const movedStart = words.startContainer !== range.startContainer || words.startOffset !== range.startOffset;
-  const movedEnd = words.endContainer !== range.endContainer || words.endOffset !== range.endOffset;
-  const from = movedStart ? pieces.findIndex((p) => p.node === words.startContainer) : 0;
-  const to = movedEnd ? pieces.findIndex((p) => p.node === words.endContainer) : pieces.length - 1;
-  return [...pieces.slice(0, Math.max(from, 0)), ...pieces.slice(to + 1)]
-    .filter((p) => p.text.trim() && !p.node.parentElement?.closest(NON_TEXT_SELECTOR))
-    .map((p) => p.node);
 }
 
 /** A selection with an end beside the messages of a turn (adjustSelection moves it). */

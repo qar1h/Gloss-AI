@@ -68,7 +68,7 @@ import {
   type ExclusionReason,
   type TextAccount,
 } from './geminiAppBlocks';
-import { formulaSelected, trimToReadable } from './formulaSelection';
+import { formulaSelected, skippedText, trimToReadable } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -308,6 +308,8 @@ interface Layout {
   watchTarget(root: Element | null): HTMLElement | null;
   /** The turn holding `el`, from the page as it is now, or null. */
   turnAt(el: Element): PageTurn | null;
+  /** Whether `el` (in no message) lies inside a turn, beside its question and answer. */
+  inTurn(el: Element): boolean;
 }
 
 const OLD_LAYOUT: Layout = {
@@ -318,6 +320,9 @@ const OLD_LAYOUT: Layout = {
     const turn = el.closest<HTMLElement>(OLD_TURN);
     return turn ? oldTurn(turn) : null;
   },
+  // The turn element holds the question and the answer, and beside them (gemini-app-three-turns.html) an
+  // empty placeholder and an empty disclaimers element after the answer.
+  inTurn: (el) => el.closest(OLD_TURN) != null,
 };
 
 const NEW_LAYOUT: Layout = {
@@ -331,6 +336,18 @@ const NEW_LAYOUT: Layout = {
     const article = section?.closest(CONVERSATION);
     if (!section || !article) return null;
     return newTurnsIn(article).find((t) => t.user === section || t.assistant === section) ?? null;
+  },
+  // No element stands for a turn here: inside the smallest element that holds both of a turn's sections
+  // (gemini-app-2026-12-content.html: `div[id] > div > section, section`, nothing else beside them).
+  inTurn: (el) => {
+    const article = el.closest(CONVERSATION);
+    if (!article) return false;
+    return newTurnsIn(article).some((t) => {
+      if (!t.user || !t.assistant) return false;
+      let around: Element | null = t.user.parentElement;
+      while (around && !around.contains(t.assistant)) around = around.parentElement;
+      return around !== null && around !== article && around.contains(el);
+    });
   },
 };
 
@@ -583,6 +600,25 @@ function inExcludedPart(node: Node): boolean {
   return !!element && exclusionAt(node, element) !== null;
 }
 
+/**
+ * A point in a turn beside its messages: in neither its question nor its answer, but inside the turn (the
+ * gap between the two, the empty placeholder under an old-layout answer). Nothing there is read. Structure
+ * only (the v12 spacer fix, 2026-12-24, first seen on ChatGPT).
+ */
+function besideMessages(node: Node): boolean {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  return !!el && el.closest(MESSAGE) == null && layout().inTurn(el);
+}
+
+/**
+ * The one refusal getMessageForNode makes: a point beside the messages of a turn, or inside an excluded
+ * part of a message. Shared with adjustSelection, which moves an end out of exactly these places (Task 15c
+ * fix 1; the spacer fix), so the two cannot drift apart.
+ */
+function notRead(node: Node): boolean {
+  return besideMessages(node) || inExcludedPart(node);
+}
+
 const REASONS: Record<ExclusionReason, string> = {
   thinking: "This is the model's thinking, not its answer, so I don't explain it. Highlight text in the answer instead.",
   card: "This is an interactive card, which I don't read. Highlight the text around it instead.",
@@ -606,12 +642,12 @@ function short(key: string): string {
 
 export const geminiAppAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
+    // Beside the messages of a turn, or inside an excluded part (thinking, a card, a source title, a
+    // suggested question, …): not the message's content, so not explainable. explainBlockedReason says why.
+    if (notRead(node)) return null;
     const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
     const element = start?.closest<HTMLElement>(MESSAGE);
     if (!element) return null;
-    // Inside an excluded part (thinking, a card, a source title, a suggested question, …): not the
-    // message's content, so not explainable. explainBlockedReason says why.
-    if (inExcludedPart(node)) return null;
     const snapshot = readSnapshot();
     const id = snapshot?.byElement.get(element);
     const role = roleOf(element);
@@ -855,11 +891,18 @@ export const geminiAppAdapter: SiteAdapter = {
   adjustSelection(range: Range): Range {
     // A chip edge moves outside the chip; an end still inside an excluded part moves onto the readable
     // text the selection holds, so only a selection wholly inside a part gets its reason (Task 15c fix 1).
-    return trimToReadable(
-      adjustSelectionAroundChips(range),
-      inExcludedPart, // the very refusal getMessageForNode makes
+    // An end beside the messages of a turn moves onto them the same way (the spacer fix), unless it would
+    // skip text that no exclusion names: that may be a part of the chat we have not seen, so it keeps the
+    // unfamiliar-layout reason and its log.
+    const chipsMoved = adjustSelectionAroundChips(range);
+    const moved = trimToReadable(
+      chipsMoved,
+      notRead, // the very refusal getMessageForNode makes
       (node) => node.parentElement?.closest(MESSAGE) != null,
     );
+    return moved === chipsMoved || skippedText(chipsMoved, moved).every((t) => t.parentElement?.closest(MESSAGE) != null || exclusionAt(t, null) !== null)
+      ? moved
+      : chipsMoved;
   },
 
   getSelectionChipRects(): DOMRect[] {
