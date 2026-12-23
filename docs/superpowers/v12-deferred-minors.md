@@ -425,3 +425,27 @@ Deferred (Minor, from the review):
 - Live-only proofs: a page-world stopImmediatePropagation stops the content script's listeners, and the page-world CustomEvent reaches the content script with its string detail (V12-U7a on ChatGPT shows both).
 
 Final checks at 311f0fc: 2061 tests in 95 files pass, compile clean, build check passes, golden snapshot unchanged.
+
+## Task 16c: typing keys on our hosts reached claude.ai's composer, and the Explain button on ChatGPT (2026-12-24)
+
+Live re-check of Task 16b (logged-in claude.ai, ChatGPT, the Gemini app): ChatGPT U7a (the hand-back works), U7b, "abc" in our box, Escape (box, then popup); the Gemini app U7a, U7b; claude.ai U7a: PASS.
+FAIL 1, ChatGPT V12-U7c: "a" with the Explain button focused was typed into ChatGPT's composer and the button hid (the page-world guard covered only the popup host).
+FAIL 2, claude.ai V12-U7b (first run there): "a" on Simplify or the header was typed into claude.ai's ProseMirror reply box. The user's logging: window capture and document capture `prevented=false, activeElement=HIGHLIGHT-EXPLAINER-POPUP`; document and window bubble `prevented=true, activeElement=` ProseMirror. A claude.ai listener on the bubble path between our host and `document` ignores defaultPrevented, focuses its composer and inserts the character.
+
+Built (f38c82c, 0c74423, d6c706f, f851e24; fix round 1 fac0c64; Opus review approved, 0 Critical, 0 Important, 4 Minor):
+- The content script's `window` capture guard (all three sites) takes every typing key and "/" outside our text box on BOTH hosts (popup and Explain button), not only "/" on the popup; the button's keypresses are kept from the page too. Window capture runs before every document and bubble listener, so it covers claude.ai and future-proofs the Gemini app (which passed). It cannot beat a page window-capture listener registered earlier (ChatGPT's), which the page-world guard covers.
+- The page-world guard (chatgpt.com only) also covers the Explain button host; a key taken there is handed back to nothing (the button has no "/" or letter behaviour).
+- Fix round 1 (review Minors 2 and 4): the Escape test asserts that no bubble-phase page listener sees an Escape past the popup root; a comment at the button's key listener notes it is created before the popup, so a key taken on the button never resets the popup's "/" latch. Ruling: this round (one assertion, one comment) gets no separate scoped re-review; the final whole-branch review covers it. Cost if wrong: a test assertion that does not hold, caught there.
+
+Live re-check of Task 16c: ALL PASS. claude.ai U7b (Simplify and header; focus stays in the popup), U7c (reply box empty, button stays), U7a, "abc" in our box, Escape (box, then popup), Enter on the focused Explain button opens the popup. ChatGPT U7a, U7b, U7c (button stays), "abc", Escape, Space on the focused Explain button opens the popup, Escape on it hides it. The Gemini app U7a, U7b, U7c, "abc", Escape, Enter on the button. So the content-script guard is enough on claude.ai and the Gemini app (review Minor 1, the CLAUDE.md line, stands as written).
+
+Deferred (Minor):
+- Keyups of typing keys on our hosts still reach the page (type nothing; the brief scoped keydown and keypress).
+- Enter and Space keydowns on the Explain button still reach the page (its own activation keys).
+- Known limitation (CLAUDE.md): Tab after a selection does not reach the Explain button; its host is the last child of `<body>`, so focus goes to the site's next control (ChatGPT: "Copy message"). For the checks the user focused `.explain-button` directly.
+
+## v12 complete (2026-12-24)
+
+Task 16 passed on all three sites. CLAUDE.md "Current status" marks v12 complete (v6 next), with a v12 summary and four new Known limitations: text inside a text box (the widget's slider values); the popup can cover the composer; Tab does not reach the Explain button; the page-world script on ChatGPT.
+
+Final checks at fac0c64: 2090 tests in 96 files pass, compile clean, build check passes, golden snapshot unchanged.

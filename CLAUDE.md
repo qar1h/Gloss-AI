@@ -224,6 +224,7 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
      Raw details go only to the console. Strings must keep saying "the Gemini API", not "Gemini" (the naming guard enforces it).
   6. **Mixed formula selection** (from B2h): when a selection covers one or more whole formulas plus words, replace each fully covered formula with its TeX, as the reader writes it. Today the raw selection text is sent, which on the Gemini app includes the formula's MathML as well as its glyphs ("𝑎 , 𝑏 , a,b, and"). A partly covered formula keeps its raw text, since a guess at what part of it was meant is not better. `src/sites/formulaSelection.ts` already walks the selection's text nodes.
   - Also look again at the deferred popup minors from the v10 final review (listed in the v10 notes under "Known open issues carried into v11 and later") and decide which belong here.
+- **Status: COMPLETE** (live checklist, Task 16, passed on all three sites 2026-12-24; plan `docs/superpowers/plans/2026-12-12-highlight-explainer-v12.md`, running record `docs/superpowers/v12-deferred-minors.md`; see the v12 summary under "Current status").
 
 ### After v12: v6, then publishing prep
 - **v6 (evaluation)** comes straight after v12 (see its section above).
@@ -263,6 +264,10 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
 - **Follow-ups (v10) see only what the first click retrieved.** Retrieval does not re-run per question, so a follow-up about a part of the chat that was not in the original excerpts gets an answer that says it wasn't shown that part (the instruction asks for exactly that) rather than one built from it. A thread lives only while its popup is open: closing it, or a new Explain click, starts fresh.
 - **The Gemini app (v11): generated images and their hints.** A generated image is read as the constant text "[the Gemini app generated an image here]", never its alt text, so a later explanation knows an image was there but not what it shows. The exclusion of the `elicitations` element beside it (where the transient editing hints most likely appear) is an **inference, never confirmed live** (B17c: the hints did not show again). If hint text ever reaches a prompt, the debug log names its element; capture that turn while the hints show.
 - **The Gemini app (v11): Gem chats and second-account (`/u/N/`) chats are untested** (B14 skipped). The URL rule matches `/u/N/app/<id>` by design.
+- **Text inside a text box can't be explained (v12, Task 16a).** Chrome never reports a selection inside an `<input>` or `<textarea>` as the page's selection, so no Explain button appears there. Seen on ChatGPT's interactive widget: a slider's VALUE ("3.00") is a text box; its captions and letter labels do show the button (and get the widget's reason). The same holds on any site.
+- **The popup can cover the site's composer (v12, deferred).** Placed below a highlight, the popup can sit over the chat's own text box (seen on ChatGPT and the Gemini app). The popup's off-screen rule does not know the site's header and composer; the Explain button's does (`scrollClip.ts`), and the popup could reuse it.
+- **Tab does not reach the Explain button (v12).** The button's host is the last child of `<body>`, so Tab from the selection goes to the site's next control (on ChatGPT, "Copy message"). The button works with a mouse, and with Enter, Space and Escape once it has focus; it is not reachable by keyboard alone.
+- **A page-world script runs on ChatGPT (v12, Task 16b).** ChatGPT types any character key into its composer from a `window` capture listener registered before our content script, so a key pressed on our popup or Explain button reached the chat. A small MAIN-world, `document_start` script on chatgpt.com only stops those keys first (see "Development gotchas", Trusted Types). ChatGPT's page can see it and remove it; it holds no data and calls no extension API. If ChatGPT ever registers its listener even earlier, the leak comes back.
 - Desktop Chromium browsers only: Chrome, plus Brave, Opera and Vivaldi (verified in v7). No Firefox or Safari.
 
 ## Communication with the user
@@ -312,7 +317,19 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
 
 ## Current status
 
-- **Current version:** none in progress. **v11 (Gemini app support) is COMPLETE**: live checklist T6 passed 2026-12-12, merged into `main`. **Next: v12** (popup UI improvements, backlog in its section above), **not started**: it begins only when I say so. Then v6, then publishing prep (v13 dropped 2026-12-12).
+- **Current version:** none in progress. **v12 (popup UI improvements) is COMPLETE**: live checklist (Task 16) passed on all three sites 2026-12-24, on branch `v12-popup-ui` (merged into `main` only with my OK). **Next: v6** (evaluation, deferred until now; see its section), **not started**: it begins only when I say so. Then publishing prep (v13 dropped 2026-12-12).
+- **v12 summary (what it delivered):** plan `docs/superpowers/plans/2026-12-12-highlight-explainer-v12.md`, spec `docs/superpowers/v12-ui-spec/2026-12-13-v12-popup-ui-design.md`, every finding, fix and ruling in `docs/superpowers/v12-deferred-minors.md`.
+  - **The popup, redesigned:** follows the site's light or dark theme (or a forced setting), greys only; the Gloss mark; a solid Explain pill; every state (loading lines, streaming caret, finished, Simplify level badge, thread bubbles, notes with ⓘ "+N more"); motion that respects reduce-motion; a visible focus ring; the follow-up box hidden until asked ("/" opens it).
+  - **Placement and movement:** beside an answer when the margin fits, else below or above; never off screen (the v10 T3 item); drag, keyboard move, snap back, resize with a remembered size; a bottom sheet under 480 px; follows the page on scroll and re-anchors on the Gemini app's re-render; closes on an in-app chat switch.
+  - **The Explain button vs the sites' own chips** (Ask ChatGPT, Ask Gemini, Reply): placed clear of them, re-placed on zoom, hidden when its words go under the site's header or composer.
+  - **Friendly errors:** a bad key, quota (per-minute vs daily), network, timeout, server errors (including a 503 inside the stream), safety blocks: one plain sentence plus Try again or Open settings; raw details only in the console. A first-run card when no key is set.
+  - **Highlight text, the same on all three sites:** one line per block across blocks; the browser's own text inside one block; table rows as "cell | cell"; whole formulas as TeX, partial ones as their glyphs once; excluded parts (chips, tool rows, ran code, widget live parts, question chrome) left out, and their reason given only when nothing readable is left.
+  - **Reader fixes found on the way:** claude.ai tool-use rows and source chips; claude.ai tables (never read before; `CHUNKER_VERSION` 4); the Gemini app's 2026-12 layout and its ran-code blocks (`ice-code-block`), both of which had leaked or been missed.
+  - **The extension renamed to Gloss-AI** (stored names kept; see "Development gotchas").
+  - **Key isolation:** a character key or "/" pressed on our popup or Explain button never reaches the chat: a content-script `window` capture guard on all three sites, plus a page-world guard on ChatGPT (see "Known limitations").
+  - **Live confirmations of old open items:** v10's T9 (the "N earlier follow-ups left out" note) and Task 4's V6a ("+1 more").
+  - **Not re-run in the final pass:** the claude.ai light look (cited from the other two sites); the Gemini app's G3 (a stopped answer) and G6 (source chips), which rest on their 2026-12-20 runs. Deferred items (the popup over the composer, a few table and selection shapes with no capture, tested only on edited fixtures) are listed in the v12 notes.
+  - Final state: 2090 tests in 96 files pass.
 - **v11 summary (what it delivered):**
   - **A third site, the Gemini app** (`src/sites/geminiApp.ts`, `geminiAppBlocks.ts`, 13 fixtures):
     - explicit, tested exclusions (thinking, cards, inserted and generated images, code the model ran, source chips, …), with every text node of every fixture accounted for;
@@ -489,8 +506,8 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
     - In the saved DOM the ran block's code and output panel is `display: none` ("Show code" closed). The rule ignores view state, and a test flips it to prove that.
 
   v10 is complete.
-- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10, v11 (v6 is deferred, not done)
-- **Remaining order:** v12, then v6 (deferred; see "Plan change"), then publishing prep. v13 was dropped (2026-12-12).
+- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10, v11, v12 (v6 is deferred, not done)
+- **Remaining order:** v6 (deferred; see "Plan change"), then publishing prep. v13 was dropped (2026-12-12).
 - **Notes:**
 
   **What was built (v1):** Highlight text in a Claude answer on claude.ai, click the "Explain" button that appears, and get a streamed, markdown-rendered, plain-language explanation in a Shadow DOM popup anchored near the highlight — using the highlight, its paragraph, its message, the user question that produced it, and the last few messages as context. Options page stores the Gemini API key, model id, and a debug toggle. Confirmed working end-to-end on live claude.ai, for both short and longer chats.
