@@ -5,6 +5,12 @@
 // `adjustSelection` moves such a boundary just outside the part, strictly (zero characters, not
 // "only whitespace"), and readFocal applies it once for the click and for __glossPrompt().
 //
+// v12 Task 15c fix 1 (the ruling after live check 16): a boundary inside a part with characters of it
+// selected is no longer refused when answer text is selected too. The end is moved onto that text (the
+// readable-text rule, trimToReadable), and the part's characters are dropped from the highlight; a part's
+// reason is only for a selection that lies wholly inside it. The zero-width move above still comes first
+// and still lands just outside the part; the tests below that said "still refused" now say "explained".
+//
 // Real fixtures (claude-tool-use.html, claude-tool-use-2.html). linkedom's Range is incomplete, so
 // the tests use a small stand-in with the methods Chrome's Range has and the adapter calls
 // (cloneRange, setStartAfter, setEndBefore, setStart, setEnd).
@@ -183,52 +189,72 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
     expect(focal!.paragraph).not.toMatch(/\+\d\b/);
   });
 
-  it('real chip characters are still refused (start inside the chip, one character selected) with the source-link reason', () => {
-    const { plus3, nextText } = chipCase();
+  it('real chip characters (start inside the chip, one character selected) with answer text after: explained, the chip character dropped (Task 15c fix 1)', () => {
+    const { chip, plus3, nextText } = chipCase();
     const last = plus3;
     const original = range(last, last.data.length - 1, nextText, 10);
-    expect(adapter.adjustSelection(original)).toBe(original); // nothing moves
+    const adjusted = adapter.adjustSelection(original);
+    expect(chip.contains(adjusted.startContainer)).toBe(false); // moved onto the answer text, not by the zero-width rule
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+    expect(focal!.highlight).not.toContain('+3');
+    expect(focal!.highlight.replace(/\s+/g, ' ').trim()).toBe(nextText.data.slice(0, 10).replace(/\s+/g, ' ').trim());
+    expect(focal!.paragraph).not.toContain('sciencedaily.com');
+  });
+
+  it('wholly inside the chip (its characters only): still refused with the source-link reason', () => {
+    const { plus3 } = chipCase();
+    const original = range(plus3, 0, plus3, plus3.data.length);
+    expect(adapter.adjustSelection(original)).toBe(original);
     expect(readRawFocal(original, original.toString())).toBeNull();
     expect(whyNotExplainable(original)).toBe(CHIP_REASON);
   });
 
-  it('a start before a real visible chip character is refused: at the end of "sciencedaily.com" the " +3" still follows', () => {
-    const { chipTexts, nextText } = chipCase();
+  it('a start before a real visible chip character (" +3" still follows) is not zero-width, but the answer text after it is explained (Task 15c fix 1)', () => {
+    const { chip, chipTexts, nextText } = chipCase();
     const domain = chipTexts.find((t) => t.data === 'sciencedaily.com')!;
     const original = range(domain, domain.data.length, nextText, 10);
-    expect(adapter.adjustSelection(original)).toBe(original);
-    expect(readRawFocal(original, original.toString())).toBeNull();
-    expect(whyNotExplainable(original)).toBe(CHIP_REASON);
+    const adjusted = adapter.adjustSelection(original);
+    expect(adjusted.startContainer).toBe(nextText); // the readable-text rule, not the zero-width move (which lands in the chip's <p>)
+    expect(chip.contains(adjusted.startContainer)).toBe(false);
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.highlight).not.toContain('+3');
   });
 
-  it('only claude.ai\'s icon component is ignored: the same glyph outside [data-cds="Icon"] counts as a character', () => {
-    const { plus3, icon, nextText } = chipCase();
+  it('only claude.ai\'s icon component is ignored: the same glyph outside [data-cds="Icon"] counts as a character (no zero-width move; the answer text is still explained, Task 15c fix 1)', () => {
+    const { p, plus3, icon, nextText } = chipCase();
     icon.parentElement!.closest('[data-cds="Icon"]')!.removeAttribute('data-cds');
     const original = range(plus3, plus3.data.length, nextText, 10);
-    expect(adapter.adjustSelection(original)).toBe(original);
-    expect(readRawFocal(original, original.toString())).toBeNull();
-    expect(whyNotExplainable(original)).toBe(CHIP_REASON);
+    const adjusted = adapter.adjustSelection(original);
+    expect(adjusted.startContainer).not.toBe(p); // not the zero-width move, which lands just after the chip in its <p>
+    expect(adjusted.startContainer).toBe(nextText);
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.highlight).not.toContain(icon.data);
   });
 
-  it('the mirror with a real chip character (end one character into the chip) keeps today\'s behaviour: the chip text is dropped from the highlight', () => {
-    const { chipTexts, prevText } = chipCase();
+  it('the mirror with a real chip character (end one character into the chip): the chip text is dropped from the highlight, and the end moves out of the chip', () => {
+    const { chip, chipTexts, prevText } = chipCase();
     const first = chipTexts.find((t) => t.data === 'sciencedaily.com')!; // the chip's first visible text, nothing before it
     const original = range(prevText, 3, first, 1);
-    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(chip.contains(adapter.adjustSelection(original).endContainer)).toBe(false); // Task 15c fix 1
     const highlight = adapter.getFormulaHighlight(original);
     expect(highlight).not.toBeNull();
     expect(highlight!.length).toBeLessThan(original.toString().length); // the chip's character is dropped
   });
 
-  it('strict: a chip boundary with only whitespace after it is NOT zero-width, so it is still refused', () => {
-    const { plus3, nextText } = chipCase();
+  it('strict: a chip boundary with only whitespace after it is NOT zero-width (no zero-width move); the answer text after it is explained (Task 15c fix 1)', () => {
+    const { p, plus3, nextText } = chipCase();
     const last = plus3;
     const spaced = last.data + ' ';
     last.data = spaced;
     const original = range(last, spaced.length - 1, nextText, 10); // selects the one trailing space of the chip
-    expect(adapter.adjustSelection(original)).toBe(original);
-    expect(readRawFocal(original, original.toString())).toBeNull();
-    expect(whyNotExplainable(original)).toBe(CHIP_REASON);
+    const adjusted = adapter.adjustSelection(original);
+    expect(adjusted.startContainer).not.toBe(p);
+    expect(adjusted.startContainer).toBe(nextText);
+    expect(readRawFocal(original, original.toString())).not.toBeNull();
   });
 
   it('an element boundary at the end of the chip (the chip element, past its last child) also counts as zero-width', () => {
@@ -273,7 +299,9 @@ describe('claude.ai: a zero-width overlap with a source chip is not a selection 
 
   it('a selection that touches no excluded part is returned as it is', () => {
     const { next, nextText } = chipCase();
-    const plain = range(nextText, 2, allTexts(next).at(-1)!, 3);
+    // Not the paragraph's last text node: that is the empty icon glyph of a chip of its own.
+    const lastPlain = allTexts(next).filter((t) => t.data.trim() && !t.parentElement!.closest(CHIP)).at(-1)!;
+    const plain = range(nextText, 2, lastPlain, 3);
     expect(adapter.adjustSelection(plain)).toBe(plain);
   });
 });
@@ -318,11 +346,21 @@ describe('claude.ai: a zero-width overlap with a tool row', () => {
     expect(focal!.source.id).toBe('1');
   });
 
-  it('one visible title character selected is still refused with the tool-step reason', () => {
-    const { statusTexts, bodyText } = toolCase();
+  it('one visible title character selected, with answer text after it: explained without the title (Task 15c fix 1)', () => {
+    const { status, statusTexts, bodyText } = toolCase();
     const title = statusTexts.filter((t) => t.data !== '')[0]!;
     const original = range(title, title.data.length - 1, bodyText, 10);
-    expect(adapter.adjustSelection(original)).toBe(original);
+    expect(status.contains(adapter.adjustSelection(original).startContainer)).toBe(false);
+    const focal = readRawFocal(original, original.toString());
+    expect(focal).not.toBeNull();
+    expect(focal!.source.id).toBe('1');
+    expect(focal!.highlight.replace(/\s+/g, ' ').trim()).toBe(bodyText.data.slice(0, 10).replace(/\s+/g, ' ').trim());
+  });
+
+  it('wholly inside the tool row\'s title: still refused with the tool-step reason', () => {
+    const { statusTexts } = toolCase();
+    const title = statusTexts.filter((t) => t.data !== '')[0]!;
+    const original = range(title, 0, title, title.data.length);
     expect(readRawFocal(original, original.toString())).toBeNull();
     expect(whyNotExplainable(original)).toBe(TOOL_REASON);
   });
@@ -379,8 +417,11 @@ describe('claude.ai: a zero-width overlap with a tool row', () => {
 });
 
 describe('the other sites', () => {
-  it('the ChatGPT adapter leaves the range alone (it defines no adjustSelection); the Gemini app has its own (geminiAppChips.test.ts)', async () => {
+  it('the ChatGPT adapter moves only an end inside the learning widget\'s live part (Task 15c fix 1, selectionFromExcluded.test.ts); the Gemini app has its own (geminiAppChips.test.ts)', async () => {
     const { chatgptAdapter } = await import('./chatgpt');
-    expect(chatgptAdapter.adjustSelection).toBeUndefined();
+    loadDom('<div data-markdown-text-style="assistant-message"><p>Plain words here.</p></div>');
+    const t = document.querySelector('p')!.firstChild as Text;
+    const plain = range(t, 0, t, 5);
+    expect(chatgptAdapter.adjustSelection!(plain)).toBe(plain);
   });
 });

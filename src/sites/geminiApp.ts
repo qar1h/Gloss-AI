@@ -53,7 +53,7 @@ import {
   QUESTION_SECTION,
   accountAnswer,
   accountUser,
-  adjustSelectionAroundChips,
+  adjustSelectionAroundExcluded,
   answerBlocks,
   exclusionAt,
   formulaRootAt,
@@ -841,7 +841,9 @@ export const geminiAppAdapter: SiteAdapter = {
   },
 
   adjustSelection(range: Range): Range {
-    return adjustSelectionAroundChips(range);
+    // A chip edge moves outside the chip; an end still inside an excluded part moves onto the readable
+    // text the selection holds, so only a selection wholly inside a part gets its reason (Task 15c fix 1).
+    return adjustSelectionAroundExcluded(range);
   },
 
   getSelectionChipRects(): DOMRect[] {

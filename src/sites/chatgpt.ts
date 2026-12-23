@@ -41,7 +41,7 @@ import {
   userBlocks,
   widgetPartAt,
 } from './chatgptBlocks';
-import { formulaSelected, highlightWithFormulas } from './formulaSelection';
+import { formulaSelected, highlightWithFormulas, trimToReadable } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -626,6 +626,17 @@ export const chatgptAdapter: SiteAdapter = {
 
   getSelectionText(range: Range): string | null {
     return chatgptAdapter.getFormulaHighlight!(range);
+  },
+
+  adjustSelection(range: Range): Range {
+    // An end inside the learning widget's live part (refused by getMessageForNode) moves onto the readable
+    // text the selection also holds; only a selection wholly inside that part gets the widget reason (Task
+    // 15c fix 1). Readable: in a question or an answer, and not text the reader leaves out.
+    return trimToReadable(
+      range,
+      (node) => widgetPartAt(node) === 'unread',
+      (node) => !MIXED.leaveOut(node) && node.parentElement?.closest(`${USER}, ${ASSISTANT}`) != null,
+    );
   },
 
   // The reader's notes about code it could not read: left out of the search query (Task 15, M-b).

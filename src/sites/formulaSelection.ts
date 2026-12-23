@@ -283,6 +283,32 @@ export function highlightWithFormulas(
   return (changed || options.force) && cleaned ? cleaned : null;
 }
 
+/**
+ * A selection with an end inside a part the site's reader leaves out (`leftOut`: a part a click there is
+ * refused for, such as the Gemini app's code the model ran), moved onto the readable text it also holds
+ * (`readable`): the start to the first such text node, the end to the last (v12 Task 15c fix 1). The click
+ * asks the site about the selection's START, so a drag from "Show code" into the next paragraph was refused
+ * with the ran-code reason although the paragraph's words were selected too. A part's reason is for a
+ * selection that lies wholly inside it: with nothing readable selected, `range` is returned as it is.
+ * Text in style/script/noscript/template and whitespace never count as readable. `range` is never
+ * changed: the result is it, or a changed copy. The highlight is still cleaned from the range the user
+ * made (readFocal.ts), so this only decides which message is explained and its <paragraph>.
+ */
+export function trimToReadable(range: Range, leftOut: (node: Node) => boolean, readable: (node: Text) => boolean): Range {
+  if (!range.startContainer || !range.endContainer || !range.commonAncestorContainer) return range;
+  const startOut = leftOut(range.startContainer);
+  const endOut = leftOut(range.endContainer);
+  if (!startOut && !endOut) return range;
+  const kept = selectedText(range).filter((p) => p.text.trim() && !p.node.parentElement?.closest(NON_TEXT) && !leftOut(p.node) && readable(p.node));
+  const first = kept[0];
+  const last = kept[kept.length - 1];
+  if (!first || !last) return range; // wholly inside the part: its reason
+  const adjusted = range.cloneRange();
+  if (startOut) adjusted.setStart(first.node, first.node === range.startContainer ? range.startOffset : 0);
+  if (endOut) adjusted.setEnd(last.node, last.node === range.endContainer ? range.endOffset : last.node.data.length);
+  return adjusted;
+}
+
 /** The one formula that holds all of the selection's non-whitespace text, or null. */
 export function formulaSelected(range: SelectionBoundaries, formulaOf: (node: Node) => Element | null): Element | null {
   // A browser Range always has these; anything else (a partial stand-in) is "no formula", not a crash.

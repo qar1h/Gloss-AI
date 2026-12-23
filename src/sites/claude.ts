@@ -45,7 +45,7 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
-import { comparePoints, formulaSelected, highlightWithFormulas, selectedText, type MixedOptions } from './formulaSelection';
+import { comparePoints, formulaSelected, highlightWithFormulas, selectedText, trimToReadable, type MixedOptions } from './formulaSelection';
 import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, outermostExcludedElementAt, withoutExcluded } from './claudeExclusions';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
@@ -677,7 +677,14 @@ export const claudeAdapter: SiteAdapter = {
   },
 
   adjustSelection(range: Range): Range {
-    return adjustSelectionAroundExclusions(range);
+    // A zero-width overlap with a part moves just outside it; an end still inside a part (characters of
+    // a chip or a tool row selected) moves onto the answer text the selection also holds, so only a
+    // selection wholly inside a part gets its reason (Task 15c fix 1).
+    return trimToReadable(
+      adjustSelectionAroundExclusions(range),
+      (node) => excludedElementAt(node) !== null,
+      (node) => closestRow(node) !== null && !MIXED.leaveOut!(node) && !node.parentElement?.closest(ICON) && !node.parentElement?.closest(HIDDEN_TEXT),
+    );
   },
 
   getFormulaHighlight(range: Range): string | null {
