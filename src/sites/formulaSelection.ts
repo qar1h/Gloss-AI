@@ -339,6 +339,21 @@ export function skippedText(range: Range, words: Range): Text[] {
     .map((p) => p.node);
 }
 
+/**
+ * The highlight (or quote) of a selection that a site's adjustSelection may have moved off a point beside
+ * its messages (the v12 spacer fix): the site's own reading (`read`) of `words`, the words the selection
+ * reaches, so it is exactly what a selection starting (ending) on them gives. When that reading is null
+ * (the words need no cleaning, so the caller uses the browser's own selection text): null too when the move
+ * skipped no text (the browser's text is then the words' text plus whitespace, which the caller trims),
+ * else `fallback(words)`, because the browser's text carries the skipped text (a hidden role heading, a
+ * timestamp). `words` is `range` itself when nothing moved.
+ */
+export function highlightAfterMove(range: Range, words: Range, read: (r: Range) => string | null, fallback: (words: Range) => string | null): string | null {
+  const text = read(words);
+  if (text !== null || words === range) return text;
+  return skippedText(range, words).length > 0 ? fallback(words) : null;
+}
+
 /** The one formula that holds all of the selection's non-whitespace text, or null. */
 export function formulaSelected(range: SelectionBoundaries, formulaOf: (node: Node) => Element | null): Element | null {
   // A browser Range always has these; anything else (a partial stand-in) is "no formula", not a crash.

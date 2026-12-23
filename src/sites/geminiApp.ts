@@ -68,7 +68,7 @@ import {
   type ExclusionReason,
   type TextAccount,
 } from './geminiAppBlocks';
-import { formulaSelected, skippedText, trimToReadable } from './formulaSelection';
+import { formulaSelected, highlightAfterMove, skippedText, trimToReadable } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -640,6 +640,39 @@ function short(key: string): string {
   return key.length > 12 ? `${key.slice(0, 8)}…` : key;
 }
 
+/** The highlight for a selection read as it is. */
+function highlightOf(range: Range): string | null {
+  const formula = formulaSelected(range, formulaRootAt);
+  if (formula) return formulaSource(formula);
+  // In a 2026-12 question: the selected lines with their breaks and indentation (code in a question).
+  const typed = questionSelection(range);
+  if (typed) return typed.text;
+  // Not one formula: the selection's own text, unless it covers a part the reader leaves out (a
+  // source chip, a code label), whose text is then dropped (null when it covers none).
+  return selectionWithoutExcluded(range);
+}
+
+/** The quote for a selection read as it is: what the prompt sends (a selection that is all one formula is its source too). */
+function quoteOf(range: Range): string | null {
+  const formula = formulaSelected(range, formulaRootAt);
+  return formula ? formulaSource(formula) : selectionWithoutExcluded(range);
+}
+
+/** A selection with an end beside the messages of a turn (adjustSelection moves it). */
+function endsBesideMessages(range: Range): boolean {
+  return !!range.startContainer && !!range.endContainer && (besideMessages(range.startContainer) || besideMessages(range.endContainer));
+}
+
+/**
+ * The words of a moved selection, for when they need no cleaning but the move skipped text (a named
+ * exclusion beside the messages; highlightAfterMove): a 2026-12 question's lines as typed, else the
+ * reader's lines (one block, nothing dropped). Never the range's own text, which has no line break between
+ * a question's or an answer's line elements.
+ */
+function wordsAsTheBrowserShowsThem(words: Range): string | null {
+  return questionSelection(words)?.text ?? selectionLines(words);
+}
+
 export const geminiAppAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
     // Beside the messages of a turn, or inside an excluded part (thinking, a card, a source title, a
@@ -872,20 +905,15 @@ export const geminiAppAdapter: SiteAdapter = {
   },
 
   getFormulaHighlight(range: Range): string | null {
-    const formula = formulaSelected(range, formulaRootAt);
-    if (formula) return formulaSource(formula);
-    // In a 2026-12 question: the selected lines with their breaks and indentation (code in a question).
-    const typed = questionSelection(range);
-    if (typed) return typed.text;
-    // Not one formula: the selection's own text, unless it covers a part the reader leaves out (a
-    // source chip, a code label), whose text is then dropped (null when it covers none).
-    return selectionWithoutExcluded(range);
+    // An end beside the messages of a turn (the spacer fix): the words the selection reaches, exactly as if
+    // it had started (ended) on them (highlightAfterMove).
+    const words = endsBesideMessages(range) ? geminiAppAdapter.adjustSelection!(range) : range;
+    return highlightAfterMove(range, words, highlightOf, wordsAsTheBrowserShowsThem);
   },
 
   getSelectionText(range: Range): string | null {
-    // The quote is what the prompt sends: a selection that is all one formula is its source too.
-    const formula = formulaSelected(range, formulaRootAt);
-    return formula ? formulaSource(formula) : selectionWithoutExcluded(range);
+    const words = endsBesideMessages(range) ? geminiAppAdapter.adjustSelection!(range) : range;
+    return highlightAfterMove(range, words, quoteOf, wordsAsTheBrowserShowsThem);
   },
 
   adjustSelection(range: Range): Range {

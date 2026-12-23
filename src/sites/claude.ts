@@ -45,7 +45,7 @@
 
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
-import { acrossCellsOfOneRow, comparePoints, formulaSelected, highlightWithFormulas, selectedText, trimToReadable, type MixedOptions } from './formulaSelection';
+import { acrossCellsOfOneRow, comparePoints, formulaSelected, highlightAfterMove, highlightWithFormulas, selectedText, trimToReadable, type MixedOptions } from './formulaSelection';
 import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, outermostExcludedElementAt, questionExclusionAt, withoutExcluded } from './claudeExclusions';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
@@ -571,6 +571,36 @@ function acrossAnswerCells(range: Range): boolean {
   return row !== null && roleFromRow(row) === 'assistant' && acrossCellsOfOneRow(range);
 }
 
+/**
+ * The highlight for a selection read as it is. A whole formula as its TeX; else the selection's own text
+ * (null), unless it touches an excluded part (a source chip, a tool row), whose text is then dropped from the
+ * highlight. Across blocks of an answer, always the reader's lines, as on ChatGPT and the Gemini app (Task
+ * 15b fix 1): the browser's own text puts an empty line after a block with a margin. Across cells of one
+ * table row, always the cleaned row (Task 15c fix 2).
+ */
+function highlightOf(range: Range): string | null {
+  const formula = formulaSelected(range, formulaRootAt);
+  if (formula) return formulaSource(formula);
+  return selectionWithoutExcluded(range) ?? (acrossAnswerBlocks(range) || acrossAnswerCells(range) ? selectionWithoutExcluded(range, true) : null);
+}
+
+/** A selection with an end on a text-less point beside its message's text (adjustSelection moves it). */
+function endsTextlessBeside(range: Range): boolean {
+  return !!range.startContainer && !!range.endContainer && (textlessBesideText(range.startContainer) || textlessBesideText(range.endContainer));
+}
+
+/**
+ * The words of a moved selection as the browser shows them, for when they need no cleaning but the move
+ * skipped text (the hidden "You said: …" heading; highlightAfterMove). In a question, the range's own text:
+ * the question is one pre-wrap <p>, so it holds the typed line breaks exactly (fix round 1: the cleaned text
+ * made them spaces). In an answer, the cleaned text (one block, nothing dropped): a range's own text has no
+ * line break at a <br>, where the browser's selection text has one.
+ */
+function wordsAsTheBrowserShowsThem(words: Range): string | null {
+  if (elementOf(words.commonAncestorContainer)?.closest(USER_TEXT_SELECTOR)) return words.toString().trim() || null;
+  return selectionWithoutExcluded(words, true);
+}
+
 export const claudeAdapter: SiteAdapter = {
   getMessageForNode(node: Node): SiteMessage | null {
     const row = closestRow(node);
@@ -748,18 +778,12 @@ export const claudeAdapter: SiteAdapter = {
   },
 
   getFormulaHighlight(range: Range): string | null {
-    const formula = formulaSelected(range, formulaRootAt);
-    if (formula) return formulaSource(formula);
-    // Not one formula: the selection's own text, unless it touches an excluded part (a source chip,
-    // a tool row), whose text is then dropped from the highlight (null when it touches none). Across
-    // blocks of an answer, always the reader's lines, as on ChatGPT and the Gemini app (Task 15b fix 1):
-    // the browser's own text puts an empty line after a block with a margin. Across cells of one table
-    // row, always the cleaned row (Task 15c fix 2).
-    return selectionWithoutExcluded(range) ?? (acrossAnswerBlocks(range) || acrossAnswerCells(range) ? selectionWithoutExcluded(range, true) : null);
+    // An end on a text-less point beside the message's text (the spacer fix): the words the selection
+    // reaches, exactly as if it had started (ended) on them (highlightAfterMove).
+    const words = endsTextlessBeside(range) ? claudeAdapter.adjustSelection!(range) : range;
+    return highlightAfterMove(range, words, highlightOf, wordsAsTheBrowserShowsThem);
   },
 
-  // The popup quote is what the prompt sends (v12 Task 13): without this hook it fell back to the
-  // browser's own text, which carries a source chip's name that the highlight drops.
   getSelectionText(range: Range): string | null {
     return claudeAdapter.getFormulaHighlight!(range);
   },

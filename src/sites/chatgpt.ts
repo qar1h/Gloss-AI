@@ -41,7 +41,7 @@ import {
   userBlocks,
   widgetPartAt,
 } from './chatgptBlocks';
-import { acrossCellsOfOneRow, formulaSelected, highlightWithFormulas, skippedText, trimToReadable } from './formulaSelection';
+import { acrossCellsOfOneRow, formulaSelected, highlightAfterMove, highlightWithFormulas, skippedText, trimToReadable } from './formulaSelection';
 import { chipRects } from './selectionChips';
 import { TurnSequence, isLocalPosition, positionOf, type Role } from './turnSequence';
 
@@ -417,6 +417,20 @@ function isReadable(node: Text): boolean {
   return !MIXED.leaveOut(node) && node.parentElement?.closest(`${USER}, ${ASSISTANT}`) != null;
 }
 
+/**
+ * The words of a moved selection as the browser shows them, for when they need no cleaning but the move
+ * skipped text (highlightAfterMove). In the question bubble, the range's own text: the question is one
+ * pre-wrap text element, so it holds the typed line breaks exactly (fix round 1: the cleaned text made them
+ * spaces). In an answer, the cleaned text (one block, so nothing is dropped): a range's own text has no
+ * line break between CodeMirror's line elements or at a <br>, where the browser's selection text has one.
+ */
+function wordsAsTheBrowserShowsThem(words: Range): string | null {
+  const common = words.commonAncestorContainer;
+  const el = common.nodeType === 1 ? (common as Element) : common.parentElement;
+  if (el?.closest(USER)) return words.toString().trim() || null;
+  return highlightWithFormulas(words, formulaRootAt, formulaSource, { ...MIXED, force: true });
+}
+
 /** A selection with an end beside the messages of a turn (adjustSelection moves it). */
 function endsBesideMessages(range: Range): boolean {
   return !!range.startContainer && !!range.endContainer && (besideMessages(range.startContainer) || besideMessages(range.endContainer));
@@ -698,13 +712,10 @@ export const chatgptAdapter: SiteAdapter = {
 
   getFormulaHighlight(range: Range): string | null {
     // An end beside the messages of a turn (a spacer, the role heading; the spacer fix): the words the
-    // selection reaches, exactly as if it had started (ended) on them. What the moved end skipped is
-    // whitespace or text the cleaning leaves out (adjustSelection skips nothing else); when it held such
-    // text, the browser's own selection text carries it, so the cleaned words are returned instead.
+    // selection reaches, exactly as if it had started (ended) on them (highlightAfterMove). What the moved
+    // end skipped is whitespace or text the cleaning leaves out (adjustSelection skips nothing else).
     const words = endsBesideMessages(range) ? chatgptAdapter.adjustSelection!(range) : range;
-    const highlight = highlightOf(words);
-    if (highlight !== null || words === range) return highlight;
-    return skippedText(range, words).length > 0 ? highlightWithFormulas(words, formulaRootAt, formulaSource, { ...MIXED, force: true }) : null;
+    return highlightAfterMove(range, words, highlightOf, wordsAsTheBrowserShowsThem);
   },
 
   getSelectionText(range: Range): string | null {

@@ -227,6 +227,43 @@ describe('ChatGPT: a drag that starts beside the messages of a turn, on no text,
     expect(focal.message.role).toBe('user');
     expect(focal.message.id).not.toBe(a.getMessageForNode(textsUnder(answer1)[0]!)!.id);
   });
+
+  // Fix round 1 (review Minor 1): a move that skipped leave-out text (the timestamp, the role heading) into
+  // words in ONE block of a question gave the cleaned text, whose whitespace runs are one space, so a
+  // multi-line question lost its line break. No capture has a multi-line question: a "\n" is INSERTED into
+  // the bubble's text (chatgpt-citations.html), as a question typed on two lines holds it.
+  it('from the timestamp, and from the role heading, into the second line of a two-line question: exactly as if started on the question', async () => {
+    await use('chatgpt');
+    const doc = loadDom(read('chatgpt-citations.html'), '/c/6b144b75-c254-83ec-b650-d8e87847e6da');
+    const q = textsUnder(doc.querySelector(BUBBLE)!)[0]!;
+    expect(q.data).toMatch(/altitude\? Cite a source\.$/);
+    q.data = q.data.replace('altitude? Cite', 'altitude?\nCite');
+    const end = q.data.indexOf('Cite a') + 6;
+    const clock = textsUnder(doc.querySelector(`${TURN} [role="separator"] time`)!).find((t) => /\d:\d\d/.test(t.data))!;
+    const said = textsUnder(Array.from(doc.querySelectorAll(`${TURN} h4`)).find((h) => !h.closest(ANSWER))!)[0]!;
+    expect(said.data).toMatch(/You said/);
+    for (const from of [clock, said]) {
+      const focal = expectSameAsControl(testRange(from, 0, q, end), testRange(q, 0, q, end));
+      expect(focal.raw.highlight).toMatch(/altitude\?\nCite a$/);
+      expect(focal.quote).toBe(focal.raw.highlight);
+    }
+  });
+
+  // Not changed, and not part of this fix (review Minor 2): a point BETWEEN two turns is in no turn, so
+  // nothing says which message it belongs to. Pinned so a change to this scope is deliberate.
+  it('a point between two turns (chatgpt-conversation.html) is in no turn: refused with the not-a-message reason, as before', async () => {
+    await use('chatgpt');
+    const doc = loadDom(read('chatgpt-conversation.html'), '/c/6acf73f9-4a00-83e8-9c29-2b25edf40e55');
+    const turns = Array.from(doc.querySelectorAll(TURN)).filter((t) => !t.parentElement!.closest(TURN));
+    // The outermost element of turn 2 that holds no other turn: the point just before it is between turns.
+    let wrapper: Element = turns[1]!;
+    while (!wrapper.parentElement!.contains(turns[0]!)) wrapper = wrapper.parentElement!;
+    expect(wrapper.parentElement!.closest(TURN)).toBeNull();
+    const q = textsUnder(turns[1]!.querySelector(BUBBLE)!)[0]!;
+    const r = testRange(wrapper.parentNode!, indexIn(wrapper), q, 5);
+    expect(readFocalAtClick(r, textOf(r))).toBeNull();
+    expect(whyNotExplainable(r)).toMatch(/not part of a chat message/);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -238,7 +275,7 @@ describe('ChatGPT: a drag that starts beside the messages of a turn, on no text,
 describe('claude.ai: a drag from a text-less element at the top of an answer row', () => {
   const ROW = '[data-testid="transcript-row"]';
 
-  it('claude-conversation-2026-12.html: from the empty <i> at the top of answer row 1 into its first paragraph: exactly as if started on the paragraph', async () => {
+  it('claude-conversation-2026-12.html: from the empty <i> at the top of answer row 1 into its first block, a code block: exactly as if started on the code', async () => {
     const a = await use('claude');
     const doc = loadDom(read('claude-conversation-2026-12.html'), '/chat/x');
     const row = doc.querySelector(`${ROW}[data-index="1"]`)!;
@@ -251,6 +288,23 @@ describe('claude.ai: a drag from a text-less element at the top of an answer row
     const first = textsUnder(row.querySelector('[data-cds="Prose"] pre')!).find((t) => /\w{3}/.test(t.data))!;
     const s = first.data.search(/\S/);
     expectSameAsControl(testRange(i, 0, first, s + 12), testRange(first, s, first, s + 12));
+  });
+
+  // Fix round 1 (review Minor 1, the same check on claude.ai): the move skips the question row's hidden "You
+  // said: …" heading (text the cleaning leaves out), so the highlight must still keep a two-line question's
+  // line break. No capture has a multi-line question: a "\n" is INSERTED into question 2's text (one
+  // pre-wrap <p>, as a question typed on two lines holds it).
+  it('claude-conversation-2026-12.html: from the empty <i> at the top of question row 2 into the second line of a two-line question: exactly as if started on the question', async () => {
+    await use('claude');
+    const doc = loadDom(read('claude-conversation-2026-12.html'), '/chat/x');
+    const row = doc.querySelector(`${ROW}[data-index="2"]`)!;
+    const q = textsUnder(row.querySelector('[data-testid="user-message"]')!)[0]!;
+    expect(q.data).toBe('make one in java');
+    q.data = 'make one\nin java';
+    const i = row.querySelector('article')!.firstElementChild!;
+    expect(i.tagName).toBe('I');
+    const focal = expectSameAsControl(testRange(i, 0, q, 14), testRange(q, 0, q, 14));
+    expect(focal.raw.highlight).toBe('make one\nin ja');
   });
 
   // Not changed, and not part of this fix (an open item for all three sites): a point BETWEEN two rows (or
@@ -341,5 +395,55 @@ describe('the Gemini app: a drag that starts beside the messages of a turn', () 
       expect(readFocalAtClick(r, textOf(r))).toBeNull();
       expect(whyNotExplainable(r)).toMatch(/unfamiliar message layout/);
     }
+  });
+
+  // Not changed (review Minor 2): in the 2026-12 layout a point in the article between two turns' wrappers is
+  // outside the smallest element holding a turn's two sections, so it is in no turn. Pinned.
+  it('the 2026-12 layout: a point between two turns\' wrappers is in no turn: refused with the not-a-message reason, as before', async () => {
+    await use('gemini-app');
+    const doc = loadDom(read('gemini-app-2026-12-content.html'), '/app/094cb6d8f56722b5');
+    const questions = Array.from(doc.querySelectorAll('section[data-test-id="user-query"]'));
+    let wrapper: Element = questions[1]!;
+    while (!wrapper.parentElement!.contains(questions[0]!)) wrapper = wrapper.parentElement!;
+    expect(wrapper.contains(doc.querySelectorAll('section[data-test-id="model-response"]')[1]!)).toBe(true); // turn 2's own wrapper
+    const q = readableIn(questions[1]!).find((t) => t.data.trim().length > 8)!;
+    const s = q.data.search(/\S/);
+    const r = testRange(wrapper.parentNode!, indexIn(wrapper), q, s + 8);
+    expect(readFocalAtClick(r, textOf(r))).toBeNull();
+    expect(whyNotExplainable(r)).toMatch(/not part of a chat message/);
+  });
+
+  // Review Minor 3: the guard's second arm. Text beside the messages that a named exclusion holds may be
+  // skipped. gemini-app-three-turns.html has the element (model-response-disclaimers, in the turn beside the
+  // answer) but empty there; its "…can make mistakes" text is INSERTED, as the exclusion says it holds.
+  it('the old layout: from the disclaimer text beside answer 1 (a named exclusion) into question 2: question 2\'s words only', async () => {
+    await use('gemini-app');
+    const doc = loadDom(oldLayout('gemini-app-three-turns.html'), '/app/98a367e48f8c978e');
+    const [turn1, turn2] = Array.from(doc.querySelectorAll('div.conversation-container'));
+    const disclaimers = turn1!.querySelector(':scope > model-response-disclaimers')!;
+    expect(disclaimers.textContent!.trim()).toBe('');
+    disclaimers.innerHTML = '<p>Gemini can make mistakes, so double-check it</p>';
+    const text = textsUnder(disclaimers)[0]!;
+    expect(exclusionAt(text, null)?.name).toBe('response disclaimers');
+    const q = readableIn(turn2!.querySelector('user-query')!).find((t) => t.data.trim().length > 8)!;
+    const s = q.data.search(/\S/);
+    const focal = expectSameAsControl(testRange(text, 0, q, s + 8), testRange(q, s, q, s + 8));
+    for (const out of [focal.raw.highlight, focal.quote, focal.raw.paragraph]) expect(out).not.toMatch(/mistakes/);
+  });
+
+  // Review Minor 1, checked here: the Gemini app reads the highlight from the selection as made (its own
+  // cleaning), with no forced-cleaning branch after a move. A two-line question (a real capture) keeps its
+  // line break when the drag starts in the turn beside it.
+  it('the 2026-12 layout: from the point before a two-line question (in its turn) into its second line: exactly as if started on the question', async () => {
+    await use('gemini-app');
+    const doc = loadDom(read('gemini-app-2026-12-multiline-question.html'), '/app/23f632c32f5eff30');
+    const question = doc.querySelector('section[data-test-id="user-query"]')!;
+    const lines = readableIn(question);
+    expect(lines.length).toBeGreaterThan(1);
+    const second = lines[1]!;
+    const n = Math.min(second.data.length, second.data.search(/\S/) + 6);
+    const first = lines[0]!;
+    const focal = expectSameAsControl(testRange(question.parentNode!, indexIn(question), second, n), testRange(first, 0, second, n));
+    expect(focal.raw.highlight).toContain('\n');
   });
 });
