@@ -1594,6 +1594,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
    */
   function slashIsOurs(event: KeyboardEvent): boolean {
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || composing(event)) return false;
+    return inPopupOutsideBox(event);
+  }
+
+  /** The key's target (the focused element) is in the popup and is not our text box. */
+  function inPopupOutsideBox(event: Event): boolean {
     if (!hostEl || !event.composedPath().includes(hostEl)) return false;
     const target = event.composedPath()[0] ?? event.target;
     return !inputEl || target !== inputEl;
@@ -1611,7 +1616,10 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
    * popup root, which only matters where the window listener is not there.
    */
   function onSlash(event: KeyboardEvent): void {
-    if (!slashIsOurs(event)) return;
+    if (!slashIsOurs(event)) {
+      slashTaken = false; // any other keydown ends a taken "/": its keyup never came back to us (review Minor 1)
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     slashTaken = true;
@@ -1625,6 +1633,19 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     if (event.key !== '/' || !slashTaken) return;
     slashTaken = false;
     if (hostEl && event.composedPath().includes(hostEl)) event.stopImmediatePropagation();
+  }
+
+  /**
+   * A character key on a popup control (Simplify, the header, the Ask button) is never the page's (Task 16a
+   * fix round 1, review Minor 2). ChatGPT has a window keypress listener that, when the focused element
+   * (for focus in our shadow root: our host) is not editable, focuses its composer, so the character is
+   * typed there: the main chat changed. Heard on window in the capture phase, like "/", and only stopped,
+   * never prevented, so a button's own Enter and Space work as before. Nothing of ours listens for
+   * keypress outside the box, and in the box (where typing must work) it is left to v10's isolation.
+   * No beforeinput is needed: it fires only on an editable target, and the only one in the popup is the box.
+   */
+  function onPopupKeyPress(event: KeyboardEvent): void {
+    if (inPopupOutsideBox(event)) event.stopImmediatePropagation();
   }
 
   /** A click elsewhere in the popup closes an empty box that nothing was sent from. */
@@ -1956,9 +1977,11 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
   // listeners as possible. Both only act on keys whose composed path holds our host.
   window.addEventListener('keydown', onSlash, true);
   window.addEventListener('keyup', onSlashUp, true);
+  window.addEventListener('keypress', onPopupKeyPress, true);
   ctx.onInvalidated?.(() => {
     window.removeEventListener('keydown', onSlash, true);
     window.removeEventListener('keyup', onSlashUp, true);
+    window.removeEventListener('keypress', onPopupKeyPress, true);
   });
 
   return {

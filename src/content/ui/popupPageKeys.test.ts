@@ -88,6 +88,12 @@ const pageListener = (where: string) => (event: Event) => {
   if ((event as Event & { key?: string }).key === '/') seen.push(`${where} ${event.eventPhase === 1 ? 'capture' : event.eventPhase === 2 ? 'target' : 'bubble'}`);
 };
 
+/** What a page keypress listener saw (any key): "<key> <place> <phase>". */
+let pressed: string[] = [];
+const pressListener = (where: string) => (event: Event) => {
+  pressed.push(`${(event as Event & { key?: string }).key} ${where} ${event.eventPhase === 1 ? 'capture' : event.eventPhase === 2 ? 'target' : 'bubble'}`);
+};
+
 beforeAll(async () => {
   const { window, document } = parseHTML('<!doctype html><html><body></body></html>');
   win = window as unknown as Record<string, unknown>;
@@ -107,6 +113,9 @@ beforeAll(async () => {
   (win as unknown as Window).addEventListener('keydown', pageListener('window'));
   doc.addEventListener('keyup', pageListener('document'), true);
   (win as unknown as Window).addEventListener('keyup', pageListener('window'));
+  // ChatGPT's "type to focus the composer" listener is a window keypress one (bubble), seen in the probe.
+  (win as unknown as Window).addEventListener('keypress', pressListener('window'));
+  doc.addEventListener('keypress', pressListener('document'), true);
 
   container = document.createElement('div') as unknown as HTMLElement;
   document.body.append(container as never);
@@ -119,6 +128,7 @@ beforeAll(async () => {
   // A window capture listener the page adds after the content script started (before the popup opens).
   (win as unknown as Window).addEventListener('keydown', pageListener('window'), true);
   (win as unknown as Window).addEventListener('keyup', pageListener('window'), true);
+  (win as unknown as Window).addEventListener('keypress', pressListener('window'), true);
 });
 
 const askButton = () => container.querySelector('.popup-ask') as HTMLButtonElement;
@@ -127,7 +137,7 @@ const input = () => container.querySelector('.popup-input') as HTMLTextAreaEleme
 const popupEl = () => container.querySelector('.popup') as HTMLElement;
 const simplify = () => container.querySelector('.popup-simpler') as HTMLElement;
 
-function key(target: EventTarget, type: 'keydown' | 'keyup', props: Record<string, unknown> = {}): Event {
+function key(target: EventTarget, type: 'keydown' | 'keyup' | 'keypress', props: Record<string, unknown> = {}): Event {
   const event = new (win.Event as unknown as typeof Event)(type, { bubbles: true, cancelable: true });
   Object.assign(event, { key: '/' }, props);
   target.dispatchEvent(event);
@@ -148,6 +158,7 @@ function explained(): void {
 beforeEach(() => {
   popup.close();
   seen = [];
+  pressed = [];
 });
 
 describe('popup — "/" is never seen by the page when focus is in the popup (Task 16a fix 1)', () => {
@@ -224,5 +235,65 @@ describe('popup — "/" is never seen by the page when focus is in the popup (Ta
     seen = [];
     key(popupEl(), 'keyup');
     expect(seen).toContain('window capture');
+  });
+});
+
+describe('popup — fix round 1: a stale "/" latch, and character keys on popup controls', () => {
+  it('a "/" keydown taken without its keyup coming back, then any other keydown: a later "/" keyup in the popup reaches the page (review Minor 1)', () => {
+    explained();
+    key(simplify(), 'keydown'); // taken; its keyup goes elsewhere (focus left, a window switch)
+    expect(composer().hidden).toBe(false);
+    const pageBox = doc.createElement('textarea');
+    doc.body.append(pageBox);
+    key(pageBox, 'keydown', { key: 'a' }); // the next key, on the page: not ours
+    pageBox.remove();
+    seen = [];
+    key(popupEl(), 'keyup'); // a "/" keyup with no "/" keydown taken just before it
+    expect(seen).toContain('window capture');
+    expect(seen).toContain('document capture');
+  });
+
+  it('the same after another keydown INSIDE the popup (an arrow on Simplify): the latch is reset', () => {
+    explained();
+    key(simplify(), 'keydown');
+    key(simplify(), 'keydown', { key: 'ArrowDown' });
+    seen = [];
+    key(popupEl(), 'keyup');
+    expect(seen).toContain('window capture');
+  });
+
+  it('a character key on a popup control: no page keypress listener sees it, in any phase, and nothing is prevented (review Minor 2)', () => {
+    explained();
+    for (const target of [simplify(), popupEl(), askButton()]) {
+      for (const k of ['a', 'Z', '7', ' ', 'Enter']) {
+        const press = key(target, 'keypress', { key: k });
+        expect(press.defaultPrevented, `${k} on ${target.className}`).toBe(false); // a button's own Enter and Space still work
+      }
+    }
+    expect(pressed).toEqual([]);
+  });
+
+  it('with focus on the page, the page still sees a character keypress in every phase', () => {
+    explained();
+    const pageBox = doc.createElement('textarea');
+    doc.body.append(pageBox);
+    const press = key(pageBox, 'keypress', { key: 'a' });
+    pageBox.remove();
+    expect(press.defaultPrevented).toBe(false);
+    expect(pressed).toEqual(['a window capture', 'a document capture', 'a window bubble']);
+  });
+
+  it('typing in our own box still works: its keypress is not prevented, its input still updates the popup, and the box stops it on its way up as in v10', () => {
+    explained();
+    askButton().click();
+    const press = key(input(), 'keypress', { key: 'a' });
+    expect(press.defaultPrevented).toBe(false);
+    // v10's isolation, unchanged: the box stops it at the box, so no bubble-phase page listener sees it.
+    expect(pressed.filter((line) => line.endsWith('bubble'))).toEqual([]);
+    const send = container.querySelector('.popup-send') as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    input().value = 'a';
+    input().dispatchEvent(new (win.Event as unknown as typeof Event)('input', { bubbles: true }));
+    expect(send.disabled).toBe(false); // the typed text reached our own handler
   });
 });
