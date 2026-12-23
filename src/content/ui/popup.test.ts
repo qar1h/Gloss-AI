@@ -1770,12 +1770,14 @@ describe('popup — the follow-up box hidden until asked (v12 Task 6)', () => {
       expect(inBox.defaultPrevented).toBe(false);
       expect(seen).toEqual([]);
 
-      // While the answer is still loading there is nothing to open.
+      // While the answer is still loading there is nothing to open, and the "/" is still kept from the
+      // page (Task 16a fix 1: never typed into the site's composer; the phases are in popupPageKeys.test.ts).
       popup.open(AT, handlers(), view());
       popup.setComposer(THREAD.loading());
       const early = fire(popupEl(), 'keydown', { key: '/' });
       expect(footerMode()).toBe('hidden');
-      expect(early.defaultPrevented).toBe(false);
+      expect(early.defaultPrevented).toBe(true);
+      expect(seen).toEqual([]);
     } finally {
       doc.removeEventListener('keydown', onPage);
     }

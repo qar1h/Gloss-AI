@@ -1587,16 +1587,44 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     if (event.key === ' ' || event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
   }
 
-  /** "/" while focus is in the popup (a key event's target is the focused element) opens the box or moves into it. */
+  /**
+   * A plain "/" pressed with focus in the popup, outside the box (a key event's target is the focused
+   * element; the composed path names the host from any listener, inside the shadow root or on window).
+   * In the box it is just a character.
+   */
+  function slashIsOurs(event: KeyboardEvent): boolean {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || composing(event)) return false;
+    if (!hostEl || !event.composedPath().includes(hostEl)) return false;
+    const target = event.composedPath()[0] ?? event.target;
+    return !inputEl || target !== inputEl;
+  }
+
+  /** The "/" keydown just taken, so its keyup (which lands in the box, where focus went) is ours too. */
+  let slashTaken = false;
+
+  /**
+   * "/" while focus is in the popup opens the box or moves into it (Task 16a fix 1). Heard on window in
+   * the CAPTURE phase (registered once, below), where it stops. A stop on the way up (on the popup root,
+   * as before) comes after every capture-phase page listener: ChatGPT has keydown listeners in the
+   * capture phase on window and document, and with the old stop it still typed "/" into its composer
+   * (V12-U7). Neither typed nor seen by the page, even when there is nothing to open yet. Also on the
+   * popup root, which only matters where the window listener is not there.
+   */
   function onSlash(event: KeyboardEvent): void {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-    if (!askEl || !composerEl || !inputEl || event.target === inputEl) return;
-    if (askEl.hidden && composerEl.hidden) return; // nothing to open yet
-    // Neither typed nor seen by the page (sites use "/" for their own composer).
+    if (!slashIsOurs(event)) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
+    slashTaken = true;
+    if (!askEl || !composerEl || !inputEl) return;
     if (!askEl.hidden) openBox();
-    else inputEl.focus({ preventScroll: true });
+    else if (!composerEl.hidden) inputEl.focus({ preventScroll: true });
+  }
+
+  /** The release of a "/" taken above (M8: the page's shortcuts listen for keyups too). */
+  function onSlashUp(event: KeyboardEvent): void {
+    if (event.key !== '/' || !slashTaken) return;
+    slashTaken = false;
+    if (hostEl && event.composedPath().includes(hostEl)) event.stopImmediatePropagation();
   }
 
   /** A click elsewhere in the popup closes an empty box that nothing was sent from. */
@@ -1921,6 +1949,17 @@ export async function createPopup(ctx: ContentScriptContext, sizeMemory?: PopupS
     },
   });
   ui.mount();
+
+  // Task 16a fix 1: "/" from inside the popup, stopped before any page listener but a window-capture one
+  // the page registered before us (we load at document_idle), the Explain button's Escape pattern (B10).
+  // Registered once, at content-script start rather than at each open, to come before as many page
+  // listeners as possible. Both only act on keys whose composed path holds our host.
+  window.addEventListener('keydown', onSlash, true);
+  window.addEventListener('keyup', onSlashUp, true);
+  ctx.onInvalidated?.(() => {
+    window.removeEventListener('keydown', onSlash, true);
+    window.removeEventListener('keyup', onSlashUp, true);
+  });
 
   return {
     open(source: PopupAnchorSource, next: PopupHandlers, view: PopupView) {
