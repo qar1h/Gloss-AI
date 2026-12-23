@@ -713,6 +713,8 @@ interface SelectionReading {
   formulas: number;
   /** How many hidden copies (MathML, TeX) of partly selected formulas it dropped; the Range's own text has them. */
   copies: number;
+  /** How many lines (blocks) its text has. */
+  lines: number;
 }
 
 /** The glyphs of a formula: the part of it that is drawn (beside its MathML and TeX copies). */
@@ -825,7 +827,7 @@ function readSelection(range: Range): SelectionReading {
     line += piece;
   }
   endLine();
-  return { text: lines.join('\n').trim(), excluded, formulas: written.size, copies };
+  return { text: lines.join('\n').trim(), excluded, formulas: written.size, copies, lines: lines.length };
 }
 
 /**
@@ -860,11 +862,6 @@ export function questionSelection(range: Range): { text: string; paragraph: stri
 }
 
 /**
- * The selection's text without the excluded parts it covers (readSelection) and with each whole formula
- * written once as its source, or null when it covers neither (the browser's own selection text is then
- * right) or nothing else.
- */
-/**
  * A selection across blocks of an answer as its <paragraph> (Task 15 P): the cleaned text even when
  * nothing was cleaned, one line per block, code verbatim, the same layout as ChatGPT's and claude.ai's.
  */
@@ -872,9 +869,29 @@ export function selectionLines(range: Range): string | null {
   return readSelection(range).text || null;
 }
 
+/**
+ * The selection's text as the highlight and the quote send it: without the excluded parts it covers
+ * (readSelection), with each whole formula written once as its source, and one line per block. Null when
+ * it covers none of those, lies inside one block and so needs no cleaning (the browser's own selection
+ * text is then right), or covers nothing else.
+ *
+ * Across blocks the reader's lines are used even when nothing was cleaned (Task 15b item 3): the
+ * browser's own text puts an empty line after a block with a margin, and in the 2026-12 layout every list
+ * item holds a `<p>`, so two items came out as "legs.\n\nc represents the" where claude.ai gives one line
+ * per item. This is also exactly the multi-block <paragraph> (selectionLines). Not inside a question:
+ * there the browser's text keeps the lines as typed (a 2026-12 question's highlight is questionSelection).
+ */
 export function selectionWithoutExcluded(range: Range): string | null {
   const reading = readSelection(range);
-  return (reading.excluded.length > 0 || reading.formulas > 0 || reading.copies > 0) && reading.text ? reading.text : null;
+  if (!reading.text) return null;
+  if (reading.excluded.length > 0 || reading.formulas > 0 || reading.copies > 0) return reading.text;
+  return reading.lines > 1 && !inQuestion(range) ? reading.text : null;
+}
+
+/** Whether a selection lies inside a question (either layout). */
+function inQuestion(range: Range): boolean {
+  const common = range.commonAncestorContainer;
+  return ((common.nodeType === 1 ? (common as Element) : common.parentElement)?.closest(`user-query, ${QUESTION_SECTION}`) ?? null) !== null;
 }
 
 /**
