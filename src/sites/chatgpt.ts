@@ -52,7 +52,8 @@ const MIXED = {
   // The learning widget's live parts (captions, sliders, buttons) are left out as the reader leaves them
   // out; its own formula is read. No widget marker is written: it is the reader's note for a message, not
   // words the user selected.
-  leaveOut: (node: Text) => inCitation(node) || inExcludedChrome(node) || widgetPartAt(node) === 'unread',
+  // And a turn's hidden role heading ("You said:", "ChatGPT said:"), which a drag across turns takes along (Task 15c fix round 2).
+  leaveOut: (node: Text) => inCitation(node) || inExcludedChrome(node) || widgetPartAt(node) === 'unread' || inRoleHeading(node),
   // Code blocks only, as the reader decides them: an inline `code` in a sentence stays in its line (Task 15, I1).
   verbatim: CODE_AREAS,
   blankLines: '.cm-content .cm-line',
@@ -65,6 +66,17 @@ const USER = '[data-user-message-bubble]';
 // directly in another (fixtures/chatgpt-other-answer.html), so the renderer is not the anchor.
 const ASSISTANT = '[data-markdown-text-style="assistant-message"]';
 const TURN_STATE = '[data-talvt-turn-state]';
+
+/**
+ * A turn's hidden role heading for screen readers: an `h4` in the turn outside both its question and its answer,
+ * "You said:" / "ChatGPT said:" (an `h4.sr-only` in every fixture with turns; newer captures add
+ * `data-conversation-role`, chatgpt-conversation.html's question heading has only the class, so neither is
+ * anchored on). The reader reads only the bubble and the answer, so it never read these (Task 15c fix round 2).
+ */
+function inRoleHeading(node: Node): boolean {
+  const heading = node.parentElement?.closest('h4');
+  return heading != null && heading.closest(TURN) != null && heading.closest(`${USER}, ${ASSISTANT}`) == null;
+}
 const CONVERSATION_ROOT = '[data-thread-find-target="conversation"]';
 const DOM_CONVERSATION_ID = '[data-chatgpt-selection-conversation-id]';
 /**
@@ -451,6 +463,12 @@ export const chatgptAdapter: SiteAdapter = {
       if (cleaned) return cleaned;
     }
     const start = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
+    // A selection across messages (from an answer into the next question, Task 15c fix round 2) lies in no
+    // message: cleaned the same way, so a turn's hidden role heading and chrome stay out of its paragraph.
+    if (start && !start.closest(`${USER}, ${ASSISTANT}`)) {
+      const cleaned = highlightWithFormulas(range, formulaRootAt, formulaSource, { ...MIXED, force: true });
+      if (cleaned) return cleaned;
+    }
     const bubble = start?.closest(USER);
     if (bubble) {
       const selected = collapse(range.toString());

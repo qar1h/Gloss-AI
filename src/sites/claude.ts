@@ -46,7 +46,7 @@
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import { contiguousPrecedingRun } from './contiguity';
 import { acrossCellsOfOneRow, comparePoints, formulaSelected, highlightWithFormulas, selectedText, trimToReadable, type MixedOptions } from './formulaSelection';
-import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, outermostExcludedElementAt, withoutExcluded } from './claudeExclusions';
+import { type ClaudeExclusion, EXCLUDED_SELECTOR, PROSE, bodiesOf, exclusionAt, outermostExcludedElementAt, questionExclusionAt, withoutExcluded } from './claudeExclusions';
 import { elementShape } from './structure';
 import { withListMarker } from './listMarkers';
 import { NON_TEXT_SELECTOR, readableText, stripNonText } from './nonText';
@@ -397,6 +397,15 @@ function inExcludedPart(node: Node): boolean {
   return row !== null && excludedPartAt(node, row) !== null;
 }
 
+/**
+ * The part of a QUESTION row that `node` is in which is not the question (claudeExclusions.ts: the hidden
+ * "You said: …" heading, the time and buttons), or null. Cleaning only (Task 15c fix round 2): a drag across
+ * a question row leaves them out. The reader never read them (it reads the question's text element only).
+ */
+function questionPartAt(node: Node, row: HTMLElement): ClaudeExclusion | null {
+  return roleFromRow(row) === 'user' ? questionExclusionAt(node, row) : null;
+}
+
 /** The body of an answer that `node` is in, or null (a question, an old-layout answer, a tool row, …). */
 function bodyAt(node: Node): Element | null {
   const answer = closestRow(node)?.querySelector(ASSISTANT_MESSAGE);
@@ -470,13 +479,14 @@ function inCodeChrome(node: Text): boolean {
 /**
  * What the shared selection cleaning (highlightWithFormulas, the same as ChatGPT's) needs from this site:
  * KaTeX's drawn part, the text the reader leaves out (an excluded part: a source chip, a tool row, the
- * action bar; and code chrome), and code (a <pre>), whose whitespace is kept.
+ * action bar; a question row's hidden heading, time and buttons; and code chrome), and code (a <pre>), whose
+ * whitespace is kept.
  */
 const MIXED: MixedOptions = {
   glyphs: FORMULA_GLYPHS,
   leaveOut: (node: Text) => {
     const row = closestRow(node);
-    return (row !== null && excludedPartAt(node, row) !== null) || inCodeChrome(node);
+    return (row !== null && (excludedPartAt(node, row) !== null || questionPartAt(node, row) !== null)) || inCodeChrome(node);
   },
   verbatim: 'pre',
 };

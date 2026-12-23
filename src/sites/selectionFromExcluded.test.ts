@@ -457,15 +457,18 @@ describe('a selection from an excluded part at the end of one message into the n
     for (const out of [focal!.raw.highlight, focal!.quote, focal!.raw.paragraph, focal!.raw.source.text]) expect(out).not.toMatch(/ago|just now/);
   });
 
-  // OPEN, found by this round's test, NOT caused by Task 15c: the user row's hidden "You said: …" summary
-  // (.sr-only, outside the question text the reader reads) is in the highlight of any drag that crosses into
-  // a question from above (the highlight came out "You said: make one in java make one in"). A drag from
-  // answer 1's own text into question 2 gives it too. Written as an expected failure: it starts failing
-  // (and should become a plain test) the day the summary is left out of claude.ai highlights.
-  it.fails('claude.ai, open: that highlight is only the question words (the hidden "You said: …" summary leaks into it today)', async () => {
+  // Found by this round's test (fix round 1), fixed in fix round 2: the user row's hidden "You said: …"
+  // summary (outside the question text the reader reads) was in the highlight of any drag that crossed into a
+  // question from above ("You said: make one in java make one in"). It is a named question-row exclusion now
+  // (claudeExclusions.ts, CLAUDE_QUESTION_EXCLUSIONS; more shapes in questionChromeSelection.test.ts).
+  it('claude.ai: that highlight and quote are only the question words (no hidden "You said: …" summary)', async () => {
     const a = await use('claude');
     const { r, words } = claudeCase(a);
-    expect(collapse(readFocalAtClick(r, r.toString())!.raw.highlight)).toBe(collapse(readFocalAtClick(words, words.toString())!.raw.highlight));
+    const focal = readFocalAtClick(r, r.toString())!;
+    const alone = readFocalAtClick(words, words.toString())!;
+    expect(collapse(focal.raw.highlight)).toBe(collapse(alone.raw.highlight));
+    expect(collapse(focal.quote)).toBe(collapse(alone.quote));
+    for (const out of [focal.raw.highlight, focal.quote, focal.raw.paragraph, focal.raw.source.text]) expect(out).not.toMatch(/You said/);
   });
 
   // ChatGPT: the widget's live part is the only part a click is refused for, and in its one capture

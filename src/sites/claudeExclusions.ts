@@ -57,6 +57,44 @@ export const CLAUDE_EXCLUSIONS: readonly ClaudeExclusion[] = [
   },
 ];
 
+/**
+ * What a claude.ai QUESTION row holds besides the question (v12 Task 15c fix round 2), read off the
+ * fixtures. The reader never read them: a question is read only from its `[data-testid="user-message"]`
+ * element, so none of this was ever indexed. But a drag that crosses a question row (from answer N into
+ * question N+1, or from a question down into the next answer) takes them along, and the selection
+ * cleaning has to leave them out, as it leaves out an answer's parts above. questionChromeSelection.test.ts
+ * checks each entry against the fixtures it names, and accounts for every text node of every question row.
+ */
+export const CLAUDE_QUESTION_EXCLUSIONS: readonly ClaudeExclusion[] = [
+  {
+    name: 'question summary heading',
+    // A child of the row's article in the 2026-12 layout (h3), of the row in the older one (h2), beside the question.
+    selector: 'h2[data-find-omitted], h3[data-find-omitted]',
+    reason: 'the hidden "You said: …" summary heading for screen readers before a question; it repeats the question',
+    fixture: 'claude-conversation-2026-12.html, claude-math.html, claude-table.html, claude-tool-use.html, claude-tool-use-2.html, short-chat.html',
+  },
+  {
+    name: 'question actions',
+    selector: '[data-cds="UserMessage"] > [data-cds="MessageActions"]',
+    reason: 'the time and the retry, edit and copy buttons under a question ("2 minutes ago", "7:13 PM")',
+    fixture: 'claude-conversation-2026-12.html, claude-math.html, claude-table.html, claude-tool-use.html, claude-tool-use-2.html, short-chat.html',
+  },
+];
+
+const QUESTION_EXCLUDED_SELECTOR = CLAUDE_QUESTION_EXCLUSIONS.map((e) => e.selector).join(', ');
+
+/**
+ * The question-row exclusion `node` is inside, looking no higher than `row` (a question's row), or null.
+ * The question's own text is never in one (checked by the tests), so this is null there too.
+ */
+export function questionExclusionAt(node: Node, row: Element): ClaudeExclusion | null {
+  if (!row.contains(node)) return null;
+  const start = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const el = start?.closest(QUESTION_EXCLUDED_SELECTOR);
+  if (!el || !row.contains(el)) return null;
+  return CLAUDE_QUESTION_EXCLUSIONS.find((x) => el.matches(x.selector)) ?? null;
+}
+
 /** Any excluded part, as one selector. */
 export const EXCLUDED_SELECTOR = CLAUDE_EXCLUSIONS.map((e) => e.selector).join(', ');
 
