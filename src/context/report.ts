@@ -188,6 +188,9 @@ export function droppedFollowUpsPart(thread: ThreadReport | null): string | null
 
 /** The v3/v4 console wording; the unknown-length reason is general, since it differs by site. */
 export function describeCoverageForConsole(coverage: Coverage): string {
+  if (coverage.totalMessages !== null && coverage.indexedMessages >= coverage.totalMessages) {
+    return `indexed ${coverage.indexedMessages} of ~${coverage.totalMessages} messages in this chat.`;
+  }
   if (coverage.totalMessages !== null) {
     return `indexed ${coverage.indexedMessages} of ~${coverage.totalMessages} messages in this chat — scroll through more of it to include it in search.`;
   }

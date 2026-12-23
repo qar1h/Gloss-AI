@@ -323,6 +323,12 @@ describe('describeCoveragePopup', () => {
 });
 
 describe('describeCoverageForConsole', () => {
+  it('no scroll-through hint when every message is indexed (final review Minor 6)', () => {
+    const text = describeCoverageForConsole({ indexedMessages: 12, totalMessages: 12 });
+    expect(text).toBe('indexed 12 of ~12 messages in this chat.');
+    expect(text).not.toContain('scroll');
+  });
+
   it('matches the v3/v4 console wording when the length is known', () => {
     expect(describeCoverageForConsole({ indexedMessages: 50, totalMessages: 406 })).toBe(
       'indexed 50 of ~406 messages in this chat — scroll through more of it to include it in search.',
