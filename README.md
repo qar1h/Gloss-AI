@@ -191,7 +191,7 @@ src/
 fixtures/      real, scrubbed page captures used by the adapter tests
 ```
 
-Every site adapter is tested against real captured pages in `fixtures/`, never hand-written HTML. The suite has 2120 tests.
+The site adapters are tested mainly against pages captured from the real sites, in `fixtures/`. The suite has 2120 tests.
 
 ## Roadmap
 
@@ -199,6 +199,10 @@ Every site adapter is tested against real captured pages in `fixtures/`, never h
 - Keyboard access to the Explain button.
 - Highlighting inside the popup's own answer to go one level deeper.
 - A personal glossary of every term you've looked up.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ---
 
