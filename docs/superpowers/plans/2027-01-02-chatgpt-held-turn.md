@@ -116,7 +116,44 @@ the list is still taken as consecutive, and a disagreement is still a loud confl
   selections, every part a base, ...); each made at least one test fail.
 - The real adapter was run in Chrome on a hand-built virtualized page with real selections: no false warning in any
   case, including one 70 px turn as the only one missing; a real edit gave exactly one.
-- **Not done yet: the live check on ChatGPT.** Two things only it can show: that `HELD_GAP_PX` fits other chats, and that the
-  turn element's own box is what the 2 to 12 px spacing was measured on.
+- The live check on ChatGPT: see below.
 - Seen in Chrome, unchanged from before: scrolling very fast can skip a window, so the turns below are "not
   connected" until a later scroll joins them. That is a missing connection, never a wrong number.
+
+### Live check on ChatGPT (2027-01-02, Chrome, throwaway chat)
+
+| Step | Result |
+|---|---|
+| 1. Spacing and heights of `[data-turn-key]` | every gap 12 px; heights 168 to 518 px, the shortest being the "ok" turn (each element holds a question and its answer) |
+| 2. Selection in turn 2, scroll down | passed |
+| 3. Selection, then a plain click, in turn 7, scroll up | passed |
+| 4. Selection across turns 2 and 3 | passed |
+| 5. The right neighbours in the prompt | passed: the question and the recent message came from just above the highlight, none from turn 2. The chat was small, so it was sent whole, and turn 2 was among the excerpts, as expected in full-chat mode |
+| 6. Selection cleared, and moved | passed |
+| 7. A selection in the newest answer | passed |
+| 8. A click while the answer is being written | passed (the click was almost certainly during streaming) |
+| 9. A real edit | **not tested**: ChatGPT now says an edit starts a new chat and leaves this one unchanged. Cancelled without sending |
+
+In steps 2, 3, 4, 6 and 7 the selected turn was seen to stay mounted beside distant turns, with no `[gloss-ai]` console line at all.
+
+`HELD_GAP_PX` = 48 fits: four times the 12 px spacing, and well under the shortest turn measured (168 px; the design had
+estimated 70 px or more).
+
+### An edit that opens a new chat (simulated, NOT confirmed live)
+
+The real adapter was run on small hand-built pages (a throwaway test, not kept), in the different orders the page might switch
+over. Which order ChatGPT really uses is not known, since no such edit has been sent.
+
+| What the page shows | What Gloss does |
+|---|---|
+| New address, old chat still on screen | waits, reads nothing |
+| Old and new chat ids mixed on the page | waits, reads nothing |
+| New chat, the edited answer still being written | files it under the new chat, leaves out the unfinished turn |
+| New chat, answer finished | reads it all; no warning, no "changed earlier" note |
+| New chat with only a temporary id | files it under that temporary id, never the old chat |
+| Copied turns keep the old chat's id | reads nothing until a reload |
+| Back in the old chat | the same numbering, not rebuilt |
+| An old-style edit inside the same chat | one warning, and the "changed earlier" note |
+
+No case mixed the two chats, so no code was changed. The "this chat changed earlier" path stays: it catches any change to the
+turns inside one chat, not only edits.
