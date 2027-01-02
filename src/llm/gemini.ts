@@ -7,7 +7,8 @@
 // The SSE `data:` payload shape has changed over time; this parser accepts either the
 // classic `{ candidates: [{ content: { parts: [{ text }] } }] }` shape or the newer
 // content-event shape `{ delta: { type: 'text', text } }` (skipping non-text deltas like
-// `thought_summary`), so it keeps working across that change.
+// `thought_summary`), so it keeps working across that change. In the classic shape, parts marked
+// `thought: true` (a thinking model's working) are skipped the same way.
 //
 // Batch A fix (item 1, seen live twice: an answer cut mid-sentence shown as finished): a stream is
 // complete ONLY when a payload said `finishReason: "STOP"`. Every other ending is `cut-short`, after
@@ -55,6 +56,7 @@ function backoffDelay(attempt: number): number {
   return exponential + jitter;
 }
 
+/** A payload's answer text; '' for a payload of thought parts only; null when it holds no text at all. */
 function extractTextFromSseData(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null;
   const obj = payload as Record<string, unknown>;
@@ -71,8 +73,12 @@ function extractTextFromSseData(payload: unknown): string | null {
   const content = candidates?.[0]?.content as Record<string, unknown> | undefined;
   const parts = content?.parts as Array<Record<string, unknown>> | undefined;
   if (parts && parts.length > 0) {
-    const text = parts.map((part) => (typeof part.text === 'string' ? part.text : '')).join('');
-    return text || null;
+    // A part marked `thought: true` is a thinking model's working, not its answer: never yielded.
+    // A payload of thought parts only is recognised (''), so it is not logged as a payload with no text.
+    const answerParts = parts.filter((part) => part.thought !== true);
+    const text = answerParts.map((part) => (typeof part.text === 'string' ? part.text : '')).join('');
+    if (text) return text;
+    return answerParts.length === 0 ? '' : null;
   }
 
   return null;
@@ -421,7 +427,7 @@ export function createGeminiProvider(apiKey: string, modelId: string, deps: Gemi
           stats.chars += text.length;
           info.yielded++;
           yield text;
-        } else if (!signals) {
+        } else if (!signals && text === null) {
           // Its keys only, never its values.
           const keys = payload && typeof payload === 'object' ? Object.keys(payload).join(', ') : typeof payload;
           console.warn(`[gloss-ai] a Gemini API SSE payload had no text, finishReason or usage (keys: ${keys}).`);

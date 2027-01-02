@@ -5,7 +5,8 @@
 // Known shape of the page:
 //   - The conversation is a virtualized list: a box with the whole chat's height, and inside it
 //     only the turns near the viewport (3-12 of them, a contiguous run). `[data-turn-key]` is one
-//     turn; its UUID is its only stable identity.
+//     turn; its UUID is its only stable identity. The one exception to the contiguous run: a turn stays
+//     mounted while a selection or a caret is in it, however far away it is (heldTurns.ts, cutIntoParts).
 //   - A turn holds `[data-user-message-bubble]` (the question) and `[data-markdown-text-style="assistant-message"]` (the
 //     answer body); `[data-talvt-turn-state]` is "complete" or "in_progress".
 //   - There is NO absolute index in the DOM. `fallback-turn-N` renumbers as the window moves and
@@ -19,6 +20,7 @@
 import type { QuestionLookup, RecentLookup, SiteAdapter, SiteMessage, SiteTextMessage } from './types';
 import type { Block } from '../rag/types';
 import type { OrderStatus } from '../context/types';
+import { cutAtHeldTurns } from './heldTurns';
 import { elementShape } from './structure';
 import { blocksToText } from '../rag/chunker'; // relative on purpose: loadable under vitest, which has no `@/` alias
 import { LOCAL_CHAT_PREFIX, NAMESPACE_SEPARATOR } from '../rag/namespace';
@@ -129,9 +131,8 @@ interface Entry {
 interface Snapshot {
   conversationId: string;
   sequence: TurnSequence;
+  /** In page order. A turn with a local slot (isLocalPosition) is not connected to what was indexed. */
   turns: TurnView[];
-  /** True when the window touches nothing that was indexed: its ids are window-local. */
-  detached: boolean;
   byId: Map<string, Entry>;
   byElement: Map<Element, string>;
 }
@@ -244,6 +245,49 @@ function track(root: Element | null): void {
   trackedRoot = root;
 }
 
+/**
+ * The turns that hold, or have held, the selection since they were mounted (their keys). Earlier ones
+ * count because ChatGPT drops a turn a moment after the selection leaves it (still there at some point
+ * within 54 ms, probed live), and in that moment nothing on the page says why it is there. Harmless to
+ * remember: a held turn only matters beside a large gap (heldTurns.ts).
+ */
+const heldKeys = new Set<string>();
+let selectionWatched: Document | null = null;
+
+/** Adds the turns of `turns` that the selection touches now: every one in its range, or a caret's own turn. */
+function noteHeldTurns(turns: Iterable<HTMLElement>): void {
+  const selection = document.getSelection?.();
+  if (!selection || selection.rangeCount === 0) return;
+  const ranges = Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i));
+  for (const turn of turns) {
+    if (turn.dataset.turnKey && ranges.some((range) => range.intersectsNode(turn))) heldKeys.add(turn.dataset.turnKey);
+  }
+}
+
+/** Notes the held turns on every selection change too, so one that is gone before the next read is not missed. */
+function watchSelection(): void {
+  if (selectionWatched === document) return;
+  selectionWatched = document;
+  document.addEventListener('selectionchange', () => noteHeldTurns(document.querySelectorAll<HTMLElement>(TURN)));
+}
+
+/** The distance from the bottom of one turn to the top of the next; null when either is not laid out. */
+function gapBetween(upper: HTMLElement, lower: HTMLElement): number | null {
+  const a = upper.getBoundingClientRect();
+  const b = lower.getBoundingClientRect();
+  return a.height > 0 && b.height > 0 ? b.top - a.bottom : null;
+}
+
+/** `mounted` cut where turns are missing because a held turn is far from the rest (see heldTurns.ts). */
+function cutIntoParts(mounted: HTMLElement[]): { parts: string[][]; main: number } {
+  const keys = mounted.map((t) => t.dataset.turnKey ?? '');
+  const { starts, main } = cutAtHeldTurns(
+    keys.map((key) => heldKeys.has(key)),
+    (i) => gapBetween(mounted[i - 1]!, mounted[i]!),
+  );
+  return { parts: starts.map((start, p) => keys.slice(start, starts[p + 1])), main };
+}
+
 /** Reads the mounted turns and places them in this chat's frame. Cheap, and idempotent for an unchanged window. */
 function readSnapshot(): Snapshot | null {
   const urlChat = conversationIdFromUrl();
@@ -273,12 +317,19 @@ function readSnapshot(): Snapshot | null {
   const writing = all.findIndex(isWriting);
   const mounted = writing === -1 ? all : all.slice(0, writing);
 
+  // Held turns are noted over ALL mounted turns: a caret can be placed in an answer still being written.
+  watchSelection();
+  noteHeldTurns(all);
+  const keysOnPage = new Set(all.map((t) => t.dataset.turnKey));
+  for (const key of heldKeys) if (!keysOnPage.has(key)) heldKeys.delete(key);
+
   let sequence = sequences.get(conversationId);
   if (!sequence) {
     sequence = new TurnSequence();
     sequences.set(conversationId, sequence);
   }
-  const observation = sequence.observe(mounted.map((t) => t.dataset.turnKey ?? ''));
+  const { parts, main } = cutIntoParts(mounted);
+  const observation = sequence.observeParts(parts, main);
   if (observation.reset) {
     console.warn(
       `[gloss-ai] the order of this ChatGPT chat changed (${observation.conflict}). The index of this chat was rebuilt from the messages on screen.`,
@@ -309,7 +360,12 @@ function readSnapshot(): Snapshot | null {
     }
   });
 
-  return { conversationId, sequence, turns, detached: observation.detached, byId, byElement };
+  return { conversationId, sequence, turns, byId, byElement };
+}
+
+/** True for a turn that could not be placed: it is not connected to the part of the chat indexed so far. */
+function isDetached(turn: TurnView): boolean {
+  return isLocalPosition(positionOf(turn.slot, 'user'));
 }
 
 function roleOf(el: Element): Role | null {
@@ -546,13 +602,18 @@ export const chatgptAdapter: SiteAdapter = {
 
   getRecentMessages(beforeId: string, count: number): RecentLookup {
     const snapshot = readSnapshot();
-    if (!snapshot || !snapshot.byId.has(beforeId)) return { messages: [], endsAtGap: true };
+    const entry = snapshot?.byId.get(beforeId);
+    if (!snapshot || !entry) return { messages: [], endsAtGap: true };
     const before = Number(beforeId);
-    // The mounted window is consecutive turns, so what is above `before` in it really precedes it.
-    // A turn we cannot read is skipped, as Claude's unrecognised rows are.
+    // Only an unbroken run of slots up to this turn really precedes it: a missing slot is a turn that is
+    // not on the page (a held turn far above, heldTurns.ts), and nothing beyond it is a neighbour.
+    // A turn we cannot read has its slot, so it is skipped, as Claude's unrecognised rows are.
+    const slots = new Set(snapshot.turns.map((t) => t.slot));
+    let top = entry.turn.slot;
+    while (slots.has(top - 1)) top--;
     const nearestFirst = [...snapshot.byId.entries()]
-      .map(([id, entry]) => ({ id, position: Number(id), entry }))
-      .filter((m) => m.position < before)
+      .map(([id, e]) => ({ id, position: Number(id), entry: e }))
+      .filter((m) => m.position < before && m.entry.turn.slot >= top)
       .sort((a, b) => b.position - a.position)
       .slice(0, count);
     const messages: SiteTextMessage[] = nearestFirst
@@ -602,11 +663,11 @@ export const chatgptAdapter: SiteAdapter = {
 
   getAllMessages(): SiteMessage[] {
     const snapshot = readSnapshot();
-    // A detached window is not indexed: we cannot say where it sits relative to what is.
-    if (!snapshot || snapshot.detached) return [];
+    if (!snapshot) return [];
     const messages: SiteMessage[] = [];
     for (const turn of snapshot.turns) {
-      if (!turn.recognized) continue;
+      // A detached turn is not indexed: we cannot say where it sits relative to what is.
+      if (!turn.recognized || isDetached(turn)) continue;
       for (const [role, element] of [['user', turn.user], ['assistant', turn.assistant]] as const) {
         if (element) messages.push({ id: String(positionOf(turn.slot, role)), role, element });
       }
@@ -755,7 +816,8 @@ export const chatgptAdapter: SiteAdapter = {
     const rows = snapshot.turns
       .filter((t) => !t.recognized)
       .map((t) => `turn ${short(t.key)} ${elementShape(t.element)} (more than one question or answer body)`);
-    if (snapshot.detached) rows.push(`${snapshot.turns.length} mounted turns not connected to the indexed part of the chat`);
+    const detached = snapshot.turns.filter(isDetached).length;
+    if (detached > 0) rows.push(`${detached} mounted turns not connected to the indexed part of the chat`);
     return rows;
   },
 };

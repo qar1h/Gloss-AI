@@ -387,3 +387,99 @@ describe('TurnSequence: windows it refuses to place', () => {
     expect(seq.slotOf('e')).toBeNull();
   });
 });
+
+// ChatGPT keeps a turn mounted while a selection is in it, so a list can hold a far-off turn. The adapter
+// cuts such a list into parts (heldTurns.ts); each part is consecutive, the parts are not.
+describe('TurnSequence.observeParts: a list cut where turns are missing', () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `t${i + 1}`);
+  const S = (n: number) => BASE_SLOT + n - 1; // turn n's slot when t1 was the first one seen
+
+  it('one part is exactly observe', () => {
+    const a = new TurnSequence();
+    const b = new TurnSequence();
+    for (const w of [t('a', 'b', 'c'), t('b', 'c', 'd'), t('x', 'y'), t('b', 'a'), []]) {
+      expect(a.observeParts([w], 0)).toEqual(b.observe(w));
+    }
+    expect(a.generation).toBe(b.generation);
+  });
+
+  it('numbers each part on its own known turns, without a conflict', () => {
+    const seq = new TurnSequence();
+    seq.observe(ids.slice(0, 8));
+    const r = seq.observeParts([t('t2'), t('t6', 't7', 't8', 't9')], 1);
+    expect(r).toEqual({ slots: [S(2), S(6), S(7), S(8), S(9)], detached: false, reset: false, conflict: null });
+    expect(seq.slotOf('t9')).toBe(S(9));
+    expect(seq.generation).toBe(0);
+  });
+
+  it('detaches a part with no known turn, stores nothing of it, and keeps the other part', () => {
+    const seq = new TurnSequence();
+    seq.observe(t('t1', 't2', 't3'));
+    const r = seq.observeParts([t('t2'), t('t6', 't7')], 1);
+    expect(r.slots[0]).toBe(S(2));
+    expect(r.slots.slice(1).every((s) => s >= LOCAL_BASE)).toBe(true);
+    expect(r.slots[2]).toBe(r.slots[1]! + 1);
+    expect(r).toMatchObject({ detached: false, reset: false });
+    expect(seq.slotOf('t6')).toBeNull();
+  });
+
+  it('is detached as a whole only when no part is known, with a hole in the numbers at the cut', () => {
+    const seq = new TurnSequence();
+    seq.observe(t('a', 'b'));
+    const r = seq.observeParts([t('p'), t('x', 'y')], 1);
+    expect(r).toMatchObject({ detached: true, reset: false });
+    expect(r.slots[1]! - r.slots[0]!).toBeGreaterThan(1); // never neighbours
+    expect(r.slots[2]! - r.slots[1]!).toBe(1);
+  });
+
+  it('on the first list ever only the main part becomes the base', () => {
+    const seq = new TurnSequence();
+    const r = seq.observeParts([t('t2'), t('t6', 't7')], 1);
+    expect(r.slots.slice(1)).toEqual([BASE_SLOT, BASE_SLOT + 1]);
+    expect(r.slots[0]).toBeGreaterThanOrEqual(LOCAL_BASE);
+    expect(seq.slotOf('t2')).toBeNull();
+    // Scrolling back connects it, with the number it really has.
+    seq.observe(t('t5', 't6'));
+    expect(seq.observe(ids.slice(1, 5)).slots).toEqual([BASE_SLOT - 4, BASE_SLOT - 3, BASE_SLOT - 2, BASE_SLOT - 1]);
+    expect(seq.conflictCount).toBe(0);
+  });
+
+  it.each([
+    ['a known turn in the wrong order across the cut', [t('t6', 't7'), t('t2')]],
+    ['parts whose numbers overlap', [t('t2', 'n1', 'n2', 'n3', 'n4', 'n5'), t('t7', 't8')]],
+    ['an edit inside a part', [t('t2'), t('t6', 'X')]],
+    ['a turn that vanished from inside a part', [t('t2'), t('t5', 't7')]],
+  ])('%s is a conflict, and only the main part becomes the new base', (_name, parts) => {
+    const seq = new TurnSequence();
+    seq.observe(ids.slice(0, 5));
+    seq.observe(ids.slice(4, 9)); // t1 to t9 known
+    const main = 1;
+    const r = seq.observeParts(parts, main);
+    expect(r.reset).toBe(true);
+    expect(r.conflict).toBeTruthy();
+    expect(seq.conflictCount).toBe(1);
+    const at = parts[0]!.length;
+    expect(r.slots.slice(at)).toEqual(parts[1]!.map((_, i) => BASE_SLOT + i));
+    expect(r.slots.slice(0, at).every((s) => s >= LOCAL_BASE)).toBe(true);
+    expect(seq.slotOf(parts[0]![0]!)).toBeNull();
+  });
+
+  it('does not trust a list that holds the same turn twice, in whichever parts', () => {
+    const seq = new TurnSequence();
+    seq.observe(t('a', 'b', 'c'));
+    expect(seq.observeParts([t('a'), t('c', 'a')], 1)).toMatchObject({ detached: true, reset: false });
+    expect(seq.generation).toBe(0);
+  });
+
+  it('a held turn over a whole scroll: no wipe, and every turn placed keeps its true number', () => {
+    const seq = new TurnSequence();
+    for (let s = 0; s + 4 <= ids.length; s++) {
+      const shown = ids.slice(s, s + 4);
+      if (s < 2) seq.observe(shown); // t2 is in the window
+      else if (s === 2) seq.observe(['t2', ...shown]); // t2 directly above it
+      else seq.observeParts([['t2'], shown], 1);
+    }
+    ids.forEach((id, i) => expect(seq.slotOf(id)).toBe(BASE_SLOT + i));
+    expect(seq.generation).toBe(0);
+  });
+});
