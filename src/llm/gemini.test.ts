@@ -721,3 +721,34 @@ describe('createGeminiProvider — in-stream errors before any text are retried 
     expect(fetch.calls()).toBe(1);
   });
 });
+
+describe('createGeminiProvider: thought parts are not the answer', () => {
+  const thought = (t: string) => ({ text: t, thought: true });
+
+  it('a payload of thoughts, then the answer: only the answer is yielded, and nothing is logged as unrecognised', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      stubFetch(sse({ candidates: [{ content: { parts: [thought('Let me think.')] } }] }, text('An '), last('answer.')));
+      const { chunks, error } = await collect();
+      expect(chunks).toEqual(['An ', 'answer.']);
+      expect(error).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a thought part and an answer part in one payload: only the answer part', async () => {
+    stubFetch(
+      sse({ candidates: [{ content: { parts: [thought('Hmm. '), { text: 'Yes.', thought: false }] }, finishReason: 'STOP' }] }),
+    );
+    expect(await collect()).toEqual({ chunks: ['Yes.'], error: null });
+  });
+
+  it('thoughts only, then STOP: no-text, not an answer', async () => {
+    stubFetch(sse({ candidates: [{ content: { parts: [thought('Only thinking.')] }, finishReason: 'STOP' }] }));
+    const { chunks, error } = await collect();
+    expect(chunks).toEqual([]);
+    expectKind(error, 'no-text');
+  });
+});
