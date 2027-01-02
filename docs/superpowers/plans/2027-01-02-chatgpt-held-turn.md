@@ -90,7 +90,8 @@ wrong number; too high brings the false conflict back.
 
 **5. Detached is per turn, not per window.** `getAllMessages` leaves out the turns with local numbers and keeps the rest.
 
-**6. Nearby messages never cross a cut.** `getRecentMessages` only takes messages of the highlight's own part.
+**6. Nearby messages never cross a cut.** Turns missing between two parts always leave a hole in the slot numbers
+(local numbers get one on purpose), so `getRecentMessages` walks up only while the next lower slot is on the page.
 
 **Not changed:** the first design also accepted a gap between two known turns with no held turn there. That is dropped:
 it contradicts requirement 3 ("split only when …"), and it would hide a turn that vanished from the middle. Without a cut
@@ -107,3 +108,15 @@ the list is still taken as consecutive, and a disagreement is still a loud confl
   which messages are indexed, the notes, and that nearby messages do not cross a cut.
 - **Live:** the two reproductions on a throwaway chat, a new answer clicked in while it is written and after, a real edit, and
   the smallest gap around a one-line turn.
+
+## Results (2027-01-02)
+
+- Built as designed: `heldTurns.ts`, `TurnSequence.observeParts`, and the wiring in `chatgpt.ts`.
+- Twelve rules were broken on purpose, one at a time (no gap needed, no held turn needed, no memory of earlier
+  selections, every part a base, ...); each made at least one test fail.
+- The real adapter was run in Chrome on a hand-built virtualized page with real selections: no false warning in any
+  case, including one 70 px turn as the only one missing; a real edit gave exactly one.
+- **Not done yet: the live check on ChatGPT.** Two things only it can show: that `HELD_GAP_PX` fits other chats, and that the
+  turn element's own box is what the 2 to 12 px spacing was measured on.
+- Seen in Chrome, unchanged from before: scrolling very fast can skip a window, so the turns below are "not
+  connected" until a later scroll joins them. That is a missing connection, never a wrong number.
