@@ -25,7 +25,7 @@
 - User-visible strings say "the Gemini API" (our LLM) or "the Gemini app" (the site), never bare "Gemini" (guarded by `src/naming.test.ts`).
 - Prompt assembly, retrieval and indexing are unchanged, except the highlight text of a mixed formula selection (item 6).
 - One Gemini call per press: Try again is one call, sent only on a press.
-- The untuned values (k = 8, the 6000 budget, the 180-word ceiling, the 3000 thread budget, 2 nearby messages) are not touched.
+- The chosen defaults (k = 8, the 6000 budget, the 180-word ceiling, the 3000 thread budget, 2 nearby messages) are not touched.
 - **Every task ends with the full suite green, including `src/sites/claude.golden.test.ts` unchanged (B1/B2 golden).** Tests run from PowerShell: `npm test` (through Git Bash vitest fails with "reading 'config'"), `npm run compile` and `npm run build` (the build ends with the noncharacter check).
 - After every extension reload, reload the chat tab before testing (stale content script).
 - Fixtures: throwaway chats only, saved by download (no editor), untracked until scanned for personal data.

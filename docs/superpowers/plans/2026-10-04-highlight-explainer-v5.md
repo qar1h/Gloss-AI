@@ -19,7 +19,7 @@
 - Exclude the source message, the user-question message, and the recent messages from retrieval, **filtered before ranking**.
 - `__glossSearch` and `__glossHybrid` behave exactly as in v4. `hybridSearch` gains one optional trailing parameter; `store.ts`, `chunker.ts`, `search.ts`, `query.ts`, `embedder.ts`, `bm25.ts`, `fusion.ts`, `tokenize.ts` and the IndexedDB schema (`DB_VERSION` 2) are not modified.
 - Pure `src/context/*` modules use **relative imports** at runtime (vitest has no `@/` alias; type-only `@/` imports are erased and fine).
-- Do not add features from v6 (no export button, no dataset, no eval scripts).
+- Do not add features from later versions.
 - Commits are made when the user asks, not automatically.
 
 ## Decisions Locked In Beyond CLAUDE.md
@@ -39,7 +39,7 @@
     - With the debug toggle on, every real click prints the same report automatically.
     - The report: summary lines (mode and why, est. tokens vs budget, always-include size, excerpt count vs cap, chunks excluded before ranking, trims, warnings), a **candidate table** (fused rank, chunk, role, est. tokens, embedding rank, BM25 rank, **decision**, detail, running total, preview), a **per-section token table**, the coverage line, then the final prompt verbatim. The candidate table is what separates "retrieval gave the wrong chunks" from "assembly dropped the right ones".
 11. **Settings.** `promptBudgetTokens` (6000), `fullChatThresholdTokens` (6000), `recentMessageCount` (2); `retrievalK` fallback 5 → 8 (it now caps excerpts; it is still the default k for `__glossSearch` / `__glossHybrid`; a value you already saved stays). Garbage values are clamped to defaults by `resolveAssemblyOptions` / `resolveRecentCount`.
-12. **The `typedQuestion` placeholder in `buildSearchQueryText` stays inert**, and the search query is unchanged (highlight + surrounding sentence; BM25 = highlight only). Whether adding the originating user question to the query helps is a v6 experiment.
+12. **The `typedQuestion` placeholder in `buildSearchQueryText` stays inert**, and the search query is unchanged (highlight + surrounding sentence; BM25 = highlight only). Whether adding the originating user question to the query would help is not known.
 
 ## Review Focus
 

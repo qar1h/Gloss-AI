@@ -33,7 +33,7 @@ export const RECENT_ALWAYS_MAX_TOKENS = 1000;
 /**
  * Follow-ups (v10): the explanation plus the earlier follow-ups sent with each new question share
  * this budget, on top of the click-time prompt's. The oldest follow-ups are dropped whole when it
- * runs out. An untuned guess, like the 6000 budget and k=8: v6 measures it.
+ * runs out. A chosen default, like the 6000 budget and k=8.
  */
 export const THREAD_BUDGET_TOKENS = 3000;
 /** The longest follow-up question the popup's text box accepts (about 500 est. tokens). */

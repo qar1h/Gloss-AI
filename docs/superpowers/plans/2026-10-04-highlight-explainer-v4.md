@@ -17,7 +17,7 @@
 - v1's Explain flow, v2's indexing and v3's embedding search must keep working exactly as they do now. In particular: **`store.ts`, `chunker.ts`, `search.ts`, `query.ts`, `embedder.ts` and the IndexedDB schema (`DB_VERSION` stays 2) are not modified.** `indexer.ts` gets additions only (an import and one new debug helper); `__glossSearch` / `dumpSearch` are untouched.
 - BM25 is our own implementation (CLAUDE.md: "part of the learning and resume value") — no search library.
 - RRF: `score = Σ 1 / (60 + rank)`, 1-based rank, constant 60 (CLAUDE.md, verbatim).
-- Do not add an "earlier chunk is better" bonus or any other hand-tuned boost. Whether one helps is a v6 question.
+- Do not add an "earlier chunk is better" bonus or any other hand-tuned boost. Nothing shows that one helps.
 - Testing: vitest for pure logic only. The `__glossHybrid` console command (selection, IndexedDB, offscreen embedder) is verified manually on live claude.ai, as `__glossSearch` was in v3.
 - Commits are made when the user asks, not automatically.
 
@@ -29,7 +29,7 @@
    - `pool_pre_ping` → `pool_pre_ping, pool, pre, ping`; `ERR_FAILED` → `err_failed, err, failed`; `getHTTPResponse` → `gethttpresponse, get, http, response`; `os.path.join` → `os, path, join`; `pre-ping` → `pre, ping`; `sha256`, `utf8` stay whole; `__init__` → `__init__, init`.
    - Known losses: `C++`/`C#` → `c`; `$ref`, `@Override`, `--no-cache` lose their symbols; formulas are not handled (v2 never saw one on claude.ai).
 4. **Stopwords are removed from the query only.** Documents keep every token, so `not`, `in`, `is` stay findable in code, length normalisation uses real lengths, and IDF already gives common words almost no weight. A query that is nothing but stopwords/punctuation makes BM25 **abstain** (empty list); the embedding list then carries that search alone.
-5. **The BM25 query is the highlighted text only** — not the embedding query (highlight + surrounding sentence), and not the typed question (inert in v3 and mostly noise for keyword matching). The embedding already carries the context signal; BM25 contributes the other one — the exact words selected. Known trade-off: a one-word highlight like "it" gives BM25 nothing. If v6 shows this hurts, adding the sentence for short highlights is a one-line change in `__glossHybrid`.
+5. **The BM25 query is the highlighted text only** — not the embedding query (highlight + surrounding sentence), and not the typed question (inert in v3 and mostly noise for keyword matching). The embedding already carries the context signal; BM25 contributes the other one — the exact words selected. Known trade-off: a one-word highlight like "it" gives BM25 nothing. If this turns out to hurt, adding the sentence for short highlights is a one-line change in `__glossHybrid`.
 6. **BM25 lists only chunks with score > 0.** Otherwise the list would be thousands of arbitrary ties at zero.
 7. **Fusion:** 1-based ranks, `RRF_K = 60`. Each input list is cut to its top `RRF_DEPTH` (default **50**, a named exported constant, also an optional parameter of `reciprocalRankFusion` / `hybridRank` and a third argument of `__glossHybrid`, so it can be changed for testing without a rebuild) before fusing. A chunk absent from a list (or outside its depth) simply gets no term from it.
    - **Which chat sizes the cap affects.** The embedding list contains every chunk that has an embedding, so it is `min(embedded chunks, depth)` long. The BM25 list contains only chunks that match a query term, so it is `min(matching chunks, depth)` long. Rough sizing: an assistant message is ~2–4 chunks, a user message ~1, so ~3–5 chunks per exchange; **50 chunks ≈ 10–17 exchanges** (estimate — `__glossDumpChunks` shows the real count). Below that, the cap does nothing.
@@ -49,7 +49,7 @@ Gloss/
   package.json                          # + "bench" script only (no dependency change)
   docs/
     benchmarks/
-      2026-10-04-bm25-3000-chunks.md    # NEW: numbers + machine, feeds v6
+      2026-10-04-bm25-3000-chunks.md    # NEW: numbers + machine
   bench/
     bm25.bench.ts                       # NEW: synthetic 3000-chunk benchmark (vitest bench; not part of `npm test`)
   src/
@@ -488,7 +488,7 @@ Run: `npm run compile` then `npm run build` — Expected: both clean; the existi
 
 ---
 
-## Task 6: Benchmark and note (feeds v6)
+## Task 6: Benchmark and note
 
 **Files:**
 - Create: `bench/bm25.bench.ts`

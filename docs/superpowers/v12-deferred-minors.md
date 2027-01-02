@@ -446,7 +446,7 @@ Deferred (Minor):
 
 ## v12 complete (2026-12-24)
 
-Task 16 passed on all three sites. CLAUDE.md "Current status" marks v12 complete (v6 next), with a v12 summary and four new Known limitations: text inside a text box (the widget's slider values); the popup can cover the composer; Tab does not reach the Explain button; the page-world script on ChatGPT.
+Task 16 passed on all three sites. CLAUDE.md "Current status" marks v12 complete, with a v12 summary and four new Known limitations: text inside a text box (the widget's slider values); the popup can cover the composer; Tab does not reach the Explain button; the page-world script on ChatGPT.
 
 Final checks at fac0c64: 2090 tests in 96 files pass, compile clean, build check passes, golden snapshot unchanged.
 

@@ -18,7 +18,7 @@
 - **The click-time prompt is never re-assembled.** Every section before `task` is byte-identical in every follow-up and at every level. Retrieval does not re-run.
 - **Only finished answers enter the thread history**, each in its latest version. Never a failed, partial or replaced answer.
 - One Gemini call at a time per popup. Each Send or Simpler press is exactly one call, only on a press.
-- `THREAD_BUDGET_TOKENS = 3000` (est. tokens), a named constant, untuned: it joins v6's list next to k=8, the 6000 budget and the 180-word ceiling. `FOLLOW_UP_MAX_CHARS = 2000`.
+- `THREAD_BUDGET_TOKENS = 3000` (est. tokens), a named constant; a chosen default, not a measured one, like k=8, the 6000 budget and the 180-word ceiling. `FOLLOW_UP_MAX_CHARS = 2000`.
 - The thread lives in memory only, for one open popup. Nothing is written to storage or to the repo.
 - Model output still goes through `marked` + `DOMPurify`; the user's question and every error line go in with `textContent`.
 
@@ -433,7 +433,7 @@ Reload the extension, **then reload each chat tab** (stale content script). Run 
 - **L12 One call at a time; failures.** Send is disabled while an answer streams; Enter does nothing then and the text stays. With an invalid API key, a follow-up shows `Couldn't answer: …`, the question returns to the box, and the next `__glossLastPrompt()` does not contain it.
 - **L13 Regression.** v9's checklist in brief (Simpler levels, failure restore, Escape mid-press, double-click one call), `__glossSearch`, `__glossHybrid`, `__glossPrompt`; the ChatGPT "can't read this part" popup shows no Simpler and no text box.
 
-Then update CLAUDE.md "Current status" (v10 notes: what was built, decisions, the v1 placement bug, L9's outcome, the test count, `THREAD_BUDGET_TOKENS` added to v6's untuned list), and move the current version to v11 **only after you say so**.
+Then update CLAUDE.md "Current status" (v10 notes: what was built, decisions, the v1 placement bug, L9's outcome, the test count, `THREAD_BUDGET_TOKENS` as a chosen default), and move the current version to v11 **only after you say so**.
 
 ---
 

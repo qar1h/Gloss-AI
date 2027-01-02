@@ -8,7 +8,7 @@ A Chrome extension for AI chat websites. The user highlights a word, sentence, o
 
 **Goals:**
 - A tool the user actually uses every day.
-- A portfolio/resume project that shows real AI/ML work: RAG-based context selection plus a measured evaluation.
+- A portfolio/resume project that shows real AI/ML work: RAG-based context selection.
 
 ## Hard constraints (do not break these)
 
@@ -16,7 +16,7 @@ A Chrome extension for AI chat websites. The user highlights a word, sentence, o
 - **Personal use only.** Load the extension unpacked in Chrome developer mode. No Chrome Web Store publishing, analytics, accounts, or telemetry.
 - **The API key never goes in the code or the repo.** The user enters it on the extension's options page, and it is stored in `chrome.storage.local`.
 - **Only read the chat page's visible text (the DOM).** Never send messages through the chat site's own session, and never call its private APIs.
-- **Never commit real chat content to the repo.** Chunk dumps, IndexedDB exports, and similar debug output contain real conversation text, which can include secrets (API keys, tokens, credentials the user pasted into a chat). None of that may be committed to the public repo. Before v6's evaluation dataset (`eval/dataset.jsonl`) goes anywhere near GitHub, it must be scrubbed by hand of any such content.
+- **Never commit real chat content to the repo.** Chunk dumps, IndexedDB exports, and similar debug output contain real conversation text, which can include secrets (API keys, tokens, credentials the user pasted into a chat). None of that may be committed to the public repo.
   - **Three fixtures from real chats are accepted (reviewed 2026-12-24); do not flag them again.** `fixtures/claude-code-message.html` and `fixtures/long-chat-with-code.html` (a FastAPI app's code, from v1/v2) and `fixtures/chatgpt-other-answer.html` (a college lab write-up, from v8) predate the throwaway-chats rule. The review found no secrets, credentials, names or roll numbers in them, and they were already public on GitHub since `a67abe4` / `d122308` / `054c2f8`. Every fixture captured from now on comes from a throwaway chat.
 
 ## Tech stack
@@ -49,7 +49,6 @@ src/
   context/        # Assembles the prompt (from v5): always-include material, token budget, length switch, debug report
   rag/            # chunker, store (IndexedDB), embedder (offscreen), bm25, fusion, budget
   options/        # Options page: API key, model ID, debug toggle
-eval/             # v6 only: dataset + evaluation scripts
 ```
 
 **Design rules:**
@@ -71,7 +70,7 @@ eval/             # v6 only: dataset + evaluation scripts
 ## Build plan: one version at a time
 
 **Workflow rules (important):**
-0. **Build order is not numeric order.** v6 (evaluation) is deferred, not cancelled. The order is v7, v8, v9, v10, v11, v12, then v6, then publishing prep (see "Plan change" below). v13 (a local-model provider) was dropped (see "Decisions already made"). "The next version" always means the next one in that order, as named in "Current status".
+0. **Build order is not numeric order.** After v5 the order is v7, v8, v9, v10, v11, v12, then publishing prep (see "Plan change" below). v6 was dropped, and so was v13 (a local-model provider; see "Decisions already made"). "The next version" always means the next one in that order, as named in "Current status".
 1. Build **only the current version**, shown in "Current status" below. Do not start the next version on your own.
 2. Do not add features from later versions early. Only leave clean places in the code for them to plug in.
 3. When a version is done, stop and give the user:
@@ -121,26 +120,9 @@ eval/             # v6 only: dataset + evaluation scripts
 - Make the budget and threshold configurable.
 - **Done when:** long chats produce compact prompts (visible in debug logs) and explanations are still good.
 
-### v6: Evaluation — DEFERRED (not cancelled; built after v12, but before applying anywhere)
-Postponed so features can come first (see "Plan change" below). It must still happen **before I apply for jobs**, because "did the RAG help?" needs a real answer, and it is the main AI/ML evidence on the resume. **Untuned guesses awaiting this version:** `retrievalK` = 8, the 6000-token prompt budget, the 180-word chunk ceiling, (from v10) the 3000-token thread budget `THREAD_BUDGET_TOKENS`, and (noted in v11) the nearby-messages count (`recentCount`, default 2). None of them has been measured. Also awaiting it: BM25 part-splitting (the 243:2 win against the 230:0 loss) and the budget-crowding finding from v5. By the time v6 runs, the prompt may have been touched by v9 and v10 (a "simpler" instruction, follow-up history) and the adapters by v8 and v11, so check that the eval scripts still reuse the real `src/rag` and `src/context` code.
-- Add a debug button that exports the current chat as JSON.
-- **Dataset:** about 40 real highlights from the user's chats, stored in `eval/dataset.jsonl`. Each entry holds the chat ID, the highlight, its message index, and the chunk IDs the user marked by hand as relevant.
-- **Retrieval metrics:** recall@k and MRR for embedding-only, BM25-only, and hybrid search.
-- **Answer quality:** compare four setups on the same highlights:
-  - no context,
-  - full chat,
-  - embedding-only,
-  - hybrid with budget.
+## Plan change (decided after v5): features first
 
-  Score each answer with Gemini as a blind judge, shuffling the order so the judge can't tell which setup produced which answer. Allow manual scoring too.
-- **Nearby-messages count (added in v11, decided 2026-12-05):** compare 2 against 3 (and maybe 4) on **answer** highlights, weighing explanation quality against the excerpts lost to the budget. The current default is 2, and the question that produced the answer counts as one of them (the v5 rule, kept on purpose), so on an answer highlight 2 sends just one earlier message whole, and 3 sends one whole earlier turn (the previous question and answer). Highlights in a question are unaffected by the question rule. The console report's `nearby messages:` line shows this per click.
-- **Also log:** tokens sent (taken from the API's usage metadata) and response time, for each setup.
-- Run eval scripts in Node (tsx), reusing the same `src/rag` code. Space out API calls to stay within free-tier limits.
-- **Output:** a results table in `eval/RESULTS.md`. Report the honest numbers, even if full context wins on short chats.
-
-## Plan change (decided after v5): features first, evaluation later
-
-I chose to add features before v6. The versions below (v7–v12) are built **one at a time, in order**, with the same workflow rules as v1–v5: build one, stop, I test it live, and only when I explicitly say so move on. They are not a batch. Do not start any of them early. Each version gets its own plan under `docs/superpowers/plans/`.
+After v5 I chose to add features (v6 was dropped). The versions below (v7–v12) are built **one at a time, in order**, with the same workflow rules as v1–v5: build one, stop, I test it live, and only when I explicitly say so move on. They are not a batch. Do not start any of them early. Each version gets its own plan under `docs/superpowers/plans/`.
 
 ### v7: Browser compatibility
 - Verify the extension works in **Brave, Opera and Vivaldi**. All three are Chromium-based, so the existing build should load unpacked.
@@ -227,10 +209,9 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
   - Also look again at the deferred popup minors from the v10 final review (listed in the v10 notes under "Known open issues carried into v11 and later") and decide which belong here.
 - **Status: COMPLETE** (live checklist, Task 16, passed on all three sites 2026-12-24; plan `docs/superpowers/plans/2026-12-12-highlight-explainer-v12.md`, running record `docs/superpowers/v12-deferred-minors.md`; see the v12 summary under "Current status").
 
-### After v12: v6, then publishing prep
-- **v6 (evaluation)** comes straight after v12 (see its section above).
-- **Publishing prep** comes after v6. Its scope is set in its own plan when it starts. **Open question for then:** the hard constraint "Personal use only … No Chrome Web Store publishing" stays in force until I change it, so the plan must say what "publishing" means here (for example, a public portfolio repo, or a store listing that would need that constraint changed).
-- **v13 (a local-model provider, Ollama) was dropped on 2026-12-12** and will not be built (see "Decisions already made").
+### After v12: publishing prep
+- **Publishing prep** is next. It starts only when I say so. Its scope is set in its own plan when it starts. **Open question for then:** the hard constraint "Personal use only … No Chrome Web Store publishing" stays in force until I change it, so the plan must say what "publishing" means here (for example, a public portfolio repo, or a store listing that would need that constraint changed).
+- **v6 was dropped.** v13 (a local-model provider, Ollama) was dropped on 2026-12-12 and will not be built (see "Decisions already made").
 
 ## Decisions already made (do not revisit unless I raise them)
 
@@ -239,7 +220,8 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
 - **Routing requests through my claude.ai session is NOT being built.** It is fragile, against the terms of service, and worse on a resume.
 - **The API key stays.** The Gemini free tier costs nothing, so a key is friction, not cost. Do not propose removing it or adding a backend to hide it.
 - **Multi-site support is a goal.** It is what makes the `SiteAdapter` abstraction worth having, and it is the strongest item on the resume. But **each site is its own version, not a batch.**
-- **v6 is deferred, not cancelled.** It must happen before I apply anywhere. The k=8, 6000-token budget, 180-word chunk ceiling, 3000-token thread budget and the nearby-messages count of 2 stay untuned guesses until then; do not "tune" them by feel in the meantime.
+- **v6 was dropped.**
+- **The retrieval defaults stay as they are:** k=8, the 6000-token budget, the 180-word chunk ceiling, the 3000-token thread budget and 2 nearby messages. They were chosen, not measured, so do not claim otherwise anywhere.
 
 ## Later ideas (not scheduled; do not build unless asked)
 
@@ -319,7 +301,7 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
 
 ## Current status
 
-- **Current version:** none in progress. **v12 (popup UI improvements) is COMPLETE**: live checklist (Task 16) passed on all three sites 2026-12-24, on branch `v12-popup-ui` (merged into `main` only with my OK). **Next: v6** (evaluation, deferred until now; see its section), **not started**: it begins only when I say so. Then publishing prep (v13 dropped 2026-12-12).
+- **Current version:** none in progress. **v12 (popup UI improvements) is COMPLETE**: live checklist (Task 16) passed on all three sites 2026-12-24, on branch `v12-popup-ui` (merged into `main` only with my OK). **Next: publishing prep**, **not started**: it begins only when I say so. v6 was dropped, and v13 (2026-12-12).
 - **v12 summary (what it delivered):** plan `docs/superpowers/plans/2026-12-12-highlight-explainer-v12.md`, spec `docs/superpowers/v12-ui-spec/2026-12-13-v12-popup-ui-design.md`, every finding, fix and ruling in `docs/superpowers/v12-deferred-minors.md`.
   - **The popup, redesigned:** follows the site's light or dark theme (or a forced setting), greys only; the Gloss mark; a solid Explain pill; every state (loading lines, streaming caret, finished, Simplify level badge, thread bubbles, notes with ⓘ "+N more"); motion that respects reduce-motion; a visible focus ring; the follow-up box hidden until asked ("/" opens it).
   - **Placement and movement:** beside an answer when the margin fits, else below or above; never off screen (the v10 T3 item); drag, keyboard move, snap back, resize with a remembered size; a bottom sheet under 480 px; follows the page on scroll and re-anchors on the Gemini app's re-render; closes on an in-app chat switch.
@@ -445,7 +427,7 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
     - **B8 (two tabs of one chat):** tab 2's first use of the index deleted all of tab 1's rows (the v8 purge of "earlier loads"); tab 1 rebuilt at its next pass and an Explain mid-rebuild searched a partial index while the footer said 62. Failure-mode item 7. Fixed: Web Locks mark open loads, only closed tabs' rows are purged; the Explain path reads records and chunks in one transaction, warns and notes when the page has messages the index lacks (and asks for an index pass), and warns about chunks with no embedding.
     - **B10: Escape did not hide the floating Explain button on the Gemini app.** There was never an Escape handler for the button (other sites may clear the selection themselves). Now a capture-phase `keydown` on `window` hides it and leaves the Escape to the page.
     - **"Excerpts 8 of max 8" with 7 `<excerpt>` blocks:** adjacent chunks of one message are merged into one block. The report now gives both numbers; the popup counts blocks.
-    - **Only 10017 sent as recent before 10019:** not a demotion. The question (10018) is one of the 2 nearby messages and has its own section. The report now says so in a `nearby messages:` line. **Decided:** the v5 rule stays; the count joins v6's untuned values.
+    - **Only 10017 sent as recent before 10019:** not a demotion. The question (10018) is one of the 2 nearby messages and has its own section. The report now says so in a `nearby messages:` line. **Decided:** the v5 rule stays, and so does the count of 2.
   - **Independent review of the B8 fix (2026-12-05): no Critical issue; one Important and six Minor findings, all fixed test-first.** Detail in the plan, "Independent review of the B8 fix".
     - **Important, fixed:** chunks searched without an embedding were a debug-only WARNING. The popup now says "N of M chunks in the index are not embedded yet (matched by keyword only)".
     - **Fixed:**
@@ -508,8 +490,8 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
     - In the saved DOM the ran block's code and output panel is `display: none` ("Show code" closed). The rule ignores view state, and a test flips it to prove that.
 
   v10 is complete.
-- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10, v11, v12 (v6 is deferred, not done)
-- **Remaining order:** v6 (deferred; see "Plan change"), then publishing prep. v13 was dropped (2026-12-12).
+- **Completed versions:** v1, v2, v3, v4, v5, v7, v8, v9, v10, v11, v12 (v6 was dropped)
+- **Remaining order:** publishing prep. v6 was dropped, and v13 (2026-12-12).
 - **Notes:**
 
   **What was built (v1):** Highlight text in a Claude answer on claude.ai, click the "Explain" button that appears, and get a streamed, markdown-rendered, plain-language explanation in a Shadow DOM popup anchored near the highlight — using the highlight, its paragraph, its message, the user question that produced it, and the last few messages as context. Options page stores the Gemini API key, model id, and a debug toggle. Confirmed working end-to-end on live claude.ai, for both short and longer chats.
@@ -542,7 +524,7 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
   **What was built (v3):** Every stored chunk is embedded locally (transformers.js, `Xenova/all-MiniLM-L6-v2` quantized, 384-dim vectors, no network calls after the one-time model download) and ranked by cosine similarity against a query made from the highlight plus the sentence around it. The model runs in a `chrome.offscreen` document, relayed through the background worker. Vectors live in a new `embeddings` IndexedDB store (schema version 2). Embedding is incremental and piggybacks on the v2 indexing pass: only new, changed, stale-version or previously-failed chunks are embedded, in batches of 8, yielding to the page between batches. `window.__glossSearch(text, k?)` prints the top-k chunks with scores plus a coverage line ("indexed N of ~M messages"); `k` is a setting on the options page (default 5). Retrieval is **not** used in the explain prompt — v3 ends at the console.
 
   **Key decisions:**
-  - **MiniLM over bge-small:** roughly half the transformer layers and a smaller download, for a tool meant to feel instant; bge-small's few extra retrieval-benchmark points aren't a metric this project measures until v6. The model id lives in one constant (`EMBEDDING_MODEL_ID` in `src/rag/embedder.ts`); `EMBEDDING_VERSION` forces a re-embed if it ever changes.
+  - **MiniLM over bge-small:** roughly half the transformer layers and a smaller download, for a tool meant to feel instant; bge-small's few extra retrieval-benchmark points aren't a metric this project measures. The model id lives in one constant (`EMBEDDING_MODEL_ID` in `src/rag/embedder.ts`); `EMBEDDING_VERSION` forces a re-embed if it ever changes.
   - **The orchestration loop stays content-script-side.** The IndexedDB lives in claude.ai's page origin, which the offscreen document (a `chrome-extension://` origin) cannot see, so only a plain `texts -> vectors` call crosses to the offscreen document.
   - Tiny chunks (under ~12 words) are embedded with trimmed neighbor text from the same message, never excluded and never changed in storage. A failed embedding is stored as `status: 'failed'` with a retry cap (`failureCount`, max 3), never as a vector. No exponential backoff — that is for Gemini's HTTP 429s, not local compute.
   - The spec's "plus the user's typed question" is inert: no such input exists in the popup, so `buildSearchQueryText` takes an optional `typedQuestion` that every caller passes empty.
@@ -567,7 +549,7 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
   - **No persisted index.** Term statistics are rebuilt in memory on every search, so edits, regenerations and deletes are always correct. The one expensive step, tokenising, is skipped for unchanged chunks through an in-memory cache keyed by each chunk's own `textHash`.
   - **Tokenisation:** an identifier like `pool_pre_ping` is indexed whole *and* as its parts (`pool`, `pre`, `ping`); snake_case, camelCase, acronyms and dotted paths are all split; dots, hyphens and other punctuation are separators; tokens over 40 characters (hashes, pasted keys) are dropped; no stemming. Stopwords are removed from the query only, so `not`/`in`/`is` stay findable in code, and an all-stopword highlight makes BM25 abstain.
   - **The BM25 query is the highlighted text only** (the embedding query still carries the surrounding sentence), so the two lists contribute different signals.
-  - **Fusion:** 1-based ranks, constant 60, each list cut to `RRF_DEPTH` = 50 (a named constant, also a per-call argument). Chats with fewer embedded chunks than that are unaffected by the cap, and there a chunk is "bm25 only" only if it has no embedding. Ties break by chat order, never by chunk id (ids sort as strings, so `…:10:0` would sort before `…:2:0`). No "earlier chunk is better" bonus — that waits for v6 to measure it.
+  - **Fusion:** 1-based ranks, constant 60, each list cut to `RRF_DEPTH` = 50 (a named constant, also a per-call argument). Chats with fewer embedded chunks than that are unaffected by the cap, and there a chunk is "bm25 only" only if it has no embedding. Ties break by chat order, never by chunk id (ids sort as strings, so `…:10:0` would sort before `…:2:0`). No "earlier chunk is better" bonus: there is no measurement that says it helps.
   - **Done-when (weakened on purpose):** the chunk where an exact term is defined appears in the top-k, not necessarily rank 1 — BM25 finds where a term is densest, not where it first appeared.
   - **Measured, not assumed:** `npm run bench` (synthetic text, plain timing; numbers and machine in `docs/benchmarks/2026-10-04-bm25-3000-chunks.md`). The first estimate was wrong — a cold 3000-chunk index build was ~580 ms — which is why the tokenizer fast path and the term-count cache exist. Now ~187 ms cold and ~32–49 ms warm at 3000 chunks (about 3 ms warm at 300).
 
@@ -582,7 +564,7 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
 
   **The 243:2 result is the evidence that hybrid search is worth keeping — and it exists only because of a specific tokenizer decision.** Embeddings alone ranked that chunk 37th, so it would never have been retrieved at any realistic k. BM25 ranked it 4th, and fusion made it 4th overall. The matched terms show why: 243:2 and 243:1 matched only `pool`, while 257:3 and 257:4 matched all four terms. **243:2 does not contain `pool_pre_ping` at all.** It was found solely because the tokenizer emits an identifier's *parts* as well as the whole token (`pool_pre_ping` -> `pool_pre_ping`, `pool`, `pre`, `ping`). With a whole-token-only tokenizer, the query would have been the single term `pool_pre_ping`, it would have matched just the two chunks that literally contain it, and this chunk — the clearest case for hybrid search — would never have surfaced. **Do not simplify the tokenizer to whole tokens only** without re-running this case (and the 230:0 counter-example below, which comes from the same mechanism). Both lists put the prose and the code block at the top; it is the chunk only BM25 (via the parts) could surface that justifies the second ranking. This was also the first time the depth cap (`RRF_DEPTH` = 50) was binding on the embedding list, as expected for a chat with 152 chunks. Negative control: on an unrelated chat, BM25 returned 0 matches and invented none — correct abstention.
 
-  **Counter-example to the 243:2 result — a BM25 false positive (found in the v5 live test, same Supabase chat, same highlight `pool_pre_ping`).** Chunk **230:0**, a pip `ReadTimeoutError`, was **BM25 rank 1 but embedding rank 25**, and it was included in the explain prompt. It is irrelevant to `pool_pre_ping`. **Cause: CONFIRMED.** `__glossHybrid('pool_pre_ping')` shows 230:0 matched on **`pool` only**, which comes from `HTTPSConnectionPool` in the pip `ReadTimeoutError` text, split by the tokenizer's identifier-part rule. So the **same mechanism produced both outcomes** for the same highlight: the win (243:2: matched `pool`, embedding rank 37, genuinely useful) and the loss (230:0: matched `pool`, embedding rank 25, irrelevant, and it still made the prompt). Part-splitting is therefore a **trade-off to measure in v6, not a bug to fix and not a proven win**: v6 should report the net effect on recall@k, MRR and answer quality, for example hybrid with and without part-splitting, on a set of highlights that includes both of these. One highlight each way is an anecdote either way. **Do not change the tokenizer** before that measurement.
+  **Counter-example to the 243:2 result — a BM25 false positive (found in the v5 live test, same Supabase chat, same highlight `pool_pre_ping`).** Chunk **230:0**, a pip `ReadTimeoutError`, was **BM25 rank 1 but embedding rank 25**, and it was included in the explain prompt. It is irrelevant to `pool_pre_ping`. **Cause: CONFIRMED.** `__glossHybrid('pool_pre_ping')` shows 230:0 matched on **`pool` only**, which comes from `HTTPSConnectionPool` in the pip `ReadTimeoutError` text, split by the tokenizer's identifier-part rule. So the **same mechanism produced both outcomes** for the same highlight: the win (243:2: matched `pool`, embedding rank 37, genuinely useful) and the loss (230:0: matched `pool`, embedding rank 25, irrelevant, and it still made the prompt). Part-splitting is therefore a **trade-off, not a bug to fix and not a proven win**. One highlight each way is an anecdote either way. **Do not change the tokenizer** because of one of them.
 
   **Also observed in that run:** a 243 chunk appeared as "bm25 only", with no embedding rank at all. First time seen. In a chat with more chunks than `RRF_DEPTH` (here 152 vs 50), "bm25 only" can mean the chunk's embedding rank was past the depth cap, or that it has no embedding record at all; which one it was has not been checked. To tell them apart, rerun with a deeper cap, `__glossHybrid('pool_pre_ping', 5, 200)`, and see whether that chunk then gets an embedding rank.
 
@@ -624,18 +606,18 @@ I chose to add features before v6. The versions below (v7–v12) are built **one
   6. **Explanation quality: passed.** Explanations are better than before. Example: highlighting `Column(Integer, primary_key=True, index=True)` gave an accurate, clear explanation of all three parts.
   7. **Regression: passed.** `__glossSearch` and `__glossHybrid` print as in v4, including the coverage line.
 
-  **Findings recorded for v6:**
-  - **Budget exhaustion in code-heavy chats.** One run hit 5977 of 6000 est. tokens, with excerpts alone at 3458 for 7 chunks, and dozens of candidates rejected as "too-big — needs 281, only 14 left". Chunk 243:2 (the one that explains `create_engine`) was rejected that way at fused rank 76. So large code chunks can crowd out small relevant ones. Both constraints have now been seen binding: k=8 with budget to spare (earlier run: 8 excerpts, about 2800 tokens unused), and the budget with k to spare. Nothing was changed; v6 should vary k and the budget together.
-  - **More fusion evidence, on a different chat.** `__glossHybrid('connection pooling')` showed 45:0 at embedding rank 38 / BM25 rank 5 → fused 5, and 45:7 at embedding 20 / BM25 2 → fused 4. The same pattern as 243:2, now on a second chat. Read together with the 230:0 false positive in the v4 section, it is still two or three anecdotes, which is exactly what v6 must turn into numbers.
+  **Findings:**
+  - **Budget exhaustion in code-heavy chats.** One run hit 5977 of 6000 est. tokens, with excerpts alone at 3458 for 7 chunks, and dozens of candidates rejected as "too-big — needs 281, only 14 left". Chunk 243:2 (the one that explains `create_engine`) was rejected that way at fused rank 76. So large code chunks can crowd out small relevant ones. Both constraints have now been seen binding: k=8 with budget to spare (earlier run: 8 excerpts, about 2800 tokens unused), and the budget with k to spare. Nothing was changed. The two limits interact, so look at k and the budget together.
+  - **More fusion evidence, on a different chat.** `__glossHybrid('connection pooling')` showed 45:0 at embedding rank 38 / BM25 rank 5 → fused 5, and 45:7 at embedding 20 / BM25 2 → fused 4. The same pattern as 243:2, now on a second chat. Read together with the 230:0 false positive in the v4 section, it is still two or three anecdotes, not a measured result.
   - **Coverage scales with chat length:** 51 of 64 messages indexed on a short chat (80%) against 134 of 406 on a long one (33%).
 
-  **Known open issues carried into v6** (none of these blocked v5):
+  **Known open issues after v5** (none of these blocked it):
   - **Virtualization coverage** is still the biggest limit, and the holes are arbitrary (see Known limitations). When a gap sits next to a highlight, the prompt now says so, but that path has only been tested off the live site.
   - **Attachments are invisible.** A user message that is an attachment has no readable text and its contents can't be seen; its question is omitted with a warning.
   - **Pasted multi-line user text may be flattened.** Claude.ai puts a user's text in one `<p>` with `whitespace-pre-wrap`, and the shared block text collapses newlines in non-code blocks. Unverified on a real message. Fixing it would change chunk text, so it needs a `CHUNKER_VERSION` bump and a re-embed; deliberately not done on a suspicion.
   - **The cause of the "bm25 only" 243 chunk is unchecked** (embedding rank past the depth cap, or no embedding record; see the v4 section for the check).
-  - **Large code chunks can crowd the budget** (above), and `k=8` and the 6000 budget are untuned defaults.
-  - **Estimates are characters ÷ 4,** which undercounts code and non-Latin text; v6 will use the API's real usage counts.
+  - **Large code chunks can crowd the budget** (above), and `k=8` and the 6000 budget are chosen defaults, not measured ones.
+  - **Estimates are characters ÷ 4,** which undercounts code and non-Latin text.
   - **BM25 part-splitting is an unmeasured trade-off** (243:2 win, 230:0 loss); the tokenizer was not changed.
   - Carried from v4: a one-word highlight like "it" gives BM25 nothing; formulas have still never been observed on a real page.
 

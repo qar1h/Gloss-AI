@@ -195,7 +195,6 @@ The site adapters are tested mainly against pages captured from the real sites, 
 
 ## Roadmap
 
-- **Evaluation (next).** Measure whether retrieval actually helps: recall@k and MRR for embedding-only, keyword-only and hybrid search, and a blind, shuffled comparison of answer quality across no context, the full chat, embedding-only and hybrid. The results will be published here, whichever way they come out.
 - Keyboard access to the Explain button.
 - Highlighting inside the popup's own answer to go one level deeper.
 - A personal glossary of every term you've looked up.
